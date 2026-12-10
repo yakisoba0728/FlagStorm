@@ -161,38 +161,68 @@ export interface ScoringPipelineDeps {
  * 보상 위임 — WS 클라이언트는 다음 발행에서 교정된다. console.error는 스냅샷
  * 스케줄러의 에러 핸들링 패턴과 동일 (관측성 패리티).
  */
-const leaderboardPublishQueues = new Map<string, Promise<void>>();
+interface LeaderboardPublishState {
+  /** 새 발행 필요 (코얼레스 신호) */
+  dirty: boolean;
+  /** 발행 태스크 진행 중 */
+  running: boolean;
+}
+
+const leaderboardPublishStates = new Map<string, LeaderboardPublishState>();
 
 function enqueueLeaderboardPublish(
   deps: ScoringPipelineDeps,
   eventSlug: string,
 ): void {
-  const prev = leaderboardPublishQueues.get(eventSlug) ?? Promise.resolve();
-  const current = prev.then(async () => {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const lb = await deps.leaderboard.getLeaderboard(eventSlug);
-        await deps.publisher.publishLeaderboard(eventSlug, lb.entries);
-        return;
-      } catch (err) {
-        if (attempt === 3) {
-          console.error(
-            '[submit] leaderboard publish failed after 3 attempts',
-            err,
-          );
-        } else {
-          await new Promise((r) => setTimeout(r, 100 * attempt));
+  let state = leaderboardPublishStates.get(eventSlug);
+  if (!state) {
+    state = { dirty: false, running: false };
+    leaderboardPublishStates.set(eventSlug, state);
+  }
+  state.dirty = true;
+  // 백프레셔 (코얼레스싱): in-flight 발행이 있으면 즉시 반환 — 진행 중 태스크가
+  // dirty를 보고 최신 상태로 재발행한다 (제출당 1태스크 체인의 무한 백로그 방지).
+  if (state.running) return;
+  state.running = true;
+  void (async () => {
+    try {
+      // 연속 enqueue를 코얼레스 — 발행마다 "그 시점의 최신" Redis 상태를 발행
+      // (applyScoringEvent가 sorted set을 동기 갱신했으므로 최신 상태 반영).
+      while (state.dirty) {
+        state.dirty = false;
+        let ok = false;
+        // 유한 재시도 (일시 실패 복구 — 보안 리뷰 #1).
+        for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+          try {
+            const lb = await deps.leaderboard.getLeaderboard(eventSlug);
+            await deps.publisher.publishLeaderboard(eventSlug, lb.entries);
+            ok = true;
+          } catch (err) {
+            if (attempt === 3) {
+              console.error(
+                '[submit] leaderboard publish failed after 3 attempts',
+                err,
+              );
+            } else {
+              await new Promise((r) => setTimeout(r, 100 * attempt));
+            }
+          }
+        }
+        if (!ok) {
+          // 지속 실패: dirty 유지 (다음 enqueue가 재시도) + while 탈출
+          // (무한 재시도 루프 방지). 주기 스냅샷 스케줄러가 PG에 영속 보상.
+          state.dirty = true;
+          break;
         }
       }
+    } finally {
+      state.running = false;
+      // 한산 시 Map 정리 (이벤트별 무한 증가 방지).
+      if (!state.dirty && leaderboardPublishStates.get(eventSlug) === state) {
+        leaderboardPublishStates.delete(eventSlug);
+      }
     }
-  });
-  // 큐가 한산해지면 Map 참조 정리 (이벤트별 무한 증가 방지).
-  void current.finally(() => {
-    if (leaderboardPublishQueues.get(eventSlug) === current) {
-      leaderboardPublishQueues.delete(eventSlug);
-    }
-  });
-  leaderboardPublishQueues.set(eventSlug, current);
+  })();
 }
 
 export async function persistAndPublishScoringEvents(
