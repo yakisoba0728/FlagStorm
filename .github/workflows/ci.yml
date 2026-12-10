@@ -17,7 +17,10 @@ concurrency:
 jobs:
   verify:
     name: Build · Lint · Test
-    runs-on: ubuntu-latest
+    # 러너 이미지 고정 (재현성) — e2e 잡의 `playwright install --with-deps`는
+    # ubuntu-latest(26.04)에서 폰트 패키지 목록 일부가 없어 exit 100으로
+    # 실패한다 (fonts-unifont/xfonts-* 등). 24.04는 검증된 조합.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
@@ -80,7 +83,7 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: verify
     # E2E는 실제 서버/웹 프로세스가 필요하다 (playwright.config webServer 미사용
     # 정책 — 프로세스는 테스트 밖에서 관리)./services로 PG 5437 · Redis 6384를
