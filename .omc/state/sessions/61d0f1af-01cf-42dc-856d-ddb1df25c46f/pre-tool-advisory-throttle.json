@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "entries": {
+    "466399dafa2d20f60587180bad0a07358eb7f2bce724df0ff682f038ad33f5ad": {
+      "last_emitted_at_ms": 1796898462863,
+      "message": "Read multiple files in parallel when possible for faster analysis."
+    },
+    "445ed27a3872b681d98190bae61ccb84954e1bc4e140df5370be958dee776b3a": {
+      "last_emitted_at_ms": 1796898358976,
+      "message": "Verify changes work after editing. Test functionality before marking complete."
+    },
+    "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
+      "last_emitted_at_ms": 1796898349437,
+      "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
+    },
+    "35ae02f880edd242d043b79cef8f7e77821e280bfd8d468904bf800972945820": {
+      "last_emitted_at_ms": 1796898347160,
+      "message": "Spawning agent: general-purpose (sonnet) | Task: 네이밍/브랜딩/라이선스 조사 | Active agents: 3"
+    },
+    "8c116a23eb6f4f8058bba0aa824f5be12b8a897997f514ac4385997386f0591c": {
+      "last_emitted_at_ms": 1796898342181,
+      "message": "Spawning agent: oh-my-claudecode:architect (opus) | Task: 아키텍처 패턴 조사 | Active agents: 2"
+    },
+    "19ecebd3f30def48a6ed0b2c09eed4b011ed809a97ca6d8dce08922e6e4c6cc9": {
+      "last_emitted_at_ms": 1796898338290,
+      "message": "Spawning agent: general-purpose (sonnet) | Task: 대회 유형별 요구사항 조사 | Active agents: 1"
+    },
+    "b01e61f5334e0b8042c0377d75b5e68a81eaaed654c7cc2edcd192ca9fe8cb1a": {
+      "last_emitted_at_ms": 1796898333605,
+      "message": "Spawning agent: general-purpose (sonnet) | Task: 시장/경쟁 플랫폼 조사"
+    }
+  },
+  "updated_at": "2026-12-10T10:27:42.863Z"
+}

@@ -1,0 +1,9 @@
+{
+  "mode": "autopilot",
+  "active": true,
+  "task": "차세대 올인원 CTF/사이버보안 경진대회 플랫폼 기획·개발 (네이티브 Jeopardy/A&D/KoTH)",
+  "phase": "phase0-expansion",
+  "startedAt": "2026-12-10T19:30:00+09:00",
+  "projectDir": "/root/ctf-platform",
+  "notes": "MCP state tool는 세션 루트(/root) 기준이라 프로젝트 .omc/ 상태를 파일로 직접 관리한다."
+}

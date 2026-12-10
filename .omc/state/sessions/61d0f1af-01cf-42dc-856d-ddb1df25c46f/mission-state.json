@@ -1,0 +1,107 @@
+{
+  "updatedAt": "2026-12-10T10:27:04.652Z",
+  "missions": [
+    {
+      "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
+      "source": "session",
+      "name": "none",
+      "objective": "Session mission",
+      "createdAt": "2026-12-10T10:25:33.837Z",
+      "updatedAt": "2026-12-10T10:27:04.652Z",
+      "status": "running",
+      "workerCount": 4,
+      "taskCounts": {
+        "total": 4,
+        "pending": 0,
+        "blocked": 0,
+        "inProgress": 2,
+        "completed": 2,
+        "failed": 0
+      },
+      "agents": [
+        {
+          "name": "market-research:amarket",
+          "role": "market-research",
+          "ownership": "amarket-research-f977785da4c8ebcc",
+          "status": "running",
+          "currentStep": null,
+          "latestUpdate": null,
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T10:25:33.837Z"
+        },
+        {
+          "name": "mode-requirements:amode-r",
+          "role": "mode-requirements",
+          "ownership": "amode-requirements-190d13c7858f9b68",
+          "status": "running",
+          "currentStep": null,
+          "latestUpdate": null,
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T10:25:38.467Z"
+        },
+        {
+          "name": "arch-research:aarch-r",
+          "role": "arch-research",
+          "ownership": "aarch-research-8bd9b2baabd64301",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T10:27:04.652Z"
+        },
+        {
+          "name": "branding-research:abrandi",
+          "role": "branding-research",
+          "ownership": "abranding-research-1ee3fc5d6500bb33",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T10:26:35.203Z"
+        }
+      ],
+      "timeline": [
+        {
+          "id": "session-start:amode-requirements-190d13c7858f9b68:2026-12-10T10:25:38.467Z",
+          "at": "2026-12-10T10:25:38.467Z",
+          "kind": "update",
+          "agent": "mode-requirements:amode-r",
+          "detail": "started mode-requirements:amode-r",
+          "sourceKey": "session-start:amode-requirements-190d13c7858f9b68"
+        },
+        {
+          "id": "session-start:aarch-research-8bd9b2baabd64301:2026-12-10T10:25:42.371Z",
+          "at": "2026-12-10T10:25:42.371Z",
+          "kind": "update",
+          "agent": "arch-research:aarch-r",
+          "detail": "started arch-research:aarch-r",
+          "sourceKey": "session-start:aarch-research-8bd9b2baabd64301"
+        },
+        {
+          "id": "session-start:abranding-research-1ee3fc5d6500bb33:2026-12-10T10:25:47.346Z",
+          "at": "2026-12-10T10:25:47.346Z",
+          "kind": "update",
+          "agent": "branding-research:abrandi",
+          "detail": "started branding-research:abrandi",
+          "sourceKey": "session-start:abranding-research-1ee3fc5d6500bb33"
+        },
+        {
+          "id": "session-stop:abranding-research-1ee3fc5d6500bb33:2026-12-10T10:26:35.203Z",
+          "at": "2026-12-10T10:26:35.203Z",
+          "kind": "completion",
+          "agent": "branding-research:abrandi",
+          "detail": "completed",
+          "sourceKey": "session-stop:abranding-research-1ee3fc5d6500bb33"
+        },
+        {
+          "id": "session-stop:aarch-research-8bd9b2baabd64301:2026-12-10T10:27:04.652Z",
+          "at": "2026-12-10T10:27:04.652Z",
+          "kind": "completion",
+          "agent": "arch-research:aarch-r",
+          "detail": "completed",
+          "sourceKey": "session-stop:aarch-research-8bd9b2baabd64301"
+        }
+      ]
+    }
+  ]
+}

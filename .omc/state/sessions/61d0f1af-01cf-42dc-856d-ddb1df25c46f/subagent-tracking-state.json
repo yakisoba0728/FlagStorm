@@ -1,0 +1,40 @@
+{
+  "agents": [
+    {
+      "agent_id": "amarket-research-f977785da4c8ebcc",
+      "agent_type": "market-research",
+      "started_at": "2026-12-10T10:25:33.837Z",
+      "parent_mode": "none",
+      "status": "running"
+    },
+    {
+      "agent_id": "amode-requirements-190d13c7858f9b68",
+      "agent_type": "mode-requirements",
+      "started_at": "2026-12-10T10:25:38.467Z",
+      "parent_mode": "none",
+      "status": "running"
+    },
+    {
+      "agent_id": "aarch-research-8bd9b2baabd64301",
+      "agent_type": "arch-research",
+      "started_at": "2026-12-10T10:25:42.371Z",
+      "parent_mode": "none",
+      "status": "completed",
+      "completed_at": "2026-12-10T10:27:04.652Z",
+      "duration_ms": 82281
+    },
+    {
+      "agent_id": "abranding-research-1ee3fc5d6500bb33",
+      "agent_type": "branding-research",
+      "started_at": "2026-12-10T10:25:47.346Z",
+      "parent_mode": "none",
+      "status": "completed",
+      "completed_at": "2026-12-10T10:26:35.203Z",
+      "duration_ms": 47857
+    }
+  ],
+  "total_spawned": 4,
+  "total_completed": 2,
+  "total_failed": 0,
+  "last_updated": "2026-12-10T10:27:04.658Z"
+}
