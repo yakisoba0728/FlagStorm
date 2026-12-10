@@ -1,0 +1,156 @@
+/**
+ * FlagStorm 서버 앱 팩토리 (ADR-003: Fastify 5).
+ *
+ * buildApp(deps, options) — 의존성 주입 팩토리: Stream B(원장/엔진)·Stream C(리얼타임)
+ * 모듈을 테스트에서는 fake로 교체하고, 프로덕션에서는 실제 구현체를 주입한다.
+ */
+import Fastify, { type FastifyInstance } from 'fastify';
+import cors from '@fastify/cors';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import sensible from '@fastify/sensible';
+import { sql } from 'drizzle-orm';
+import type { Redis } from 'ioredis';
+import type {
+  ChallengeConfig,
+  FlagConfig,
+  ScoringEvent,
+} from '@flagstorm/shared';
+import type { Db } from './db/client.js';
+import type { ScoringEventDraft } from './ledger/types.js';
+import type {
+  JeopardySolveInput,
+  RuleEvaluationResult,
+  RuleTriggerContext,
+} from './engines/types.js';
+import type {
+  LeaderboardService,
+  RealtimePublisher,
+} from './realtime/types.js';
+import { authRoutes, registerAuth } from './api/auth.js';
+import { eventRoutes } from './api/events.js';
+import { teamRoutes } from './api/teams.js';
+import { challengeRoutes } from './api/challenges.js';
+import { submissionRoutes } from './api/submissions.js';
+import { announcementRoutes } from './api/announcements.js';
+
+/**
+ * Jeopardy 엔진 소비 계약 (Stream B 구현체이므로 이 인터페이스를 만족해야 한다).
+ * engines/types.ts의 공통 계약(ScoringEngine, JeopardySolveInput) 위에
+ * Stream A 제출 플로우가 필요로 하는 두 메서드를 명시한 것이다.
+ */
+export interface JeopardyEngineLike {
+  /**
+   * 이벤트 설정의 정규화(trim/caseInsensitive)를 적용해 플래그를 검증한다.
+   * dynamic_hmac 플래그는 eventSecret으로 HMAC를 계산해 비교한다.
+   */
+  validateFlag(input: {
+    flag: FlagConfig;
+    submitted: string;
+    normalization: { trim: boolean; caseInsensitive: boolean };
+    eventSecret: string;
+  }): { correct: boolean; normalized: string };
+  /** 정답 제출 시 채점 이벤트 초안 목록을 계산한다 (순수 — 영속화는 호출자 책임). */
+  computeSolveEvents(input: JeopardySolveInput): Promise<ScoringEventDraft[]>;
+}
+
+/** 선언적 규칙 오버레이 평가기 (Stream B 구현) */
+export type RulesEvaluator = (
+  ctx: RuleTriggerContext,
+) => Promise<RuleEvaluationResult>;
+
+/** 채점 원장 저장소 소비 계약 (Stream B의 LedgerStore가 만족) */
+export interface LedgerStoreLike {
+  /** 초안 목록을 멱등 append (idempotencyKey 기준 중복 무시) 후 영속된 이벤트를 반환 */
+  append(drafts: ScoringEventDraft[]): Promise<ScoringEvent[]>;
+}
+
+/** buildApp에 주입되는 교체 가능 의존성 */
+export interface AppDeps {
+  db: Db;
+  redis: Redis;
+  ledger: LedgerStoreLike;
+  jeopardyEngine: JeopardyEngineLike;
+  rulesEvaluator: RulesEvaluator;
+  publisher: RealtimePublisher;
+  leaderboard: LeaderboardService;
+}
+
+/** 앱 동작 설정 (환경 변수에서 로드되어 전달된다) */
+export interface AppOptions {
+  /** 세션 토큰 HMAC 서명 키 (SESSION_SECRET) */
+  sessionSecret: string;
+  /** dynamic_hmac 플래그 검증용 이벤트 시크릿 (EVENT_FLAG_SECRET) */
+  eventFlagSecret: string;
+  /** pino 로그 레벨 (기본 'info'; 테스트는 'silent') */
+  logLevel?: string;
+}
+
+/** ChallengeConfig 기본값 채움 — 문제 설정 Partial을 완전한 형태로 정규화 */
+export function withChallengeConfigDefaults(
+  partial?: Partial<ChallengeConfig>,
+): ChallengeConfig {
+  return {
+    flag: { type: 'static', value: '', ...(partial?.flag ?? {}) },
+    hints: partial?.hints ?? [],
+    unlock: partial?.unlock ?? { type: 'immediate' },
+    ...(partial?.firstBloodBonus !== undefined
+      ? { firstBloodBonus: partial.firstBloodBonus }
+      : {}),
+    ...(partial?.decay !== undefined ? { decay: partial.decay } : {}),
+  };
+}
+
+export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
+  const app = Fastify({
+    // 구조화 JSON 로깅 (pino 기본 출력 = JSON 라인, NFR-7)
+    logger: { level: options.logLevel ?? 'info' },
+  });
+
+  // ── 플러그인 ────────────────────────────────────────────
+  app.register(cors, { origin: true, credentials: true });
+  app.register(cookie);
+  // 전역 기본 레이트 리밋 (세부 제출 한도는 이벤트 설정 기반 — submissions.ts)
+  app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  app.register(sensible);
+
+  // ── 보안 헤더 (NFR-6) ──────────────────────────────────
+  app.addHook('onRequest', async (_req, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    reply.header('Content-Security-Policy', "default-src 'self'");
+    // HSTS는 HTTPS 배포 시에만 의미가 있지만 API 응답에 붙어도 무해하다.
+    reply.header('Strict-Transport-Security', 'max-age=63078400; includeSubDomains');
+  });
+
+  // ── 헬스체크 (NFR-7) ────────────────────────────────────
+  app.get('/healthz', async () => ({ status: 'ok' }));
+
+  app.get('/readyz', async (_req, reply) => {
+    const checks = await Promise.allSettled([
+      deps.db.execute(sql`SELECT 1`),
+      deps.redis.ping(),
+    ]);
+    const dbOk = checks[0].status === 'fulfilled';
+    const redisOk = checks[1].status === 'fulfilled';
+    const body = {
+      status: dbOk && redisOk ? 'ok' : 'unavailable',
+      checks: { db: dbOk ? 'ok' : 'fail', redis: redisOk ? 'ok' : 'fail' },
+    };
+    return dbOk && redisOk ? body : reply.code(503).send(body);
+  });
+
+  // ── 인증 + 라우트 ──────────────────────────────────────
+  registerAuth(app, { sessionSecret: options.sessionSecret, db: deps.db });
+
+  app.register(authRoutes(deps, options), { prefix: '/api' });
+  app.register(eventRoutes(deps, options), { prefix: '/api' });
+  app.register(teamRoutes(deps, options), { prefix: '/api' });
+  app.register(challengeRoutes(deps, options), { prefix: '/api' });
+  app.register(submissionRoutes(deps, options), { prefix: '/api' });
+  app.register(announcementRoutes(deps, options), { prefix: '/api' });
+
+  return app;
+}

@@ -534,7 +534,7 @@ body {
   color: var(--success);
 }
 
-.solve-status-solved .challenge-title {
+.challenge-card-solved .challenge-title {
   color: var(--success);
 }
 

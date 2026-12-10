@@ -1,0 +1,234 @@
+/**
+ * 리더보드 집계 서비스 — Redis 증분 집계 + Postgres 스냅샷 (ADR-004).
+ *
+ * Redis 키 (docs/03-data-model.md §2):
+ * - `lb:{eventId}:scores`          sorted set (member=teamId, score=총점)
+ * - `lb:{eventId}:bd:{teamId}`     hash (버킷별 점수 분해)
+ * - `lb:{eventId}:applied`         set (멱등성: 반영된 채점 이벤트 id)
+ *
+ * 집계의 단일 진원지는 채점 원장(scoring_events)이며, Redis는 파생 뷰다.
+ * restoreFromLedger로 언제든 원장에서 재구축 가능 (NFR-2 리플레이 동일성).
+ */
+import { and, asc, eq } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { Redis } from 'ioredis';
+import type { LeaderboardEntry, ScoreBreakdown } from '@flagstorm/shared';
+import { challenges, events, scoreSnapshots, scoringEvents, teams } from '../db/schema.js';
+import { computeRank, EMPTY_BREAKDOWN, scoringTypeToBucket } from './helpers.js';
+import type { LeaderboardService } from './types.js';
+
+/** 리더보드 서비스 추가 메서드 — WS/API 계층이 slug→id 해석에 사용 (계약 확장, 하위 호환) */
+export interface LeaderboardExtras {
+  /** 이벤트 slug → {id, slug}. 없으면 null */
+  resolveEvent(eventSlug: string): Promise<{ id: string; slug: string } | null>;
+  /** 이벤트 내 문제 슬러그 존재 여부 (WS submit 검증용) */
+  challengeExists(eventId: string, challengeSlug: string): Promise<boolean>;
+}
+
+export type LeaderboardServiceFull = LeaderboardService & LeaderboardExtras;
+
+const scoresKey = (eventId: string) => `lb:${eventId}:scores`;
+const appliedKey = (eventId: string) => `lb:${eventId}:applied`;
+const bdKey = (eventId: string, teamId: string) => `lb:${eventId}:bd:${teamId}`;
+
+/** 리더보드 상한 (ZREVRANGE 0..99) */
+const LEADERBOARD_LIMIT = 100;
+
+/** HGETALL 결과 → ScoreBreakdown (누락 버킷은 0) */
+function parseBreakdown(h: Record<string, string>): ScoreBreakdown {
+  const b: ScoreBreakdown = { ...EMPTY_BREAKDOWN };
+  for (const [k, v] of Object.entries(h)) {
+    if (k in b) {
+      const n = Number(v);
+      b[k as keyof ScoreBreakdown] = Number.isFinite(n) ? n : 0;
+    }
+  }
+  return b;
+}
+
+/** ZREVRANGE WITHSCORES 평탄 배열 → {teamId, total} 쌍 */
+function parseScorePairs(raw: string[]): Array<{ teamId: string; total: number }> {
+  const pairs: Array<{ teamId: string; total: number }> = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    pairs.push({ teamId: raw[i], total: Number(raw[i + 1]) });
+  }
+  // 결정적 순서: total 내림차순, 동점이면 teamId 오름차순
+  pairs.sort((a, b) => b.total - a.total || (a.teamId < b.teamId ? -1 : a.teamId > b.teamId ? 1 : 0));
+  return pairs;
+}
+
+export function createLeaderboardService(redis: Redis, db: NodePgDatabase): LeaderboardServiceFull {
+  async function applyScoringEvent(
+    eventId: string,
+    ev: { teamId: string | null; type: string; pointsDelta: number; id: number },
+  ): Promise<void> {
+    // 멱등 게이트: 같은 이벤트 id는 1회만 반영 (SADD 0 = 이미 반영됨)
+    const added = await redis.sadd(appliedKey(eventId), String(ev.id));
+    if (added === 0) return;
+    // 팀 없는 이벤트(개인전 시스템 이벤트 등)는 총점에 집계하지 않음
+    if (!ev.teamId) return;
+    const bucket = scoringTypeToBucket(ev.type, ev.pointsDelta);
+    const delta = String(ev.pointsDelta);
+    await redis.zincrby(scoresKey(eventId), delta, ev.teamId);
+    await redis.hincrbyfloat(bdKey(eventId, ev.teamId), bucket, delta);
+  }
+
+  async function buildEntry(
+    eventId: string,
+    teamId: string,
+    total: number,
+    rank: number,
+  ): Promise<LeaderboardEntry> {
+    const bd = parseBreakdown(await redis.hgetall(bdKey(eventId, teamId)));
+    // 팀 메타 (slug/name) 조회 — 행이 없으면 teamId 폴백
+    const rows = await db
+      .select({ id: teams.id, slug: teams.slug, name: teams.name })
+      .from(teams)
+      .where(and(eq(teams.id, teamId), eq(teams.eventId, eventId)))
+      .limit(1);
+    const meta = rows[0];
+    return {
+      rank,
+      teamId,
+      teamSlug: meta?.slug ?? teamId,
+      teamName: meta?.name ?? teamId,
+      total,
+      breakdown: bd,
+    };
+  }
+
+  return {
+    async applyScoringEvent(eventId, ev) {
+      // 멱등 게이트: 같은 이벤트 id는 1회만 반영 (SADD 0 = 이미 반영됨)
+      const added = await redis.sadd(appliedKey(eventId), String(ev.id));
+      if (added === 0) return;
+      // 팀 없는 이벤트(개인전 시스템 이벤트 등)는 총점에 집계하지 않음
+      if (!ev.teamId) return;
+      const bucket = scoringTypeToBucket(ev.type, ev.pointsDelta);
+      const delta = String(ev.pointsDelta);
+      await redis.zincrby(scoresKey(eventId), delta, ev.teamId);
+      await redis.hincrbyfloat(bdKey(eventId, ev.teamId), bucket, delta);
+    },
+
+    async getLeaderboard(eventSlug, myTeamId) {
+      const evRows = await db
+        .select({ id: events.id, slug: events.slug })
+        .from(events)
+        .where(eq(events.slug, eventSlug))
+        .limit(1);
+      const ev = evRows[0];
+      if (!ev) {
+        // 이벤트 없음: 계약상 null 반환 대신 빈 결과 (types.ts 불변)
+        return { updatedAt: new Date().toISOString(), entries: [], myTeam: null };
+      }
+      const eventId = ev.id;
+
+      const raw = await redis.zrevrange(scoresKey(eventId), 0, LEADERBOARD_LIMIT - 1, 'WITHSCORES');
+      const pairs = parseScorePairs(raw);
+      const ranks = computeRank(pairs);
+
+      // 팀 메타 일괄 조회 (N+1 방지)
+      const teamRows = await db
+        .select({ id: teams.id, slug: teams.slug, name: teams.name })
+        .from(teams)
+        .where(eq(teams.eventId, eventId));
+      const metaById = new Map(teamRows.map((t) => [t.id, t]));
+
+      const entries: LeaderboardEntry[] = [];
+      for (const [i, p] of pairs.entries()) {
+        const bd = parseBreakdown(await redis.hgetall(bdKey(eventId, p.teamId)));
+        const meta = metaById.get(p.teamId);
+        entries.push({
+          rank: ranks[i],
+          teamId: p.teamId,
+          teamSlug: meta?.slug ?? p.teamId,
+          teamName: meta?.name ?? p.teamId,
+          total: p.total,
+          breakdown: bd,
+        });
+      }
+
+      let myTeam: LeaderboardEntry | null = entries.find((e) => e.teamId === myTeamId) ?? null;
+      if (myTeamId && !myTeam) {
+        // 상위 N 밖이어도 집단에 있으면 항목 구성 (랭크는 ZREVRANK 기준 근사치)
+        const score = await redis.zscore(scoresKey(eventId), myTeamId);
+        if (score !== null) {
+          const rank = (await redis.zrevrank(scoresKey(eventId), myTeamId)) ?? 0;
+          myTeam = await buildEntry(eventId, myTeamId, Number(score), rank + 1);
+        }
+      }
+
+      return { updatedAt: new Date().toISOString(), entries, myTeam };
+    },
+
+    async snapshot(eventId) {
+      const raw = await redis.zrevrange(scoresKey(eventId), 0, -1, 'WITHSCORES');
+      const pairs = parseScorePairs(raw);
+      const ranks = computeRank(pairs);
+      const takenAt = new Date();
+      for (const [i, p] of pairs.entries()) {
+        const breakdown = parseBreakdown(await redis.hgetall(bdKey(eventId, p.teamId)));
+        const total = Math.round(p.total);
+        const rank = ranks[i];
+        await db
+          .insert(scoreSnapshots)
+          .values({ eventId, teamId: p.teamId, total, breakdown, rank, takenAt })
+          .onConflictDoUpdate({
+            target: [scoreSnapshots.eventId, scoreSnapshots.teamId],
+            set: { total, breakdown, rank, takenAt },
+          });
+      }
+    },
+
+    async restoreFromLedger(eventId) {
+      // 기존 집계 전체 초기화 후 원장 리플레이
+      await redis.del(scoresKey(eventId), appliedKey(eventId));
+      // 버킷 해시는 팀 수만큼 존재 — SCAN으로 정리 (zset에 남은 미정의 팀 포함)
+      let cursor = '0';
+      do {
+        const [next, keys] = await redis.scan(
+          cursor,
+          'MATCH',
+          `lb:${eventId}:bd:*`,
+          'COUNT',
+          200,
+        );
+        cursor = next;
+        if (keys.length > 0) await redis.del(...keys);
+      } while (cursor !== '0');
+
+      const rows = await db
+        .select()
+        .from(scoringEvents)
+        .where(eq(scoringEvents.eventId, eventId))
+        .orderBy(asc(scoringEvents.id));
+      for (const row of rows) {
+        await this.applyScoringEvent(eventId, {
+          teamId: row.teamId,
+          type: row.type,
+          pointsDelta: row.pointsDelta,
+          id: row.id,
+        });
+      }
+    },
+
+    async resolveEvent(eventSlug) {
+      const rows = await db
+        .select({ id: events.id, slug: events.slug })
+        .from(events)
+        .where(eq(events.slug, eventSlug))
+        .limit(1);
+      const ev = rows[0];
+      return ev ? { id: ev.id, slug: ev.slug } : null;
+    },
+
+    async challengeExists(eventId, challengeSlug) {
+      const rows = await db
+        .select({ id: challenges.id })
+        .from(challenges)
+        .where(and(eq(challenges.eventId, eventId), eq(challenges.slug, challengeSlug)))
+        .limit(1);
+      return rows.length > 0;
+    },
+  };
+}
