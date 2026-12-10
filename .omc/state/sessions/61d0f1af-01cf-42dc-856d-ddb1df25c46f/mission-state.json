@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T10:27:04.652Z",
+  "updatedAt": "2026-12-10T10:28:04.775Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -7,15 +7,15 @@
       "name": "none",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:25:33.837Z",
-      "updatedAt": "2026-12-10T10:27:04.652Z",
+      "updatedAt": "2026-12-10T10:28:04.775Z",
       "status": "running",
       "workerCount": 4,
       "taskCounts": {
         "total": 4,
         "pending": 0,
         "blocked": 0,
-        "inProgress": 2,
-        "completed": 2,
+        "inProgress": 1,
+        "completed": 3,
         "failed": 0
       },
       "agents": [
@@ -23,11 +23,11 @@
           "name": "market-research:amarket",
           "role": "market-research",
           "ownership": "amarket-research-f977785da4c8ebcc",
-          "status": "running",
+          "status": "done",
           "currentStep": null,
-          "latestUpdate": null,
+          "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:25:33.837Z"
+          "updatedAt": "2026-12-10T10:28:04.775Z"
         },
         {
           "name": "mode-requirements:amode-r",
@@ -100,6 +100,14 @@
           "agent": "arch-research:aarch-r",
           "detail": "completed",
           "sourceKey": "session-stop:aarch-research-8bd9b2baabd64301"
+        },
+        {
+          "id": "session-stop:amarket-research-f977785da4c8ebcc:2026-12-10T10:28:04.775Z",
+          "at": "2026-12-10T10:28:04.775Z",
+          "kind": "completion",
+          "agent": "market-research:amarket",
+          "detail": "completed",
+          "sourceKey": "session-stop:amarket-research-f977785da4c8ebcc"
         }
       ]
     }

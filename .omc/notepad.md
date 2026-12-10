@@ -30,6 +30,11 @@
 (비어 있음 — 발생 시 append)
 
 ## 재개 지점
-- 2026-12-10 19:35 KST: Phase 0 진행 중. 조사 에이전트 4기 백그라운드 실행
-  (market-research, mode-requirements, arch-research, branding-research).
-  완료 알림 오면 research/*.md 확인 → 헌장/스펙 통합 작성으로 진행.
+- 2026-12-10 19:50 KST: Phase 0 거의 완료.
+  - 완료: 프롬프트 비판 분석, 헌장 v1(docs/01-charter.md), 스펙(docs/02-spec.md),
+    ADR-001(FlagStorm+Apache-2.0), ADR-002(모노레포). git 커밋됨.
+  - 조사 완료: arch-research(research/03, 결정표 포함 499행), branding(research/04).
+  - 진행 중: market-research, mode-requirements — 완료 시 research/01,02 확인하고
+    스펙 보강 후 Phase 1(아키텍처 계획+스캐폴딩)으로 진행.
+  - 다음 단계: M1 구현 시작 (스택: TS+Fastify+Drizzle+Postgres+Redis+React/Vite,
+    로컬 Node 22 기준, 프로바이더 추상화 docker/local).

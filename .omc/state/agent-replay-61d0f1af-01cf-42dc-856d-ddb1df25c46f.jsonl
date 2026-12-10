@@ -4,3 +4,4 @@
 {"t":0,"agent":"abrandi","agent_type":"branding-research","event":"agent_start","parent_mode":"none"}
 {"t":0,"agent":"abrandi","agent_type":"branding-research","event":"agent_stop","success":true,"duration_ms":47857}
 {"t":0,"agent":"aarch-r","agent_type":"arch-research","event":"agent_stop","success":true,"duration_ms":82281}
+{"t":0,"agent":"amarket","agent_type":"market-research","event":"agent_stop","success":true,"duration_ms":150938}

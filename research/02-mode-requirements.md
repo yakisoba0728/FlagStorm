@@ -180,13 +180,11 @@ RuCTFe, Maple Bacon A/D events.
 - **Services**: per-team instances of shared service definitions (e.g. 3 services
   per team: web, crypto, pwn). Each team gets an identical vulnerable baseline.
 - **Gameserver / tick loop**: the core engine. Each tick (typically 1–10 min;
-  DEF CON uses short ticks, iCTF historically ~5–15 min):
-  1. Plant fresh flags in every team's services (flags valid for N ticks only).
-  2. Run health checkers against every service (port check, HTTP GET, functional
-     probe) — rate each UP / DEGRADED / DOWN.
-  3. Accept flag submissions: team submits a flag stolen from another team's
-     service; system validates it belongs to the target team and is unexpired.
-  4. Score the tick per the configured formula.
+  DEF CON uses short ticks, iCTF historically ~5–15 min): plant fresh flags in
+  every team's services (valid N ticks); run health checkers on every service
+  (port, HTTP GET, functional probe) rating UP / DEGRADED / DOWN; accept flag
+  submissions (validate flag belongs to target team and is unexpired); score the
+  tick per the configured formula.
 - **Attack attribution**: submission-based. A flag is bound to
   (service, team, tick-range) by the gameserver at plant time; a valid submission
   of another team's current flag credits the submitting team. Optional proof
@@ -235,13 +233,12 @@ Optional extras observed in real events:
 - Service definition: id, name, baseline image/config, checker spec
   (port, HTTP path, expected status/body regex, functional probe script).
 - Team service instance: team_id, service_id, current deployment (image tag,
-  config hash), version history (patch uploads), uptime state per tick.
+  config hash), patch-upload version history, uptime state per tick.
 - Tick record: tick number, timestamp, per-team-per-service check result,
-  flags planted (flag value, service, team, valid-until tick).
-- Flag submissions: submitter team, target service/team, flag value, validity
-  check result, points awarded, attached proof.
-- Per-team score components: attack total, defense total, SLA total, composite.
-- Checker health log (for dispute resolution and admin debugging).
+  flags planted (value, service, team, valid-until tick).
+- Flag submissions: submitter, target service/team, flag value, validity result,
+  points awarded, attached proof; per-team score components (attack/defense/SLA/
+  composite); checker health log for disputes and debugging.
 
 ### 2.5 Admin config options
 
@@ -259,16 +256,14 @@ Optional extras observed in real events:
 
 ### 2.6 Participant experience
 
-- Team dashboard: list of own services with live status (UP/DOWN), current
-  patch version, attack/defense/SLA point breakdown.
-- Service access: URLs/ports per service; source/config download; patch upload
-  interface (file upload, image push, or git URL — configurable).
-- Flag submission form per service, showing flag lifetime countdown.
-- Leaderboard: composite score, per-stream breakdown, own rank.
-- Tick timeline feed: recent check results, recent successful attacks
-  (optional: hide who attacked whom to reduce tilting — config).
-- Notifications: service went DOWN, flag about to expire, opponent exploited
-  your service.
+- Team dashboard: own services with live status (UP/DOWN), patch version,
+  attack/defense/SLA breakdown; service access via URLs/ports, source/config
+  download, patch upload (file, image push, or git URL — configurable).
+- Flag submission form per service with flag-lifetime countdown; leaderboard
+  with composite score and per-stream breakdown.
+- Tick timeline feed (recent checks and successful attacks; optional: hide
+  attacker identity to reduce tilting); notifications for service DOWN,
+  flag expiry imminent, opponent exploited your service.
 
 ### 2.7 Edge cases
 
@@ -298,11 +293,11 @@ DEF CON finals KoH components, weekly community KoTH tournaments.
 Two real-world variants to support:
 
 - **Ownership-file KoTH** (CTF7 model): first team to compromise the hill writes
-  its team name into a designated "king file"; a scoring bot polls the hill
-  every N seconds and credits whoever is named. Crown changes hands on rewrite.
+  its team name into a "king file"; a scoring bot polls every N seconds and
+  credits whoever is named. Crown changes hands on rewrite.
 - **TTL capture-token KoTH** (platform model): capturing a hill mints a timed
-  token/flag (e.g. valid 30–120 min); holding = keeping the token active by
-  re-capturing before expiry or defending against rivals.
+  token/flag (valid 30–120 min); holding = re-capturing before expiry or
+  defending against rivals.
 
 ### 3.2 Core mechanics
 
@@ -404,7 +399,7 @@ Composite with other modes is covered in section 4.
 
 ## 4. Hybrid Competitions
 
-### 5.1 Purpose
+### 4.1 Purpose
 
 One event combining modes: Jeopardy qualifiers → A&D or KoTH finals; multi-phase
 events; Jeopardy board all event with a live KoTH/A&D round unlocked in final
@@ -412,7 +407,7 @@ hours. Real-world examples: DEF CON (jeopardy qualifier → A&D+KoH finals),
 RuCTF (jeopardy global qualifier → mixed Jeopardy+A&D final), iCTF (mix mode:
 initial jeopardy points + zero-sum A/D confrontation, total decides winner).
 
-### 5.2 Core mechanics
+### 4.2 Core mechanics
 
 - **Phase/track configuration**: an event is an ordered list of phases; each
   phase binds a mode instance (jeopardy board A, A&D instance B, KoTH C) with
@@ -433,7 +428,7 @@ initial jeopardy points + zero-sum A/D confrontation, total decides winner).
 - **Per-phase leaderboards + combined leaderboard**: both views required;
   combined view shows per-phase contribution breakdown.
 
-### 5.3 State to track
+### 4.3 State to track
 
 - Phase: id, name, mode type, mode config ref, window (absolute or relative to
   event), participant filter, score aggregation inputs.
@@ -441,7 +436,7 @@ initial jeopardy points + zero-sum A/D confrontation, total decides winner).
 - Combined standings with per-phase component columns.
 - Transition log: when/why phases advanced (auto vs manual, cutoff values).
 
-### 5.4 Admin config options
+### 4.4 Admin config options
 
 - Phase list with per-phase mode config; advance criteria (top-N,
   top-percentage, manual selection, score threshold).
@@ -451,14 +446,14 @@ initial jeopardy points + zero-sum A/D confrontation, total decides winner).
   phase overlap allowed? (default no; overlap needed for the "jeopardy board +
   live final-hours round" pattern).
 
-### 5.5 Participant experience
+### 4.5 Participant experience
 
 - Event timeline page showing phases, current phase, what's next, criteria.
 - "You advanced" notification with rank and cutoff context.
 - Phase-specific dashboards rendered by each mode module (no duplication).
 - Combined leaderboard with phase breakdown columns.
 
-### 5.6 Edge cases
+### 4.6 Edge cases
 
 - Fewer teams than top-N cutoff: all advance. Tie at cutoff boundary:
   deterministic tie-break or admin manual selection.
@@ -472,7 +467,7 @@ initial jeopardy points + zero-sum A/D confrontation, total decides winner).
 
 ## 5. Cyber Range Mode
 
-### 6.1 Purpose
+### 5.1 Purpose
 
 Ephemeral, isolated environments per team for hands-on security work outside
 flag-scoring: each team gets a provisioned topology (VMs, containers, network
@@ -482,7 +477,7 @@ versioned lab templates with health-check validation, snapshot-based rollbacks,
 one-click resets (cyberrange.pl model), CRaaS lifecycle automation (schedule,
 reserve, deploy, auto-provision, health-check, power down when idle).
 
-### 6.2 Core mechanics
+### 5.2 Core mechanics
 
 - **Templates**: versioned environment definitions — network topology
   (subnets, VLANs, ACLs), node specs (VM/container flavors, counts), preloaded
@@ -499,7 +494,7 @@ reserve, deploy, auto-provision, health-check, power down when idle).
 - **Health checks**: template-defined probes validate deployment came up healthy
   before handing to the team; failures auto-retry then alert admin.
 
-### 6.3 Scoring model (when ranges feed scoring)
+### 5.3 Scoring model (when ranges feed scoring)
 
 Cyber range mode is infrastructure-first; scoring is optional and composable:
 
@@ -513,7 +508,7 @@ range_score = Σ completed_objective_points + uptime_bonus − resource_overage_
 - Overage penalty: points lost per quota breach event (CPU/RAM/storage/dwell).
 - Typically ranges pair with jeopardy or A&D scoring rather than standalone.
 
-### 6.4 State to track
+### 5.4 State to track
 
 - Template: version, topology spec, node flavors, quota defaults, health checks,
   objective definitions.
@@ -524,7 +519,7 @@ range_score = Σ completed_objective_points + uptime_bonus − resource_overage_
   actor (team vs admin vs automation).
 - Snapshots: name, taken-at, size, associated environment.
 
-### 6.5 Admin config options
+### 5.5 Admin config options
 
 - Quotas per team: max nodes, CPU/RAM/storage caps, max concurrent environments,
   max environment lifetime; idle policy (auto-stop after X hours idle,
@@ -535,7 +530,7 @@ range_score = Σ completed_objective_points + uptime_bonus − resource_overage_
 - Cost guardrails (max spend per team/event, alert thresholds);
   reset policy: soft (state kept) vs hard (back to template).
 
-### 6.6 Participant experience
+### 5.6 Participant experience
 
 - Range console: list of your environments with status, endpoints, quota usage
   meters, one-click start/stop/reset/snapshot.
@@ -544,7 +539,7 @@ range_score = Σ completed_objective_points + uptime_bonus − resource_overage_
 - Notifications: environment ready, health-check failed, idle-shutdown warning,
   quota approaching limit.
 
-### 6.7 Edge cases
+### 5.7 Edge cases
 
 - Provisioning failure mid-deploy: auto-rollback to clean state, retry
   (max N attempts), then admin alert with deploy logs.
@@ -562,7 +557,7 @@ range_score = Σ completed_objective_points + uptime_bonus − resource_overage_
 
 ## 6. Training / Education Mode
 
-### 7.1 Purpose
+### 6.1 Purpose
 
 Self-paced learning without competition pressure: levels/difficulty tiers,
 badges, progress tracking, practice attempts isolated from ranking. Real-world
@@ -570,7 +565,7 @@ patterns: PicoCTF (free, beginner→intermediate, progressive), TryHackMe
 (guided paths, XP/badges/certificates), HTB (starting point → advanced),
 structured learning paths beginner→master with example challenge types per level.
 
-### 7.2 Core mechanics
+### 6.2 Core mechanics
 
 - **Learning paths**: ordered sequences of challenges/levels grouped by theme
   (e.g. "Web Fundamentals", "Binary Exploitation"); path = curriculum, not a race.
@@ -591,7 +586,7 @@ structured learning paths beginner→master with example challenge types per lev
 - **Write-ups**: author-published or community solutions attached to challenges;
   gated reveal (after solve, or after admin-defined delay) to preserve learning.
 
-### 7.3 Scoring model (progress, not rank)
+### 6.3 Scoring model (progress, not rank)
 
 ```
 xp(user) = Σ challenge_xp × tier_multiplier + badge_xp
@@ -604,7 +599,7 @@ level(user) = highest threshold T where xp ≥ T
 - Optional soft leaderboard (weekly class cohorts) — off by default; the
   practice-vs-competition distinction is the point.
 
-### 7.4 State to track
+### 6.4 State to track
 
 - User progress: per challenge (attempts, solved-at, hints used, time spent),
   per path (completed levels, current position), XP ledger (append-only).
@@ -612,7 +607,7 @@ level(user) = highest threshold T where xp ≥ T
 - Content graph: paths → levels → challenges; tier labels; prerequisite edges.
 - Attempt history for analytics (struggle detection: many attempts → suggest hint).
 
-### 7.5 Admin config options
+### 6.5 Admin config options
 
 - Path builder: create paths, order challenges, set tiers, prerequisite mode
   (linear / open / DAG); badge designer (completion, count, streak, no-hint,
@@ -622,7 +617,7 @@ level(user) = highest threshold T where xp ≥ T
 - Practice isolation: training solves never appear on competition scoreboards;
   separate flag namespace if flags could collide.
 
-### 7.6 Participant experience
+### 6.6 Participant experience
 
 - Path view: curriculum map with completed/current/locked levels, progress bar.
 - Challenge view identical to jeopardy (shared components) but with training
@@ -630,7 +625,7 @@ level(user) = highest threshold T where xp ≥ T
 - Profile: XP, level, badge case, category coverage chart, solve streak.
 - Daily/weekly goals (optional): "solve 3 web challenges this week" nudges.
 
-### 7.7 Edge cases
+### 6.7 Edge cases
 
 - User skips prerequisites (open mode): allowed; UI shows suggested order but
   doesn't block. Same challenge reused in training and competition: shared
@@ -643,77 +638,61 @@ level(user) = highest threshold T where xp ≥ T
 
 ## 7. Custom Competition Types & Declarative Scoring Rules
 
-### 8.1 Purpose
+### 7.1 Purpose
 
 Organizers need event-specific scoring beyond the built-in modes: custom bonus
 conditions, multipliers, category weights, time-based effects — without code
 changes. Requirement: a declarative scoring-rule engine over shared events.
 
-### 8.2 Rule model (event triggers → point adjustments)
+### 7.2 Rule model (event triggers → point adjustments)
 
 A rule is a declarative tuple:
 
 ```
-Rule {
+Rule { trigger, condition, effect, limits, priority }
   trigger:    event type + filter conditions
   condition:  boolean expression over event/team/challenge state
   effect:     point adjustment (add / multiply / set) + scope
-  limits:     optional max applications, per-team/per-day caps
+  limits:     max applications, per-team/per-day caps
   priority:   ordering when multiple rules fire
-}
 ```
 
-**Trigger catalog (event types the engine must emit):**
+**Trigger catalog (events the engine must emit):**
 
-- `challenge.solved` (team, challenge, points, timestamp, first_solve bool)
-- `challenge.first_blood` (team, challenge)
-- `submission.incorrect` (team, challenge, attempt_no)
-- `hint.purchased` (team, challenge, hint, cost)
-- `hill.captured` / `hill.hold_interval` (team, hill, minutes, rate)
-- `service.tick_rated` (team, service, state, tick)
-- `flag.stolen` (attacker, victim, service, tick) — A&D
-- `phase.started` / `phase.ended` (phase, team, phase_score) — hybrid
-- `environment.provisioned` / `objective.completed` — cyber range
-- `badge.earned` / `level.up` — training
-- `time.threshold` (event minute X reached; cron-like for custom schedules)
+- Jeopardy: `challenge.solved` (team, challenge, points, first_solve bool),
+  `challenge.first_blood`, `submission.incorrect` (attempt_no), `hint.purchased`.
+- A&D: `service.tick_rated` (team, service, state, tick), `flag.stolen`
+  (attacker, victim, service, tick). KoTH: `hill.captured`, `hill.hold_interval`.
+- Hybrid: `phase.started` / `phase.ended` (phase, team, phase_score).
+- Range: `environment.provisioned`, `objective.completed`.
+- Training: `badge.earned`, `level.up`. Plus `time.threshold`
+  (event minute X reached; cron-like for custom schedules).
 
-**Condition primitives:**
+**Condition primitives:** comparisons on points, solve count,
+time-since-start, category, difficulty tier, streak length, rank position,
+hold time, quota usage; boolean AND/OR/NOT; aggregate queries ("team's total
+web-category points", "solves in last hour", "current leaderboard position").
 
-- Comparisons on: points, solve count, time-since-event-start, category,
-  difficulty tier, streak length, rank position, hold time, quota usage.
-- Boolean composition: AND / OR / NOT, parentheses.
-- Aggregate queries: "team's total web-category points", "count of solves in
-  last hour", "current leaderboard position".
-
-**Effect primitives:**
-
-- `add_points(value, scope)` — scope: team / team+category / all teams.
-- `multiply_points(factor, scope)` — applied at score computation time,
-  not stored (multipliers compose multiplicatively; cap total multiplier).
-- `set_component(name, value)` — for custom score streams (e.g. a bespoke
-  "momentum" component shown on leaderboard).
-- `award_badge(badge_id)`, `unlock_challenge(challenge_id)` — non-point effects.
+**Effect primitives:** `add_points(value, scope)` (scope: team / team+category /
+all teams); `multiply_points(factor, scope)` (applied at computation time, not
+stored; multipliers compose with a cap); `set_component(name, value)` for custom
+score streams; non-point effects `award_badge`, `unlock_challenge`.
 
 **Worked examples organizers can express declaratively:**
 
-1. "Double points for the first solve in each category":
-   trigger `challenge.first_blood`, condition `first_solve == true`,
-   effect `multiply_points(2, scope=team+category)`, limit 1 per category.
-2. "Speed bonus: 50% of base points if solved within first hour":
-   trigger `challenge.solved`, condition `time_since_start ≤ 3600`,
-   effect `add_points(0.5 × base, scope=team)`.
-3. "Momentum: +10 points per consecutive correct submission streak of 5":
-   trigger `submission.incorrect` resets streak; trigger `challenge.solved`
-   increments; condition `streak ≥ 5 && streak % 5 == 0`;
-   effect `add_points(10, scope=team)`.
-4. "Comeback rule for late joiners: joiners' first 3 solves worth 1.5×":
-   trigger `challenge.solved`, condition `team.joined_after_wave_1 &&
-   team.solves_since_join ≤ 3`, effect `multiply_points(1.5)`.
-5. "Category balance bonus: +100 if team has solved ≥ 2 in every category":
-   trigger `challenge.solved`, condition `∀ categories: solves ≥ 2`
-   (aggregate query), effect `add_points(100)`, limit once per team.
+1. First-blood double points: `challenge.first_blood` → `multiply_points(2,
+   scope=team+category)`, limit 1 per category.
+2. Speed bonus (solved within first hour): `challenge.solved`, condition
+   `time_since_start ≤ 3600` → `add_points(0.5 × base)`.
+3. Momentum streak: `challenge.solved` increments / `submission.incorrect`
+   resets a streak counter; condition `streak ≥ 5 && streak % 5 == 0` →
+   `add_points(10)`.
+4. Late-joiner comeback: `challenge.solved`, condition
+   `solves_since_join ≤ 3` → `multiply_points(1.5)`.
+5. Category balance: condition `∀ categories: solves ≥ 2` (aggregate query) →
+   `add_points(100)`, once per team.
 
-### 8.3 Scoring pipeline requirements
+### 7.3 Scoring pipeline requirements
 
 - Rules evaluated in priority order at the moment the trigger event fires;
   effects recorded as immutable score-ledger entries (event → rule → delta),
@@ -728,7 +707,7 @@ Rule {
 - Sandbox/dry-run mode: admin applies a candidate rule set to historical
   submissions and previews resulting leaderboard before going live.
 
-### 8.4 State to track
+### 7.4 State to track
 
 - Rule definitions (versioned, per event or global library with event overrides).
 - Score ledger: append-only entries (timestamp, team, trigger event ref, rule
@@ -736,7 +715,7 @@ Rule {
 - Computed components per team per scoring stream (cache, rebuildable).
 - Rule fire log with condition evaluation trace.
 
-### 8.5 Admin config options
+### 7.5 Admin config options
 
 - Rule library: create/edit/test rules; enable per event; priority and cap
   settings; multiplier composition cap.
@@ -744,7 +723,7 @@ Rule {
   stream names for leaderboards (e.g. "Momentum" column).
 - Export: ledger + rules as CSV/JSON for post-event analysis.
 
-### 8.6 Participant experience
+### 7.6 Participant experience
 
 - Score breakdown view: per-team ledger visible (points with reason strings:
   "+50 solve: Web-3", "×2 first-blood multiplier applied").
@@ -753,7 +732,7 @@ Rule {
 - Transparency requirement: any point change visible to the affected team with
   the triggering reason within one scoreboard refresh cycle.
 
-### 8.7 Edge cases
+### 7.7 Edge cases
 
 - Recursive rule firing (effect emits an event that re-triggers rules):
   depth limit + cycle detection; effects do not re-fire triggers by default.

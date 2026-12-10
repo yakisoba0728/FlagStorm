@@ -5,7 +5,9 @@
       "agent_type": "market-research",
       "started_at": "2026-12-10T10:25:33.837Z",
       "parent_mode": "none",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T10:28:04.775Z",
+      "duration_ms": 150938
     },
     {
       "agent_id": "amode-requirements-190d13c7858f9b68",
@@ -34,7 +36,7 @@
     }
   ],
   "total_spawned": 4,
-  "total_completed": 2,
+  "total_completed": 3,
   "total_failed": 0,
-  "last_updated": "2026-12-10T10:27:04.658Z"
+  "last_updated": "2026-12-10T10:28:04.781Z"
 }
