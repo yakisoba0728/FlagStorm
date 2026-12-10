@@ -42,6 +42,24 @@ const ConfigSchema = z.object({
    * 항상 실패한다 (전 서비스 영구 down). 단독 호스트 배포에서는 기본값으로 충분.
    */
   INSTANCE_PROBE_HOST: z.string().min(1).default('localhost'),
+  /**
+   * 신뢰할 프록시 hop (TRUST_PROXY) — 쉼표 구분 목록 ('loopback',
+   * 'linklocal', 'uniquelocal' 등 이름 루프백 또는 CIDR) 또는 'true'
+   * (모든 hop 신뢰). 기본값은 로컬/사설 범위만 신뢰 — Caddy 등 로컬
+   * 프록시 뒤에서는 XFF를 신뢰하되, 직접 노출 배포에서 클라이언트가
+   * XFF를 위조해 per-IP 레이트 리밋 키를 회전시키는 것을 차단한다.
+   */
+  TRUST_PROXY: z
+    .string()
+    .default('loopback,linklocal,uniquelocal')
+    .transform((s) => {
+      const trimmed = s.trim();
+      if (trimmed.toLowerCase() === 'true') return true;
+      return trimmed
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => x.length > 0);
+    }),
 });
 
 export type AppConfig = z.output<typeof ConfigSchema> & {

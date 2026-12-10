@@ -144,6 +144,13 @@ export interface AppOptions {
   rateLimitWindowSec?: number;
   /** pino 로그 레벨 (기본 'info'; 테스트는 'silent') */
   logLevel?: string;
+  /**
+   * 신뢰할 프록시 hop (TRUST_PROXY). boolean 또는 이름 루프백/CIDR 문자열
+   * 배열. 미지정 시 ['loopback', 'linklocal', 'uniquelocal'] — 로컬/사설
+   * 프록시(Caddy 등)의 X-Forwarded-For만 신뢰하고, 직접 노출 배포에서
+   * XFF 위조로 per-IP 레이트 리밋이 우회되는 것을 방지한다.
+   */
+  trustProxy?: boolean | string[];
 }
 
 /** corsOrigins 미지정 시 기본 허용 출처 (개발용) */
@@ -174,9 +181,9 @@ export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
     // 리버스 프록시(Caddy 등) 뒤에서 X-Forwarded-For를 신뢰해 request.ip를
     // 실제 클라이언트 IP로 해석한다 — 없으면 프록시 뒤 전 트래픽이 프록시
     // IP 단일 클라이언트로 집계돼 per-IP 레이트 리밋이 무력화된다.
-    // 트레이드오프: 프록시 없는 직접 노출 시 XFF 위조 가능 — 그 경우
-    // ['loopback', 'uniquelocal'] 등 신뢰Hop 범위로 좁힌다.
-    trustProxy: true,
+    // 기본값은 로컬/사설 hop만 신뢰 (직접 노출 시 XFF 위조로 레이트 리밋
+    // 키를 회전시키는 것 차단 — TRUST_PROXY로 배포별 조정).
+    trustProxy: options.trustProxy ?? ['loopback', 'linklocal', 'uniquelocal'],
   });
 
   // ── 플러그인 ────────────────────────────────────────────

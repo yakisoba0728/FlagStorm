@@ -96,4 +96,23 @@ describe('loadConfig', () => {
       loadConfig({ ...BASE_ENV, COOKIE_SECURE: 'true' }).cookieSecure,
     ).toBe(true);
   });
+
+  it('TRUST_PROXY — 기본값은 로컬/사설 hop 목록, 쉼표 목록·"true" 파싱', () => {
+    // 기본값: 로컬/사설 이름 루프백 (직접 노출 시 XFF 위조로 레이트 리밋
+    // 키 회귀 방지 — 보안 리뷰 지적)
+    expect(loadConfig({ ...BASE_ENV }).TRUST_PROXY).toEqual([
+      'loopback',
+      'linklocal',
+      'uniquelocal',
+    ]);
+    // 쉼표 구분 커스텀 목록 (CIDR 혼용) + 공백 트리밍
+    expect(
+      loadConfig({ ...BASE_ENV, TRUST_PROXY: '10.0.0.0/8, 172.16.0.0/12 ' })
+        .TRUST_PROXY,
+    ).toEqual(['10.0.0.0/8', '172.16.0.0/12']);
+    // "true" (대소문자 무시) → 모든 hop 신뢰
+    expect(loadConfig({ ...BASE_ENV, TRUST_PROXY: 'TRUE' }).TRUST_PROXY).toBe(
+      true,
+    );
+  });
 });
