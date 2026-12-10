@@ -11,11 +11,14 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@flagstorm/shared": "*",
     "@tanstack/react-query": "^5",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.3",
+    "jsdom": "^25.0.1",
     "react": "^19",
     "react-dom": "^19",
-    "react-router-dom": "^7",
-    "@flagstorm/shared": "*"
+    "react-router-dom": "^7"
   },
   "devDependencies": {
     "@types/react": "^19",

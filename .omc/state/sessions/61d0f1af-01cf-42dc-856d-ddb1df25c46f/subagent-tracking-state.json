@@ -35,10 +35,38 @@
       "status": "completed",
       "completed_at": "2026-12-10T10:26:35.203Z",
       "duration_ms": 47857
+    },
+    {
+      "agent_id": "astream-a-server-core-6fae795e800d4923",
+      "agent_type": "stream-a-server-core",
+      "started_at": "2026-12-10T10:31:41.391Z",
+      "parent_mode": "autopilot",
+      "status": "running"
+    },
+    {
+      "agent_id": "astream-b-scoring-25e68c81e56c24f2",
+      "agent_type": "stream-b-scoring",
+      "started_at": "2026-12-10T10:31:49.856Z",
+      "parent_mode": "autopilot",
+      "status": "running"
+    },
+    {
+      "agent_id": "astream-c-realtime-d63c3cc74c44ee06",
+      "agent_type": "stream-c-realtime",
+      "started_at": "2026-12-10T10:31:58.790Z",
+      "parent_mode": "autopilot",
+      "status": "running"
+    },
+    {
+      "agent_id": "astream-d-web-8b37ee894c062d17",
+      "agent_type": "stream-d-web",
+      "started_at": "2026-12-10T10:32:07.609Z",
+      "parent_mode": "autopilot",
+      "status": "running"
     }
   ],
-  "total_spawned": 4,
+  "total_spawned": 8,
   "total_completed": 4,
   "total_failed": 0,
-  "last_updated": "2026-12-10T10:30:14.816Z"
+  "last_updated": "2026-12-10T10:32:07.718Z"
 }

@@ -2,6 +2,7 @@
  * FlagStorm Drizzle 스키마 — docs/03-data-model.md 의 직접 변환.
  * 모든 구현 스트림이 이 스키마를 공유 계약으로 사용한다 (변경 시 데이터 모델 문서 갱신).
  */
+import { sql } from 'drizzle-orm';
 import {
   pgTable,
   uuid,
@@ -15,7 +16,6 @@ import {
   uniqueIndex,
   index,
   serial,
-
 } from 'drizzle-orm/pg-core';
 
 // ── 열거형 ─────────────────────────────────────────────
@@ -236,19 +236,26 @@ export const submissions = pgTable(
     uniqueIndex('submissions_idempotency_uid').on(t.teamId, t.challengeId, t.idempotencyKey),
     index('submissions_team_idx').on(t.teamId),
     index('submissions_challenge_idx').on(t.challengeId),
-    // 문제당 성공 채점 1회 (FR-J8) — 부분 유니크 인덱스는 drizzle expression으로
+    // 문제당 성공 채점 1회 (FR-J8) — DB 수준 강제 (앱 계층 경합과 무관하게 불변식 보존)
+    uniqueIndex('submissions_one_correct_uid')
+      .on(t.teamId, t.challengeId)
+      .where(sql`${t.result} = 'correct' AND ${t.kind} = 'flag'`),
   ],
 );
 
-/** 채점 원장 — append-only (ADR-004). UPDATE/DELETE는 앱 계층에서 금지. */
+/**
+ * 채점 원장 — append-only (ADR-004). UPDATE/DELETE는 앱 계층에서 금지.
+ * FK는 'restrict': 부모(이벤트/팀) 하드 삭제 시 원장 보존이 깨지지 않도록 강제.
+ * 이벤트/팀은 하드 삭제 대신 상태 머신(archived)으로 소프트 삭제한다 (문서 §3.5).
+ */
 export const scoringEvents = pgTable(
   'scoring_events',
   {
     id: serial('id').primaryKey(),
     eventId: uuid('event_id')
       .notNull()
-      .references(() => events.id, { onDelete: 'cascade' }),
-    teamId: uuid('team_id').references(() => teams.id, { onDelete: 'cascade' }),
+      .references(() => events.id, { onDelete: 'restrict' }),
+    teamId: uuid('team_id').references(() => teams.id, { onDelete: 'restrict' }),
     type: text('type').notNull(), // ScoringEventType (shared)
     source: scoringSourceEnum('source').notNull(),
     pointsDelta: integer('points_delta').notNull(),
@@ -368,11 +375,12 @@ export const scoreSnapshots = pgTable(
   (t) => [index('score_snapshots_event_idx').on(t.eventId)],
 );
 
+/** 감사 추적 — FK 'restrict'로 부모 삭제 시 감사 로그 보존 (보안 검토 픽스). */
 export const auditLog = pgTable(
   'audit_log',
   {
     id: serial('id').primaryKey(),
-    eventId: uuid('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    eventId: uuid('event_id').references(() => events.id, { onDelete: 'restrict' }),
     actor: jsonb('actor').notNull(),
     action: text('action').notNull(),
     before: jsonb('before'),
@@ -398,6 +406,13 @@ export const announcements = pgTable(
   (t) => [index('announcements_event_idx').on(t.eventId)],
 );
 
+/**
+ * 웹훅 구독 (FR-P2).
+ * 보안 정책 (보안 검토 픽스):
+ * - secret 컬럼은 앱 계층에서 AES-GCM 암호화하여 저장한다 (키: ENV WEBHOOK_SECRET_KEY).
+ *   HMAC 서명에 평문이 필요하므로 해시 저장 불가 — 암호화 저장이 정답.
+ * - API 응답에서 secret은 절대 평문 반환 금지 (list 시 마스킹 또는 제외 컬럼 선택).
+ */
 export const webhooks = pgTable(
   'webhooks',
   {
@@ -407,7 +422,7 @@ export const webhooks = pgTable(
       .references(() => events.id, { onDelete: 'cascade' }),
     url: text('url').notNull(),
     events: text('events').array().notNull(),
-    secret: text('secret').notNull(),
+    secret: text('secret').notNull(), // AES-GCM 암호화 저장 (앱 계층)
     active: boolean('active').notNull().default(true),
     lastDeliveryAt: timestamp('last_delivery_at', { withTimezone: true }),
     lastStatus: integer('last_status'),

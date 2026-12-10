@@ -2,16 +2,32 @@
   "version": 1,
   "entries": {
     "466399dafa2d20f60587180bad0a07358eb7f2bce724df0ff682f038ad33f5ad": {
-      "last_emitted_at_ms": 1796898462863,
+      "last_emitted_at_ms": 1796898773499,
       "message": "Read multiple files in parallel when possible for faster analysis."
     },
     "445ed27a3872b681d98190bae61ccb84954e1bc4e140df5370be958dee776b3a": {
-      "last_emitted_at_ms": 1796898358976,
+      "last_emitted_at_ms": 1796898752050,
       "message": "Verify changes work after editing. Test functionality before marking complete."
     },
+    "6e401412c61ac7f49a7cb0bd00b641167cc74b5447890efb9399a3d22b6efc0f": {
+      "last_emitted_at_ms": 1796898727435,
+      "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: 스트림 D: 웹 프론트엔드 | Active agents: 3"
+    },
+    "bedf039b4d469af0c07ca4fca0374df6d84b26b566cc928ec489e2e658f76498": {
+      "last_emitted_at_ms": 1796898718614,
+      "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: 스트림 C: 실시간/리더보드 | Active agents: 2"
+    },
     "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
-      "last_emitted_at_ms": 1796898349437,
+      "last_emitted_at_ms": 1796898716492,
       "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
+    },
+    "045b80f8af75009267b11af45ead6499e6b60a9f65600534ded4273e97a8f9b5": {
+      "last_emitted_at_ms": 1796898709674,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: 스트림 B: 채점 엔진/원장 | Active agents: 1"
+    },
+    "4cfa0ff2ca3de947e41fb760812a85b2378e85eaefb7c4e4f23ea8bb8de3432c": {
+      "last_emitted_at_ms": 1796898701190,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: 스트림 A: 서버 코어 API"
     },
     "35ae02f880edd242d043b79cef8f7e77821e280bfd8d468904bf800972945820": {
       "last_emitted_at_ms": 1796898347160,
@@ -30,5 +46,5 @@
       "message": "Spawning agent: general-purpose (sonnet) | Task: 시장/경쟁 플랫폼 조사"
     }
   },
-  "updated_at": "2026-12-10T10:27:42.863Z"
+  "updated_at": "2026-12-10T10:32:53.499Z"
 }

@@ -279,3 +279,15 @@
 - Drizzle Kit 마이그레이션, `server/src/db/migrations/`.
 - 스키마 버전은 `__drizzle_migrations` + 이벤트별 config 스키마 버전
   (export/import 호환성, FR-P3).
+## 5. 보안 검토 픽스 (2026-12-10, 자동 보안 리뷰 반영)
+
+1. **부분 유니크 인덱스**: `submissions`에 `(team_id, challenge_id) WHERE result='correct'
+   AND kind='flag'` 유니크 인덱스 추가 — FR-J8(문제당 성공 채점 1회)을 앱 계층 경합과
+   무관하게 DB 수준에서 강제.
+2. **원장/감사 FK 'restrict'**: `scoring_events`와 `audit_log`의 부모 FK를
+   `onDelete: 'restrict'`로 변경 — 부모 하드 삭제 시 채점 원장/감사 추적 보존이
+   깨지지 않도록 강제. 이벤트/팀은 하드 삭제 대신 상태 머신(archived)으로
+   소프트 삭제한다 (§3.5 원칙의 DB 수준 enforce).
+3. **웹훅 시크릿**: `webhooks.secret`은 앱 계층 AES-GCM 암호화 저장 (ENV
+   `WEBHOOK_SECRET_KEY`). HMAC 서명에 평문이 필요하므로 해시 저장 불가.
+   API 응답에서 secret 평문 반환 금지.

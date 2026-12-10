@@ -6,3 +6,7 @@
 {"t":0,"agent":"aarch-r","agent_type":"arch-research","event":"agent_stop","success":true,"duration_ms":82281}
 {"t":0,"agent":"amarket","agent_type":"market-research","event":"agent_stop","success":true,"duration_ms":150938}
 {"t":0,"agent":"amode-r","agent_type":"mode-requirements","event":"agent_stop","success":true,"duration_ms":276343}
+{"t":0,"agent":"astream","agent_type":"stream-a-server-core","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"astream","agent_type":"stream-b-scoring","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"astream","agent_type":"stream-d-web","event":"agent_start","parent_mode":"autopilot"}

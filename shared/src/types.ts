@@ -641,19 +641,48 @@ export const DEFAULT_EVENT_CONFIG: EventConfig = {
   rateLimits: { submissionsPerMinPerTeam: 60 },
 };
 
-/** 기본값과 부분 설정을 병합. 기본값이 모든 필수 필드를 보장하므로 캐스트는 안전. */
-function withDefaults<T extends object>(defaults: T, override?: Partial<T>): T {
-  return { ...defaults, ...override } as T;
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-export function mergeEventConfig(partial?: Partial<EventConfig>): EventConfig {
+/**
+ * 재귀적 deep merge — 부분 override의 중첩 필드가 누락되어도
+ * 기본값의 필수 하위 필드가 유실되지 않는다 (보안 검토 픽스: fail-open 방지).
+ * 배열/배열은 치환(병합 아님) — 설정 객체에서 배열은 원자적으로 취급.
+ */
+export function deepMergeConfig<T>(base: T, override?: DeepPartial<T>): T {
+  if (override === undefined || override === null) return base;
+  const result: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  for (const [key, value] of Object.entries(override as Record<string, unknown>)) {
+    if (value === undefined) continue;
+    const baseVal = result[key];
+    if (isPlainObject(baseVal) && isPlainObject(value)) {
+      result[key] = deepMergeConfig(baseVal, value as Partial<Record<string, unknown>>);
+    } else {
+      result[key] = value;
+    }
+  }
+  return result as T;
+}
+
+/**
+ * 중첩 객체까지 부분 지정 가능 — API 입력(부분 설정 override)에 사용.
+ * `extends object | undefined`로 선택적 필드(undefined union)를 처리한다.
+ */
+export type DeepPartial<T> = {
+  [P in keyof T]?: T[P] extends object | undefined
+    ? DeepPartial<Exclude<T[P], undefined>>
+    : T[P];
+};
+
+export function mergeEventConfig(partial?: DeepPartial<EventConfig>): EventConfig {
   const d = DEFAULT_EVENT_CONFIG;
   return {
     ...d,
     ...partial,
-    jeopardy: withDefaults(d.jeopardy!, partial?.jeopardy),
-    attackDefense: withDefaults(d.attackDefense!, partial?.attackDefense),
-    koth: withDefaults(d.koth!, partial?.koth),
-    rateLimits: withDefaults(d.rateLimits, partial?.rateLimits),
+    jeopardy: deepMergeConfig(d.jeopardy!, partial?.jeopardy),
+    attackDefense: deepMergeConfig(d.attackDefense!, partial?.attackDefense),
+    koth: deepMergeConfig(d.koth!, partial?.koth),
+    rateLimits: deepMergeConfig(d.rateLimits, partial?.rateLimits),
   };
 }

@@ -14,7 +14,7 @@
   ],
   "scripts": {
     "build": "npm run build -w shared && npm run build -w server && npm run build -w web",
-    "test": "npm run test -w server && npm run test -w web",
+    "test": "npm run test -w shared && npm run test -w server && npm run test -w web",
     "lint": "npm run lint -w shared && npm run lint -w server && npm run lint -w web",
     "dev:server": "npm run dev -w server",
     "dev:web": "npm run dev -w web"
