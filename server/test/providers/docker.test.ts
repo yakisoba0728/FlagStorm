@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   DockerProvider,
+  IMAGE_REF_PATTERN,
   LABEL_EVENT,
   LABEL_INSTANCE,
   LABEL_KIND,
@@ -53,6 +54,43 @@ vi.mock('dockerode', () => {
     }
   }
   return { default: MockDockerClient };
+});
+
+// ── 이미지 참조 검증 (보안 리뷰: parser differential + SSRF) ──
+describe('IMAGE_REF_PATTERN (Docker 이미지 참조 검증)', () => {
+  it('일반적인 이미지 참조를 허용한다', () => {
+    const valid = [
+      'alpine', // 축약형
+      'alpine:3.20', // name:tag
+      'flagstorm/challenge:latest', // 경로:태그
+      'registry:5000/img', // 레지스트리:포트/경로
+      'registry:5000/img:tag', // 레지스트리:포트/경로:태그
+      `img@sha256:${'a1b2c3d4e5f6'.repeat(6)}`, // 다이제스트 (알고리즘:hex)
+      'img:tag@sha256:abc123', // 태그 + 다이제스트
+      'my.registry.io:8443/team/project-img_v2:1.0.0-rc.1', // 복합.Valid
+    ];
+    for (const v of valid) {
+      expect(IMAGE_REF_PATTERN.test(v), v).toBe(true);
+    }
+  });
+
+  it('위험 문자 포함 참조를 거부한다 (SSRF/인jection 방지)', () => {
+    const invalid = [
+      'alpine; rm -rf /',
+      'img name',
+      'img$(whoami)',
+      "img'quote",
+      'img"quote',
+      'img|pipe',
+      'img\nnewline',
+      'img;semicolon',
+      'img&background',
+      '',
+    ];
+    for (const v of invalid) {
+      expect(IMAGE_REF_PATTERN.test(v), v).toBe(false);
+    }
+  });
 });
 
 // ── 피그 클라이언트 ─────────────────────────

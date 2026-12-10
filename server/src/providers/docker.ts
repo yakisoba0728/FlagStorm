@@ -145,7 +145,8 @@ export const IMAGE_PULL_TIMEOUT_MS = 120_000;
  * 검증한다 (SSRF/미검증 외부 리소스 fetch 방지). name[:tag][@digest] 커버 —
  * 영숫자/점/언더스코어/슬래시/하이픈 허용, 공백·쿼트·셸 메문자 거부.
  */
-export const IMAGE_REF_PATTERN = /^[A-Za-z0-9._/-]+(:[A-Za-z0-9._/-]+)?(@[A-Za-z0-9._+-]+)?$/;
+export const IMAGE_REF_PATTERN =
+  /^[A-Za-z0-9._\/-]+(:[0-9]+)?(\/[A-Za-z0-9._-]+)*(:[A-Za-z0-9._-]+)?(@[A-Za-z0-9._:+-]+)?$/;
 
 /** 라벨 스킴 — listInstances 필터링과 운영 대시보드 그룹핑에 사용 */
 export const LABEL_EVENT = 'flagstorm.event';
@@ -198,20 +199,22 @@ export class DockerProvider implements RunnerProvider {
     };
     try {
       const docker = await this.clientPromise;
+      // 이미지 참조 검증을 ensureNetwork 앞에 둔다 — 보안 리뷰 (리소스 누수):
+      // ensureNetwork가 networkInstanceCounts를 증가시키므로, 검증 throw가
+      // 그 이후면 슬롯 해제(releaseNetworkSlot) 없이 새어 나간다. 먼저
+      // 검증하면 실패 시 슬롯 미증가 → 누수 없음.
+      const image = spec.image ?? this.defaultImage;
+      if (!IMAGE_REF_PATTERN.test(image)) {
+        throw new Error(`Invalid Docker image reference: ${image}`);
+      }
       const network = await this.ensureNetwork(spec);
       // 이미지 보장 (멱등, best-effort): dockerode createContainer는 미존재
       // 이미지를 auto-pull하지 않는다 (Engine API 동작) — CI 등 신규 러너에서
       // 이미지 미캐시 시 "No such image"로 생성 실패한다. 명시적으로 풀한다
       // (캐시된 이미지는 no-op).
-      // 보안 리뷰 대응: (1) spec.image(운영자 입력)를 이미지 참조 패턴으로
-      // 검증 (SSRF/미검증 외부 fetch 방지); (2) 풀에 타임아웃 (가용성 — 풀
-      // 행시가 인스턴스 생성을 막지 않음); (3) 실패는 warn 로그 (이미지 이름은
-      // 비기민)하되 인스턴스 실패로 전파하지 않는다 (best-effort — 이미지
-      // 부재는 createContainer가 명확히 보고한다).
-      const image = spec.image ?? this.defaultImage;
-      if (!IMAGE_REF_PATTERN.test(image)) {
-        throw new Error(`Invalid Docker image reference: ${image}`);
-      }
+      // 보안 리뷰 대응: 풀에 타임아웃 (가용성 — 풀 행시가 인스턴스 생성을
+      // 막지 않음); 실패는 warn 로그 (best-effort — 이미지 부재는
+      // createContainer가 명확히 보고, 인스턴스 실패로 전파하지 않음).
       await Promise.race([
         docker.getImage(image).pull(),
         new Promise((_, reject) =>
