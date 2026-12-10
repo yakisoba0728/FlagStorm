@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS "score_snapshots" (
 	"breakdown" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"rank" integer,
 	"taken_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "score_snapshots_pk" PRIMARY KEY ("event_id", "team_id")
+	CONSTRAINT "score_snapshots_event_id_team_id_pk" PRIMARY KEY("event_id","team_id")
 );
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "scoring_events" (

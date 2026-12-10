@@ -12,11 +12,47 @@ import type {
   LeaderboardResponse,
   LoginRequest,
   RegisterRequest,
+  ScoringEvent,
+  Submission,
   SubmitFlagRequest,
   SubmitFlagResponse,
   Team,
   User,
 } from '@flagstorm/shared';
+
+// ─────────────────────────────────────────────
+// 래핑 목록 응답 DTO — 서버는 목록을 {events:[...]} 형태로 반환한다.
+// (shared 승격 권장 — Stream A와 coord 대상; 현재는 웹 로컬 타입)
+// ─────────────────────────────────────────────
+
+export interface ListEventsResponse {
+  events: Event[];
+}
+
+export interface ListChallengesResponse {
+  challenges: Array<
+    Challenge & { solveCount?: number; myStatus?: 'unsolved' | 'submitted' | 'solved' }
+  >;
+}
+
+export interface ListTeamsResponse {
+  teams: Team[];
+}
+
+export interface ListAnnouncementsResponse {
+  announcements: Announcement[];
+}
+
+/** GET /api/auth/me — 서버는 {user}로 래핑 */
+export interface MeResponse {
+  user: User;
+}
+
+/** POST /api/events/:slug/teams/join — 서버는 {team, member} 반환 */
+export interface JoinTeamResponse {
+  team: Team;
+  member: { userId: string; role: string; joinedAt: string };
+}
 
 /** 정규화된 API 오류 — {status, code, message} */
 export class ApiError extends Error {
@@ -102,13 +138,21 @@ export function newIdempotencyKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/**
+ * 힌트 구매 응답 — 서버 계약: 제출+채점 이벤트+팀 총점
+ * (POST .../hints/:hintId/buy → 201 {submission, scoringEvents, teamScoreAfter}).
+ */
 export interface HintPurchaseResponse {
-  hint: { id: string; text: string; cost: number };
-  /** 힌트 구매 후 팀 총점 (서버가 내려주지 않으면 undefined) */
-  teamScoreAfter?: number;
+  submission: Submission;
+  scoringEvents: ScoringEvent[];
+  teamScoreAfter: number;
 }
 
-/** Stream A REST 계약에 맞춘 타입 지정 API 클라이언트 */
+/**
+ * Stream A REST 계약에 맞춘 타입 지정 API 클라이언트.
+ * 서버가 목록/단수 응답을 {events:[...]} 형태로 래핑하는 엔드포인트는
+ * 클라이언트에서 언랩하여 도메인 타입을 그대로 반환한다.
+ */
 export const api = {
   // ── 인증 ──
   register(input: RegisterRequest): Promise<AuthResponse> {
@@ -117,16 +161,21 @@ export const api = {
   login(input: LoginRequest): Promise<AuthResponse> {
     return request<AuthResponse>('POST', '/auth/login', input);
   },
-  logout(): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>('POST', '/auth/logout');
+  /** 서버는 204 No Content (빈 본문) */
+  async logout(): Promise<void> {
+    await request<unknown>('POST', '/auth/logout');
   },
-  me(): Promise<User> {
-    return request<User>('GET', '/auth/me');
+  /** 서버 응답 {user} 언랩 */
+  async me(): Promise<User> {
+    const res = await request<MeResponse>('GET', '/auth/me');
+    return res.user;
   },
 
   // ── 이벤트 ──
-  listEvents(): Promise<Event[]> {
-    return request<Event[]>('GET', '/events');
+  /** 서버 응답 {events:[...]} 언랩 */
+  async listEvents(): Promise<Event[]> {
+    const res = await request<ListEventsResponse>('GET', '/events');
+    return res.events;
   },
   createEvent(input: CreateEventRequest): Promise<Event> {
     return request<Event>('POST', '/events', input);
@@ -145,23 +194,40 @@ export const api = {
   },
 
   // ── 팀 ──
-  listTeams(slug: string): Promise<Team[]> {
-    return request<Team[]>('GET', `/events/${encodeURIComponent(slug)}/teams`);
+  /** 서버 응답 {teams:[...]} 언랩 */
+  async listTeams(slug: string): Promise<Team[]> {
+    const res = await request<ListTeamsResponse>(
+      'GET',
+      `/events/${encodeURIComponent(slug)}/teams`,
+    );
+    return res.teams;
   },
   createTeam(slug: string, input: CreateTeamRequest): Promise<Team> {
     return request<Team>('POST', `/events/${encodeURIComponent(slug)}/teams`, input);
   },
-  joinTeam(slug: string, input: JoinTeamRequest): Promise<Team> {
-    return request<Team>('POST', `/events/${encodeURIComponent(slug)}/teams/join`, input);
+  /** 서버 응답 {team, member} 언랩 — team 반환 */
+  async joinTeam(slug: string, input: JoinTeamRequest): Promise<Team> {
+    const res = await request<JoinTeamResponse>(
+      'POST',
+      `/events/${encodeURIComponent(slug)}/teams/join`,
+      input,
+    );
+    return res.team;
   },
 
   // ── 문제 ──
-  listChallenges(slug: string): Promise<Challenge[]> {
-    return request<Challenge[]>('GET', `/events/${encodeURIComponent(slug)}/challenges`);
+  /** 서버 응답 {challenges:[...]} 언랩 (solveCount/myStatus 파생 필드 포함) */
+  async listChallenges(slug: string): Promise<Challenge[]> {
+    const res = await request<ListChallengesResponse>(
+      'GET',
+      `/events/${encodeURIComponent(slug)}/challenges`,
+    );
+    return res.challenges;
   },
   createChallenge(slug: string, input: CreateChallengeRequest): Promise<Challenge> {
     return request<Challenge>('POST', `/events/${encodeURIComponent(slug)}/challenges`, input);
   },
+  /** 서버는 슬러그 또는 uuid 모두 허용 (:challengeSlug) — id 전달도 동작 */
   updateChallenge(slug: string, id: string, patch: Partial<CreateChallengeRequest>): Promise<Challenge> {
     return request<Challenge>(
       'PATCH',
@@ -169,8 +235,9 @@ export const api = {
       patch,
     );
   },
-  deleteChallenge(slug: string, id: string): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>(
+  /** 서버는 204 No Content (빈 본문) */
+  async deleteChallenge(slug: string, id: string): Promise<void> {
+    await request<unknown>(
       'DELETE',
       `/events/${encodeURIComponent(slug)}/challenges/${encodeURIComponent(id)}`,
     );
@@ -192,8 +259,13 @@ export const api = {
   },
 
   // ── 공지 ──
-  listAnnouncements(slug: string): Promise<Announcement[]> {
-    return request<Announcement[]>('GET', `/events/${encodeURIComponent(slug)}/announcements`);
+  /** 서버 응답 {announcements:[...]} 언랩 */
+  async listAnnouncements(slug: string): Promise<Announcement[]> {
+    const res = await request<ListAnnouncementsResponse>(
+      'GET',
+      `/events/${encodeURIComponent(slug)}/announcements`,
+    );
+    return res.announcements;
   },
   createAnnouncement(
     slug: string,

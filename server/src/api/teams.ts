@@ -9,7 +9,11 @@ import { auditLog, teamMembers, teams, users } from '../db/schema.js';
 import type { Db } from '../db/client.js';
 import type { AppDeps, AppOptions } from '../app.js';
 import { mapTeam } from './mappers.js';
-import { badRequest, findEventBySlug } from './helpers.js';
+import {
+  badRequest,
+  findEventBySlug,
+  findUserTeamsInEvent,
+} from './helpers.js';
 import { requireAuth } from './auth.js';
 
 const JOIN_CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -220,13 +224,28 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
           .innerJoin(users, eq(teamMembers.userId, users.id))
           .where(eq(teamMembers.teamId, team.id))
           .orderBy(asc(teamMembers.joinedAt));
+        // PII: 이메일은 organizer/admin 또는 이 팀의 멤버에게만 노출,
+        // 그 외에는 displayName만
+        const viewer = req.user;
+        const isMemberOfTeam = viewer
+          ? (
+              await findUserTeamsInEvent(db, viewer.id, event.id)
+            ).some((t) => t.team.id === team.id)
+          : false;
+        const showEmail =
+          viewer !== null &&
+          (viewer.role === 'organizer' ||
+            viewer.role === 'admin' ||
+            isMemberOfTeam);
         return {
           members: rows.map((r) => ({
-            user: {
-              id: r.user.id,
-              displayName: r.user.displayName,
-              email: r.user.email,
-            },
+            user: showEmail
+              ? {
+                  id: r.user.id,
+                  displayName: r.user.displayName,
+                  email: r.user.email,
+                }
+              : { id: r.user.id, displayName: r.user.displayName },
             role: r.member.role,
             joinedAt: r.member.joinedAt.toISOString(),
           })),

@@ -1,2 +1,7 @@
 {"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
 {"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_start","parent_mode":"none"}
+{"t":0,"agent":"am1-arc","agent_type":"m1-architect-review","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"astream","agent_type":"stream-b-scoring","event":"agent_start","parent_mode":"none"}
+{"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_start","parent_mode":"none"}
+{"t":0,"agent":"astream","agent_type":"stream-d-web","event":"agent_start","parent_mode":"none"}
+{"t":0,"agent":"astream","agent_type":"stream-f-providers-workers","event":"agent_start","parent_mode":"none"}

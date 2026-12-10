@@ -169,6 +169,18 @@ export function requireRole(app: FastifyInstance, roles: UserRole[]) {
   };
 }
 
+/**
+ * 사용자 미발견 시에도 argon2 검증을 수행하기 위한 더미 해시 (프로세스당 1회 생성).
+ * 로그인 타이밍 사이드채널(사용자 열거) 완화용 — 실제 해시와 동일한 검증 비용을 낸다.
+ */
+let dummyHashPromise: Promise<string> | null = null;
+function getDummyHash(): Promise<string> {
+  dummyHashPromise ??= argon2.hash('flagstorm-dummy-password-for-timing', {
+    type: argon2.argon2id,
+  });
+  return dummyHashPromise;
+}
+
 const registerSchema = z.object({
   email: z.string().email().max(320),
   password: z.string().min(8).max(128),
@@ -234,30 +246,39 @@ export function authRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAsy
       return reply.code(201).send({ user, token });
     });
 
-    app.post('/auth/login', async (req, reply) => {
-      const parsed = loginSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw app.httpErrors.badRequest(
-          parsed.error.issues
-            .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)
-            .join('; '),
-        );
-      }
-      const email = parsed.data.email.toLowerCase();
-      const row = await db.query.users.findFirst({
-        where: eq(users.email, email),
-      });
-      const valid =
-        row !== undefined &&
-        (await argon2.verify(row.passwordHash, parsed.data.password));
-      if (!row || !valid) {
-        throw app.httpErrors.unauthorized('Invalid email or password');
-      }
-      const user = mapUser(row);
-      const token = signToken({ sub: user.id, role: user.role }, options.sessionSecret);
-      reply.setCookie(SESSION_COOKIE, token, cookieOptions(options));
-      return reply.send({ user, token });
-    });
+    // 브루트포스 완화: 로그인 전용 레이트 리밋 (전역 기본값과 별개)
+    app.post(
+      '/auth/login',
+      {
+        config: {
+          rateLimit: { max: 10, timeWindow: '1 minute' },
+        },
+      },
+      async (req, reply) => {
+        const parsed = loginSchema.safeParse(req.body);
+        if (!parsed.success) {
+          throw app.httpErrors.badRequest(
+            parsed.error.issues
+              .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)
+              .join('; '),
+          );
+        }
+        const email = parsed.data.email.toLowerCase();
+        const row = await db.query.users.findFirst({
+          where: eq(users.email, email),
+        });
+        // 타이밍 균일화: 사용자가 없어도 DUMMY_HASH 대비 verify를 수행한다
+        const hashToVerify = row ? row.passwordHash : await getDummyHash();
+        const valid = await argon2.verify(hashToVerify, parsed.data.password);
+        if (!row || !valid) {
+          throw app.httpErrors.unauthorized('Invalid email or password');
+        }
+        const user = mapUser(row);
+        const token = signToken({ sub: user.id, role: user.role }, options.sessionSecret);
+        reply.setCookie(SESSION_COOKIE, token, cookieOptions(options));
+        return reply.send({ user, token });
+      },
+    );
 
     app.post('/auth/logout', async (_req, reply) => {
       reply.clearCookie(SESSION_COOKIE, { path: '/' });

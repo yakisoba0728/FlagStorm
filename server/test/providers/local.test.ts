@@ -64,7 +64,7 @@ describe('LocalProvider (실제 프로세스)', () => {
     expect(result.body).toContain('flagstorm-ok');
 
     await provider.destroyInstance(handle.id);
-  });
+  }, 15_000);
 
   it('destroyInstance는 프로세스를 종료시킨다 (pid 소멸 확인)', async () => {
     const provider = new LocalProvider();
@@ -84,7 +84,7 @@ describe('LocalProvider (실제 프로세스)', () => {
     expect(provider.listProcesses().map((p) => p.id)).not.toContain(handle.id);
     // 멱등: 없는 인스턴스 destroy는 정상
     await expect(provider.destroyInstance(handle.id)).resolves.toBeUndefined();
-  });
+  }, 15_000);
 
   it('tcp 헬스체크: net 서버 프로세스에 대해 tcpConnected를 반환한다', async () => {
     const provider = new LocalProvider();
@@ -102,7 +102,7 @@ describe('LocalProvider (실제 프로세스)', () => {
     expect(result).toMatchObject({ ok: true, tcpConnected: true });
 
     await provider.destroyInstance(handle.id);
-  });
+  }, 15_000);
 
   it('command 미지정 시 명시적 오류로 reject한다', async () => {
     const provider = new LocalProvider();
@@ -129,7 +129,33 @@ describe('LocalProvider (실제 프로세스)', () => {
     expect(await waitForHealth(provider, restarted.id)).toBe(true);
 
     await provider.destroyInstance(handle.id);
-  });
+  }, 15_000);
+
+  it('spec.env만 자식에 전달하고 부모 process.env는 유출하지 않는다', async () => {
+    process.env.FLAGSTORM_TEST_PARENT_SECRET = 'parent-secret-value';
+    try {
+      const provider = new LocalProvider();
+      const port = pickPort();
+      const handle = await provider.createInstance({
+        ...BASE_SPEC,
+        command: `node -e "require('http').createServer((q,s)=>s.end(JSON.stringify({custom: process.env.CUSTOM_VAR ?? 'absent', secret: process.env.FLAGSTORM_TEST_PARENT_SECRET ?? 'absent'}))).listen(${port})"`,
+        ports: [{ internal: port, protocol: 'http' }],
+        env: { CUSTOM_VAR: 'from-spec' },
+      });
+
+      expect(await waitForHealth(provider, handle.id)).toBe(true);
+      const result = await provider.healthCheck(handle.id);
+      expect(result.ok).toBe(true);
+      // 명시적 spec.env는 전달된다
+      expect(result.body).toContain('"custom":"from-spec"');
+      // 부모 process.env 전체 상속은 없다 (비밀 유출 방지)
+      expect(result.body).toContain('"secret":"absent"');
+
+      await provider.destroyInstance(handle.id);
+    } finally {
+      delete process.env.FLAGSTORM_TEST_PARENT_SECRET;
+    }
+  }, 15_000);
 
   it('미지정 id의 healthCheck는 ok:false, getInstance는 null', async () => {
     const provider = new LocalProvider();

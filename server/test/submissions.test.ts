@@ -27,7 +27,14 @@ describe('제출 API', () => {
     challengePoints?: number;
     firstBloodBonus?: number;
     rateLimit?: number;
-    hints?: Array<{ id: string; text: string; cost: number }>;
+    hints?: Array<{
+      id: string;
+      text: string;
+      cost: number;
+      revealAt?:
+        | { type: 'time'; at: string }
+        | { type: 'manual' };
+    }>;
     eventStatus?: 'draft' | 'published' | 'live';
   } = {}) {
     const user = await registerUser(ctx.app);
@@ -95,6 +102,7 @@ describe('제출 API', () => {
       user,
       slug,
       eventId,
+      challenge: challenge.json() as { id: string; slug: string },
       team: team.json() as { id: string; slug: string },
     };
   }
@@ -130,13 +138,14 @@ describe('제출 API', () => {
     expect(body.teamScoreAfter).toBe(150);
     expect(body.firstBlood).toBe(true);
 
-    // 발행 확인 (정답 1건 → 피드 1건, 채점 이벤트 2건 → 리더보드 반영 2회)
+    // 발행 확인 (정답 1건 → 피드 1건, 채점 이벤트 2건 반영 → 리더보드 발행 1회)
     expect(ctx.publisher.feedItems.length).toBe(feedBefore + 1);
     const feedItem = ctx.publisher.feedItems[feedBefore].item;
     expect(feedItem.kind).toBe('flag_solved');
     expect(feedItem.challengeSlug).toBe('main-chal');
     expect(ctx.leaderboard.applied.length).toBe(appliedBefore + 2);
-    expect(ctx.publisher.leaderboards.length).toBe(lbBefore + 2);
+    // 리더보드는 제출당 1회 배칭 발행 (이전: 채점 이벤트당 1회)
+    expect(ctx.publisher.leaderboards.length).toBe(lbBefore + 1);
 
     // 엔진 호출 계약 확인
     expect(ctx.jeopardy.solveCalls).toHaveLength(1);
@@ -350,7 +359,12 @@ describe('제출 API', () => {
   it('규칙 오버레이 — RULE_EFFECT 이벤트가 점수에 합산된다', async () => {
     const ruleCtx = await buildTestApp({
       ruleEvents: [
-        { type: 'RULE_EFFECT', pointsDelta: 25, idempotencyKey: 'rule-effect-test' },
+        {
+          type: 'RULE_EFFECT',
+          pointsDelta: 25,
+          // 영속 DB(컨테이너 재사용) 전제 — 멱등 키는 실행마다 고유해야 한다
+          idempotencyKey: `rule-effect-${randomUUID()}`,
+        },
       ],
     });
     try {
@@ -400,9 +414,158 @@ describe('제출 API', () => {
         challengeSlug: 'rule-chal',
       });
       expect(typeof call.trigger.subject.teamSlug).toBe('string');
+      // 규칙 초안 계약 필드 — 누락 시 eventId='' / 멱등키 퇴화
+      expect(typeof call.trigger.subject.eventId).toBe('string');
+      expect(typeof call.trigger.subject.teamId).toBe('string');
+      expect(typeof call.trigger.subject.uniqueRef).toBe('string');
     } finally {
       await ruleCtx.close();
     }
+  });
+
+  it('규칙 알림 — notifications가 피드/공지 브로드캐스트로 전달된다', async () => {
+    const notifCtx = await buildTestApp({
+      ruleNotifications: [
+        { channel: 'feed', message: '피드 알림 테스트' },
+        { channel: 'announcement', message: '공지 알림 테스트' },
+      ],
+    });
+    try {
+      const user = await registerUser(notifCtx.app);
+      const slug = `notif-${randomUUID().slice(0, 8)}`;
+      await createLiveEvent(notifCtx.app, user.headers, slug);
+      await notifCtx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/challenges`,
+        headers: user.headers,
+        payload: {
+          slug: 'notif-chal',
+          title: 'Notif',
+          description: 'd',
+          category: 'misc',
+          points: 100,
+          config: { flag: { type: 'static', value: FLAG } },
+        },
+      });
+      await notifCtx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/teams`,
+        headers: user.headers,
+        payload: { name: 'Notif Team' },
+      });
+
+      const feedBefore = notifCtx.publisher.feedItems.length;
+      const annBefore = notifCtx.publisher.announcements.length;
+      const res = await notifCtx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/challenges/notif-chal/submit`,
+        headers: user.headers,
+        payload: { idempotencyKey: `k-${randomUUID()}`, payload: FLAG },
+      });
+      expect(res.statusCode).toBe(200);
+
+      // 정답 피드 1건 + 규칙 알림(feed 채널) 1건
+      expect(notifCtx.publisher.feedItems.length).toBe(feedBefore + 2);
+      const sysItem = notifCtx.publisher.feedItems[feedBefore + 1].item;
+      expect(sysItem.kind).toBe('system');
+      expect(sysItem.text).toBe('피드 알림 테스트');
+
+      // announcement 채널 → WS 브로드캐스트 (영속화 없음)
+      expect(notifCtx.publisher.announcements.length).toBe(annBefore + 1);
+      const ann = notifCtx.publisher.announcements[annBefore];
+      expect(ann.eventSlug).toBe(slug);
+      expect(ann.announcement.body).toBe('공지 알림 테스트');
+    } finally {
+      await notifCtx.close();
+    }
+  });
+
+  it('힌트 revealAt 게이트 — time은 공개 시각 이후만, manual은 상시 허용', async () => {
+    const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const { user, slug } = await freshScenario({
+      hints: [
+        {
+          id: 'future-hint',
+          text: '미래 힌트',
+          cost: 10,
+          revealAt: { type: 'time', at: future },
+        },
+        {
+          id: 'past-hint',
+          text: '과거 힌트',
+          cost: 10,
+          revealAt: { type: 'time', at: past },
+        },
+        { id: 'manual-hint', text: '수동 힌트', cost: 10, revealAt: { type: 'manual' } },
+      ],
+    });
+
+    // time + 미래 시각 — 미공개 → 409
+    const tooEarly = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/main-chal/hints/future-hint/buy`,
+      headers: user.headers,
+    });
+    expect(tooEarly.statusCode).toBe(409);
+
+    // time + 과거 시각 — 구매 가능, 응답에 힌트 본문 포함
+    const pastOk = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/main-chal/hints/past-hint/buy`,
+      headers: user.headers,
+    });
+    expect(pastOk.statusCode).toBe(201);
+    const pastBody = pastOk.json() as {
+      hint: { id: string; text: string; cost: number };
+    };
+    expect(pastBody.hint).toEqual({ id: 'past-hint', text: '과거 힌트', cost: 10 });
+
+    // manual — 상시 허용 (구매 자체가 공개 메커니즘)
+    const manualOk = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/main-chal/hints/manual-hint/buy`,
+      headers: user.headers,
+    });
+    expect(manualOk.statusCode).toBe(201);
+  });
+
+  it('제출 경로 파라미터 — 슬러그 또는 uuid 이중 해석 (Stream D 계약)', async () => {
+    const { user, slug, challenge } = await freshScenario({
+      hints: [{ id: 'h1', text: '도움말 힌트', cost: 15 }],
+    });
+
+    // uuid로 플래그 제출
+    const byUuid = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/${challenge.id}/submit`,
+      headers: user.headers,
+      payload: { idempotencyKey: `uuid-${randomUUID()}`, payload: FLAG },
+    });
+    expect(byUuid.statusCode).toBe(200);
+    const body = byUuid.json() as SubmitFlagResponse;
+    expect(body.submission.result).toBe('correct');
+    expect(body.submission.challengeId).toBe(challenge.id);
+
+    // uuid 경로로 힌트 구매 (:hintId는 id 기반 유지)
+    const hint = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/${challenge.id}/hints/h1/buy`,
+      headers: user.headers,
+    });
+    expect(hint.statusCode).toBe(201);
+    expect((hint.json() as { submission: { kind: string } }).submission.kind).toBe(
+      'hint_purchase',
+    );
+
+    // 존재하지 않는 식별자 — 404
+    const missing = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/no-such-chal/submit`,
+      headers: user.headers,
+      payload: { idempotencyKey: `nf-${randomUUID()}`, payload: FLAG },
+    });
+    expect(missing.statusCode).toBe(404);
   });
 
   it('본문 검증 — idempotencyKey/payload 누락 시 400', async () => {

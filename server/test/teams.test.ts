@@ -3,6 +3,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { Team } from '@flagstorm/shared';
 import {
   createJoinCode,
@@ -11,6 +12,7 @@ import {
   uniqueTeamSlug,
 } from '../src/api/teams.js';
 import type { Db } from '../src/db/client.js';
+import { users } from '../src/db/schema.js';
 import { buildTestApp, createLiveEvent, registerUser, type TestContext } from './helpers.js';
 
 describe('팀 헬퍼 (단위)', () => {
@@ -205,6 +207,76 @@ describe('팀 API (통합)', () => {
       payload: { joinCode: 'ZZZZ9999' },
     });
     expect(missing.statusCode).toBe(404);
+  });
+
+  it('멤버 목록 PII — 이메일은 organizer/admin 또는 팀 멤버에게만', async () => {
+    await setup();
+    const { slug, headers } = await freshEvent('pii');
+    const team = await ctx.app
+      .inject({
+        method: 'POST',
+        url: `/api/events/${slug}/teams`,
+        headers,
+        payload: { name: 'PII Team' },
+      })
+      .then((r) => r.json() as Team);
+
+    // 1. 팀 멤버 — 이메일 노출
+    const member = await registerUser(ctx.app);
+    await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/teams/join`,
+      headers: member.headers,
+      payload: { joinCode: team.joinCode },
+    });
+    const memberView = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/teams/${team.id}/members`,
+      headers: member.headers,
+    });
+    expect(memberView.statusCode).toBe(200);
+    const memberBody = memberView.json() as {
+      members: Array<{ user: { id: string; displayName: string; email?: string } }>;
+    };
+    expect(memberBody.members).toHaveLength(2); // captain + member
+    for (const m of memberBody.members) {
+      expect(typeof m.user.email).toBe('string');
+    }
+
+    // 2. 비멤버 일반 사용자(player) — 이메일 숨김, displayName만
+    const outsider = await registerUser(ctx.app);
+    const outsiderView = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/teams/${team.id}/members`,
+      headers: outsider.headers,
+    });
+    expect(outsiderView.statusCode).toBe(200);
+    const outsiderBody = outsiderView.json() as {
+      members: Array<{ user: { id: string; displayName: string; email?: string } }>;
+    };
+    expect(outsiderBody.members).toHaveLength(2);
+    for (const m of outsiderBody.members) {
+      expect(m.user.displayName).toBeDefined();
+      expect(m.user.email).toBeUndefined();
+    }
+
+    // 3. organizer — 이메일 노출
+    const organizer = await registerUser(ctx.app);
+    await ctx.db
+      .update(users)
+      .set({ role: 'organizer' })
+      .where(eq(users.id, organizer.id));
+    const orgView = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/teams/${team.id}/members`,
+      headers: organizer.headers,
+    });
+    const orgBody = orgView.json() as {
+      members: Array<{ user: { email?: string } }>;
+    };
+    for (const m of orgBody.members) {
+      expect(typeof m.user.email).toBe('string');
+    }
   });
 
   it('팀 목록 — memberCount 반영', async () => {

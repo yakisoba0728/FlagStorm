@@ -79,11 +79,13 @@ describe('인증 라우트 (통합)', () => {
   });
 
   it('register — 201 + 사용자/토큰 반환, 이메일 소문자 정규화, argon2id 해시', async () => {
+    // 컨테이너 재사용(영속 DB) 전제 — 식별자는 실행마다 고유해야 한다
+    const local = `mixedcase-${randomUUID().slice(0, 8)}`;
     const res = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/register',
       payload: {
-        email: 'MixedCase@Example.COM',
+        email: `${local}@Example.COM`,
         password: 'Password123!',
         displayName: 'Mixed Case',
       },
@@ -93,7 +95,7 @@ describe('인증 라우트 (통합)', () => {
       user: { email: string; role: string; locale: string };
       token: string;
     };
-    expect(body.user.email).toBe('mixedcase@example.com');
+    expect(body.user.email).toBe(`${local}@example.com`);
     expect(body.user.role).toBe('player');
     expect(body.user.locale).toBe('ko');
     expect(body.token.split('.')).toHaveLength(3);
@@ -106,7 +108,7 @@ describe('인증 라우트 (통합)', () => {
     const [row] = await ctx.db
       .select({ passwordHash: users.passwordHash })
       .from(users)
-      .where(eq(users.email, 'mixedcase@example.com'));
+      .where(eq(users.email, `${local}@example.com`));
     expect(row.passwordHash.startsWith('$argon2id$')).toBe(true);
   });
 
@@ -132,7 +134,10 @@ describe('인증 라우트 (통합)', () => {
     const unknown = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { email: 'nobody@example.com', password: 'Password123!' },
+      payload: {
+        email: `nobody-${randomUUID().slice(0, 8)}@example.com`,
+        password: 'Password123!',
+      },
     });
     expect(unknown.statusCode).toBe(401);
   });
@@ -147,8 +152,33 @@ describe('인증 라우트 (통합)', () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it('로그인 브루트포스 — 1분 내 11번째 시도는 429', async () => {
+    // 레이트 리밋 상태는 앱 인스턴스 단위 — 별도 인스턴스에서 격리 검증
+    const bf = await buildTestApp();
+    try {
+      const user = await registerUser(bf.app);
+      for (let i = 0; i < 10; i++) {
+        const res = await bf.app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          payload: { email: user.email, password: 'WrongPassword123!' },
+        });
+        // 첫 10회: 비밀번호 오류 401 — 레이트 리밋 미적용
+        expect(res.statusCode, `attempt ${i + 1}`).toBe(401);
+      }
+      const eleventh = await bf.app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email: user.email, password: 'WrongPassword123!' },
+      });
+      expect(eleventh.statusCode).toBe(429);
+    } finally {
+      await bf.close();
+    }
+  });
+
   it('중복 이메일 register — 409', async () => {
-    const email = `dupe-${Date.now()}@test.flagstorm`;
+    const email = `dupe-${randomUUID().slice(0, 8)}@test.flagstorm`;
     const first = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/register',
@@ -232,6 +262,27 @@ describe('인증 라우트 (통합)', () => {
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+  });
+
+  it('CORS — 허용 목록 출처에는 CORS 헤더, 그 외 출처에는 미부여', async () => {
+    // 기본 허용 목록: http://localhost:5173 (개발용 Vite)
+    const allowed = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/events',
+      headers: { origin: 'http://localhost:5173' },
+    });
+    expect(allowed.headers['access-control-allow-origin']).toBe(
+      'http://localhost:5173',
+    );
+    expect(allowed.headers['access-control-allow-credentials']).toBe('true');
+
+    const denied = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/events',
+      headers: { origin: 'http://evil.example' },
+    });
+    // 허용되지 않은 출처 — CORS 허용 헤더가 없어야 한다
+    expect(denied.headers['access-control-allow-origin']).toBeUndefined();
   });
 
   it('healthz/readyz — 실제 인프라 확인', async () => {

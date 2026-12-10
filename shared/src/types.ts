@@ -445,6 +445,42 @@ export interface AuthResponse {
   token: string;
 }
 
+// ── 목록/단건 응답 래핑 DTO (서버 응답 계약 — Stream D client.ts와 공유) ──
+
+/** GET /api/events — {events:[...]} 래핑 */
+export interface ListEventsResponse {
+  events: Event[];
+}
+
+/**
+ * GET /api/events/:slug/challenges — {challenges:[...]} 래핑.
+ * Challenge 엔티티에 solveCount/myStatus 파생 필드가 이미 있어 동일 형태.
+ */
+export interface ListChallengesResponse {
+  challenges: Challenge[];
+}
+
+/** GET /api/events/:slug/teams — {teams:[...]} 래핑 (memberCount 포함) */
+export interface ListTeamsResponse {
+  teams: Team[];
+}
+
+/** GET /api/events/:slug/announcements — {announcements:[...]} 래핑 */
+export interface ListAnnouncementsResponse {
+  announcements: Announcement[];
+}
+
+/** GET /api/auth/me — {user} 래핑 */
+export interface MeResponse {
+  user: User;
+}
+
+/** POST /api/events/:slug/teams/join — {team, member} */
+export interface JoinTeamResponse {
+  team: Team;
+  member: { userId: string; role: 'member' | 'captain'; joinedAt: string };
+}
+
 export interface CreateEventRequest {
   slug: string;
   name: string;

@@ -33,6 +33,33 @@ export interface LeaderboardExtras {
 
 export type LeaderboardServiceFull = LeaderboardService & LeaderboardExtras;
 
+/** 주기적 snapshot 스케줄러 핸들 — ADR-004 "Redis 증분 + Postgres 스냅샷" 런타임 */
+export interface SnapshotScheduler {
+  /** interval 타이머 정리 (종료 시 호출) */
+  stop(): void;
+}
+
+/**
+ * Redis 집계를 주기적으로 score_snapshots에 플러시한다 (내구성).
+ * 부트스트랩(index.ts)에서는 이벤트별 restoreFromLedger 1회 호출 후
+ * 이 스케줄러를 와이어링한다. snapshot 실패는 프로세스를 죽이지 않고
+ * onError로 보고된다.
+ */
+export function startSnapshotScheduler(
+  service: LeaderboardService,
+  eventId: string,
+  intervalMs = 60_000,
+  onError: (err: unknown) => void = (err) =>
+    console.error('[realtime] snapshot failed', err),
+): SnapshotScheduler {
+  const timer = setInterval(() => {
+    void service.snapshot(eventId).catch(onError);
+  }, intervalMs);
+  // 우아한 종료 시 이벤트 루프를 잡지 않는다 (서버 실행 중엔 정상 발화)
+  timer.unref();
+  return { stop: () => clearInterval(timer) };
+}
+
 const scoresKey = (eventId: string) => `lb:${eventId}:scores`;
 const appliedKey = (eventId: string) => `lb:${eventId}:applied`;
 const bdKey = (eventId: string, teamId: string) => `lb:${eventId}:bd:${teamId}`;
@@ -63,7 +90,9 @@ function parseScorePairs(raw: string[]): Array<{ teamId: string; total: number }
   return pairs;
 }
 
-export function createLeaderboardService(redis: Redis, db: NodePgDatabase): LeaderboardServiceFull {
+export function createLeaderboardService<
+  TSchema extends Record<string, unknown> = Record<string, never>,
+>(redis: Redis, db: NodePgDatabase<TSchema>): LeaderboardServiceFull {
   async function applyScoringEvent(
     eventId: string,
     ev: { teamId: string | null; type: string; pointsDelta: number; id: number },

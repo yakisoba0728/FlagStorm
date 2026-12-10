@@ -38,6 +38,10 @@ export function normalizeFlag(
  * 1. 패턴 길이 ≤ 200 (초과면 거부 — 복잡잡성 상한, FR-J2).
  * 2. 중첩 수량사 거부: 수량사(`*`, `+`, `?`, `{n,m}`)가 **자체 본문에 수량사를
  *    포함한 그룹**에 바로 적용된 경우 (예: `(a+)+`, `(a*)+b`, `(ab+)*`).
+ *    하위 그룹을 통한 전파 포함: 수량사를 가진 하위 그룹이 닫히면 부모 그룹
+ *    본문에도 수량사가 있다고 간주 — 예: `(a(b+)c)+`에서 내부 `(b+)`의 `+`가
+ *    외부 그룹으로 전파되어 중첩 수량사로 거부됨. 선택지에 수량사가 있는
+ *    경우(`(a|b+)+`)도 같은 규칙으로 잡힌다 (그룹 본문에 수량사 포함).
  * 3. 모호한 선택지 거부: 수량사가 적용된 그룹의 본문(중첩 그룹 재귀 포함)에
  *    상위 수준 선택지(`|`)가 2개 이상이고, 선택지 쌍마다 다음 중 하나면 거부:
  *    - 공통 접두어 > 0 (예: `(a|ab)+` — 같은 위치에서 두 선택지가 모두 매칭)
@@ -235,6 +239,13 @@ function hasReDoSRisk(pattern: string): boolean {
       const frame = stack.pop();
       lastClosedGroupHadQuantifier = frame?.hasQuantifier ?? false;
       lastClosedGroupBody = frame ? frame.body.join('') : undefined;
+      // 수량사를 포함한 하위 그룹이 닫히면 부모 프레임 본문에도 수량사가
+      // 있다고 전파 — "본문에 수량사 포함" 판정을 재귀적으로 만든다.
+      // 예: (a(b+)c)+ 에서 내부 (b+)의 '+'가 외부 그룹 A로 전파되어
+      //     A에 적용된 '+'와 중첩 수량사로 잡힌다.
+      if (frame?.hasQuantifier && stack.length > 0) {
+        stack[stack.length - 1]!.hasQuantifier = true;
+      }
       continue;
     }
 

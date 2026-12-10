@@ -12,8 +12,10 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
+import { WebSocket as WsClient } from 'ws';
 import type { LeaderboardEntry, LeaderboardService, SubmitFlagRequest } from '@flagstorm/shared';
 import {
+  maskTokenInUrl,
   registerWs,
   signWsToken,
   type RegisterWsOptions,
@@ -156,7 +158,11 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
   }
 
   async function newClient(slug: string, token?: string): Promise<TestClient> {
-    const c = await connectClient(port, slug, token ?? signWsToken(TEST_SECRET, { sub: 'user-1', teamId: 'team-1' }));
+    const c = await connectClient(
+      port,
+      slug,
+      token ?? signWsToken(TEST_SECRET, { sub: 'user-1', role: 'player', teamId: 'team-1' }),
+    );
     openClients.push(c);
     return c;
   }
@@ -176,26 +182,166 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
     await c.close();
   });
 
-  it('토큰 없으면 HTTP 401 (업그레이드 전 거부)', async () => {
+  it('토큰 없으면 익명 읽기 전용 연결 허용 (스냅샷 + subscribe/수신)', async () => {
+    const slug = uniqueSlug('ws-anon');
     await startApp({});
-    const status = await rawGet(port, `/ws?event=${uniqueSlug('ws-noauth')}`);
-    expect(status).toBe(401);
+    // 토큰 없이 연결 (관전 화면)
+    const c = await connectClient(port, slug);
+    openClients.push(c);
+    const msg = await waitFor(() => c.messages[0], (m) => m.type === 'leaderboard');
+    expect(msg.eventSlug).toBe(slug);
+    expect(msg.entries).toEqual(stubEntries);
+
+    // 익명도 채널 구독/수신 가능
+    c.ws.send(
+      JSON.stringify({ type: 'subscribe', channels: [{ kind: 'feed', eventSlug: slug }] }),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    await pub.publishFeedItem(slug, {
+      at: new Date().toISOString(),
+      kind: 'system',
+      text: 'anon spectator feed',
+    });
+    const feed = await waitFor(
+      () => c.messages.find((m) => m.type === 'feed'),
+      (m) => m !== undefined,
+    );
+    expect((feed.item as Record<string, unknown>).text).toBe('anon spectator feed');
+    await c.close();
+  });
+
+  it('익명 연결 submit → ack error code unauthorized', async () => {
+    const slug = uniqueSlug('ws-anon-submit');
+    await startApp({ onSubmit: async () => ({ ok: true, submission: { id: 's' } }) });
+    const c = await connectClient(port, slug); // 토큰 없음 → 익명
+    openClients.push(c);
+    await waitForSnapshot(c);
+    c.ws.send(
+      JSON.stringify({
+        type: 'submit',
+        requestId: 'anon-1',
+        challengeSlug: 'hello-ctf',
+        submission: { idempotencyKey: 'anon-k', payload: 'flag{anon}' },
+      }),
+    );
+    const ack = await waitFor(
+      () => c.messages.find((m) => m.type === 'ack'),
+      (m) => m !== undefined,
+    );
+    expect(ack.requestId).toBe('anon-1');
+    expect(ack.ok).toBe(false);
+    expect((ack.error as Record<string, unknown>).code).toBe('unauthorized');
+    await c.close();
   });
 
   it('잘못된 서명 토큰 → 401, 만료 토큰 → 401', async () => {
     await startApp({});
     const slug = uniqueSlug('ws-badtok');
     // 다른 시크릿으로 서명 → 서명 검증 실패
-    const wrongSig = signWsToken('wrong-secret-entirely-different', { sub: 'u1' });
+    const wrongSig = signWsToken('wrong-secret-entirely-different', { sub: 'u1', role: 'player' });
     expect(await rawGet(port, `/ws?event=${slug}&token=${encodeURIComponent(wrongSig)}`)).toBe(401);
-    // 만료 (exp: 과거)
-    const expired = signWsToken(TEST_SECRET, { sub: 'u1', exp: Math.floor(Date.now() / 1000) - 60 });
+    // 만료 (exp: 과거, 구조는 유효)
+    const expired = signWsToken(TEST_SECRET, {
+      sub: 'u1',
+      role: 'player',
+      exp: Math.floor(Date.now() / 1000) - 60,
+    });
     expect(await rawGet(port, `/ws?event=${slug}&token=${encodeURIComponent(expired)}`)).toBe(401);
-    // 유효 토큰 → 101 (업그레이드) 또는 200/404 아님 — WebSocket 클라이언트로 검증
-    const valid = signWsToken(TEST_SECRET, { sub: 'u1', teamId: 't1' });
+    // 역할 누락 토큰 (Stream A 검증: role 필수) → 401
+    const noRole = signWsToken(TEST_SECRET, { sub: 'u1', exp: Math.floor(Date.now() / 1000) + 3600 });
+    expect(await rawGet(port, `/ws?event=${slug}&token=${encodeURIComponent(noRole)}`)).toBe(401);
+    // 유효 토큰 → WebSocket 클라이언트로 연결 성공 검증
+    const valid = signWsToken(TEST_SECRET, { sub: 'u1', role: 'player', teamId: 't1' });
     const c = await connectClient(port, slug, valid);
     await waitForSnapshot(c);
     await c.close();
+  });
+
+  it('flagstorm_session 쿠키 인증 — REST와 동일 쿠키명으로 WS 연결 성공', async () => {
+    const slug = uniqueSlug('ws-cookie');
+    await startApp({});
+    const token = signWsToken(TEST_SECRET, {
+      sub: 'cookie-user',
+      role: 'player',
+      teamId: 'team-c',
+    });
+    // 쿠키 기반 연결은 헤더 설정이 필요해 ws 패키지 클라이언트 사용
+    const sock = new WsClient(`ws://127.0.0.1:${port}/ws?event=${slug}`, {
+      headers: { Cookie: `flagstorm_session=${token}` },
+    });
+    const msgs: Array<Record<string, unknown>> = [];
+    sock.on('message', (d: Buffer | ArrayBuffer | Buffer[]) => {
+      msgs.push(JSON.parse(String(Array.isArray(d) ? Buffer.concat(d) : d)) as Record<string, unknown>);
+    });
+    await new Promise<void>((resolve, reject) => {
+      sock.once('open', () => resolve());
+      sock.once('error', reject);
+      const t = setTimeout(() => reject(new Error('cookie connect timeout')), 3000);
+      t.unref?.();
+    });
+    const msg = await waitFor(
+      () => msgs.find((m) => m.type === 'leaderboard'),
+      (m) => m !== undefined,
+    );
+    expect(msg.eventSlug).toBe(slug);
+    // 역검증: 잘못된 서명의 토큰을 같은 쿠키명으로 보내면 401로 거부
+    // (참고: 쿠키가 아예 없으면 익명 읽기 전용 연결로 허용된다)
+    sock.close();
+    await new Promise((r) => setTimeout(r, 100));
+
+    const badToken = signWsToken('wrong-secret-entirely!!', { sub: 'x', role: 'player' });
+    const sock2 = new WsClient(`ws://127.0.0.1:${port}/ws?event=${slug}`, {
+      headers: { Cookie: `flagstorm_session=${badToken}` },
+    });
+    const rejected = await new Promise<boolean>((resolve) => {
+      sock2.once('open', () => resolve(false));
+      sock2.once('error', () => resolve(true));
+      const t = setTimeout(() => resolve(false), 3000);
+      t.unref?.();
+    });
+    expect(rejected).toBe(true);
+    sock2.close();
+  });
+
+  it('admin 채널 role 게이팅: player 거부, organizer는 구독+공지 수신', async () => {
+    const slug = uniqueSlug('ws-admingate');
+    await startApp({});
+
+    // player 역할 → admin 채널 구독 거부
+    const cPlayer = await newClient(slug, signWsToken(TEST_SECRET, { sub: 'p1', role: 'player' }));
+    await waitForSnapshot(cPlayer);
+    cPlayer.ws.send(
+      JSON.stringify({ type: 'subscribe', channels: [{ kind: 'admin', eventSlug: slug }] }),
+    );
+    const err = await waitFor(
+      () => cPlayer.messages.find((m) => m.type === 'error'),
+      (m) => m !== undefined,
+    );
+    expect(String(err.message)).toContain('role');
+    await cPlayer.close();
+
+    // organizer 역할 → 구독 성공 + admin 채널(announcement) 수신
+    const cOrg = await newClient(slug, signWsToken(TEST_SECRET, { sub: 'o1', role: 'organizer' }));
+    await waitForSnapshot(cOrg);
+    cOrg.ws.send(
+      JSON.stringify({ type: 'subscribe', channels: [{ kind: 'admin', eventSlug: slug }] }),
+    );
+    await new Promise((r) => setTimeout(r, 150)); // 구독 반영 대기
+    await pub.publishAnnouncement(slug, {
+      id: 'ann-gate',
+      eventId: 'ev',
+      title: '게이팅 테스트',
+      body: 'b',
+      priority: 'info',
+      publishedAt: new Date().toISOString(),
+      createdBy: 'u',
+    });
+    const msg = await waitFor(
+      () => cOrg.messages.find((m) => m.type === 'announcement'),
+      (m) => m !== undefined,
+    );
+    expect((msg.announcement as Record<string, unknown>).id).toBe('ann-gate');
+    await cOrg.close();
   });
 
   it('event 슬러그 패턴 위반 → 400', async () => {
@@ -204,10 +350,13 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
     expect(await rawGet(port, '/ws')).toBe(400);
   });
 
-  it('WS 클라이언트 비인증 연결 → 실패 (401로 거부)', async () => {
+  it('잘못된 형식 토큰 클라이언트 → 연결 실패 (401)', async () => {
     await startApp({});
     const slug = uniqueSlug('ws-cli-auth');
-    await expect(connectClient(port, slug)).rejects.toThrow();
+    // 형식은 맞지만 서명이 유효하지 않은 토큰 → 401 → WS 클라이언트는 실패
+    await expect(
+      connectClient(port, slug, signWsToken('totally-wrong-secret!!', { sub: 'x', role: 'player' })),
+    ).rejects.toThrow();
   });
 
   it('Stream A 토큰 형식({sub, role, exp}) 호환 — submit 인증 컨텍스트에 role 전달', async () => {
@@ -357,7 +506,7 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
         };
       },
     });
-    const token = signWsToken(TEST_SECRET, { sub: 'user-42', teamId: 'team-7' });
+    const token = signWsToken(TEST_SECRET, { sub: 'user-42', role: 'organizer', teamId: 'team-7' });
     const c = await newClient(slug, token);
     await waitForSnapshot(c);
 
@@ -386,6 +535,7 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
     expect(calls[0].req).toEqual(submission);
     // 인증 컨텍스트: 토큰 클레임 그대로 전달
     expect(calls[0].auth.userId).toBe('user-42');
+    expect(calls[0].auth.role).toBe('organizer');
     expect(calls[0].auth.teamId).toBe('team-7');
     expect(calls[0].auth.claims.sub).toBe('user-42');
     await c.close();
@@ -591,5 +741,17 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
     );
     expect(ack.requestId).toBe('after-bad');
     await c.close();
+  });
+});
+
+/** 순수 함수 단위 테스트 — 인프라 불필요 (skipIf 밖) */
+describe('maskTokenInUrl (unit)', () => {
+  it('?token= 쿼리 파라미터를 마스킹한다 (NFR-6)', () => {
+    expect(maskTokenInUrl('/ws?event=demo&token=abc.def.ghi&x=1')).toBe(
+      '/ws?event=demo&token=***&x=1',
+    );
+    expect(maskTokenInUrl('/ws?token=only-one')).toBe('/ws?token=***');
+    expect(maskTokenInUrl('/ws?event=demo')).toBe('/ws?event=demo');
+    expect(maskTokenInUrl('/ws')).toBe('/ws');
   });
 });

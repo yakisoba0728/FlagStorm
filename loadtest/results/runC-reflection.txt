@@ -1,0 +1,95 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: loadtest/k6-reflection.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 1 max VUs, 10m30s max duration (incl. graceful stop):
+              * default: 20 iterations shared among 1 VUs (maxDuration: 10m0s, gracefulStop: 30s)
+
+time="2026-12-10T21:16:24+09:00" level=info msg="setup done: event=ltr-r4-202612101216 team=reflection-team challenges=20" source=console
+
+
+  █ THRESHOLDS 
+
+    reflection_ms
+    ✓ 'p(95)<2000' p(95)=21.5ms
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 85      162.368449/s
+    checks_succeeded...: 100.00% 85 out of 85
+    checks_failed......: 0.00%   0 out of 85
+
+    ✓ setup: register 201
+    ✓ setup: create event 201
+    ✓ setup: published 200
+    ✓ setup: live 200
+    ✓ setup: challenge probe-0 201
+    ✓ setup: challenge probe-1 201
+    ✓ setup: challenge probe-2 201
+    ✓ setup: challenge probe-3 201
+    ✓ setup: challenge probe-4 201
+    ✓ setup: challenge probe-5 201
+    ✓ setup: challenge probe-6 201
+    ✓ setup: challenge probe-7 201
+    ✓ setup: challenge probe-8 201
+    ✓ setup: challenge probe-9 201
+    ✓ setup: challenge probe-10 201
+    ✓ setup: challenge probe-11 201
+    ✓ setup: challenge probe-12 201
+    ✓ setup: challenge probe-13 201
+    ✓ setup: challenge probe-14 201
+    ✓ setup: challenge probe-15 201
+    ✓ setup: challenge probe-16 201
+    ✓ setup: challenge probe-17 201
+    ✓ setup: challenge probe-18 201
+    ✓ setup: challenge probe-19 201
+    ✓ setup: team 201
+    ✓ probe: submit 200
+    ✓ probe: leaderboard reflected new score
+    ✓ probe: ws 101
+
+    CUSTOM
+    reflection_ms..................: avg=14.1ms   min=12ms     med=13ms     max=31ms     p(90)=16.5ms   p(95)=21.5ms  
+    submit_rest_ms.................: avg=13.59ms  min=11.35ms  med=11.95ms  max=30.18ms  p(90)=16.53ms  p(95)=21.18ms 
+
+    HTTP
+    http_req_blocked...............: avg=25.06µs  min=2.07µs   med=3.38µs   max=487.41µs p(90)=8.25µs   p(95)=124.04µs
+    http_req_connecting............: avg=4.75µs   min=0s       med=0s       max=125.14µs p(90)=0s       p(95)=0s      
+    http_req_duration..............: avg=10.27ms  min=4.05ms   med=7.86ms   max=72.64ms  p(90)=13.12ms  p(95)=19.78ms 
+      { expected_response:true }...: avg=10.27ms  min=4.05ms   med=7.86ms   max=72.64ms  p(90)=13.12ms  p(95)=19.78ms 
+    http_req_failed................: 0.00%  0 out of 45
+    http_req_receiving.............: avg=56.4µs   min=31.46µs  med=50.6µs   max=131.18µs p(90)=75.7µs   p(95)=94µs    
+    http_req_sending...............: avg=18.65µs  min=8.99µs   med=14.74µs  max=51.84µs  p(90)=31.32µs  p(95)=39.88µs 
+    http_req_tls_handshaking.......: avg=0s       min=0s       med=0s       max=0s       p(90)=0s       p(95)=0s      
+    http_req_waiting...............: avg=10.19ms  min=3.99ms   med=7.8ms    max=72.46ms  p(90)=13.04ms  p(95)=19.71ms 
+    http_reqs......................: 45     85.959767/s
+
+    EXECUTION
+    iteration_duration.............: avg=16.39ms  min=14.14ms  med=14.7ms   max=33.46ms  p(90)=19.25ms  p(95)=24.06ms 
+    iterations.....................: 20     38.204341/s
+
+    NETWORK
+    data_received..................: 134 kB 255 kB/s
+    data_sent......................: 41 kB  78 kB/s
+
+    WEBSOCKET
+    ws_connecting..................: avg=689.05µs min=537.41µs med=670.68µs max=983.55µs p(90)=871.37µs p(95)=942.05µs
+    ws_msgs_received...............: 230    439.349921/s
+    ws_msgs_sent...................: 20     38.204341/s
+    ws_session_duration............: avg=16.31ms  min=14.05ms  med=14.63ms  max=33.32ms  p(90)=19.15ms  p(95)=23.98ms 
+    ws_sessions....................: 20     38.204341/s
+
+
+
+
+running (00m00.5s), 0/1 VUs, 20 complete and 0 interrupted iterations
+default ✓ [ 100% ] 1 VUs  00m00.3s/10m0s  20/20 shared iters

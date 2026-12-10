@@ -148,11 +148,20 @@ export class FakeJeopardyEngine implements JeopardyEngineLike {
 export type FakeRuleEvent = Partial<ScoringEventDraft> &
   Pick<ScoringEventDraft, 'type' | 'pointsDelta'>;
 
+/** 규칙 알림 (RuleEvaluationResult['notifications'] 항목과 동일 형태) */
+export interface FakeRuleNotification {
+  channel: 'feed' | 'announcement';
+  message: string;
+}
+
 /**
- * 메모리 규칙 평가기 — 호출을 기록하고 설정된 규칙 이벤트를 반환한다.
+ * 메모리 규칙 평가기 — 호출을 기록하고 설정된 규칙 이벤트/알림을 반환한다.
  * 초안의 eventId/teamId는 트리거 컨텍스트(context.eventId/teamId)에서 채운다.
  */
-export function createFakeRulesEvaluator(ruleEvents: FakeRuleEvent[] = []) {
+export function createFakeRulesEvaluator(
+  ruleEvents: FakeRuleEvent[] = [],
+  notifications: FakeRuleNotification[] = [],
+) {
   const calls: Array<{ rules: ScoringRule[]; trigger: RuleTriggerContext }> = [];
   const fn = async (
     rules: ScoringRule[],
@@ -174,7 +183,7 @@ export function createFakeRulesEvaluator(ruleEvents: FakeRuleEvent[] = []) {
       idempotencyKey: draft.idempotencyKey ?? `fake-rule:${i}`,
       subject: draft.subject ?? {},
     }));
-    return { events, notifications: [] };
+    return { events, notifications };
   };
   return Object.assign(fn, { calls });
 }

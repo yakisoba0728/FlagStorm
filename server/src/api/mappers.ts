@@ -91,6 +91,32 @@ export function mapChallenge(row: ChallengeRow): Challenge {
   };
 }
 
+/**
+ * 참가자 관점 문제 맵핑 — 정답 노출 필드를 가린다.
+ * - 운영자/작성자에게는 전체 config (mapChallenge와 동일)
+ * - 참가자에게는 flag에서 {type}만, hints에서 {id, cost}만 반환
+ *   (value/pattern/dynamicSecretRef 등 정답 hintText/revealAt 숨김)
+ */
+export function mapChallengeForPlayer(
+  row: ChallengeRow,
+  isWriter: boolean,
+): Challenge {
+  const base = mapChallenge(row);
+  if (isWriter) return base;
+  const config = base.config;
+  return {
+    ...base,
+    config: {
+      ...config,
+      flag: { type: config.flag.type },
+      // Hint 계약상 text가 필수이지만 참가자 뷰에서는 숨긴다 — 구조적 부분 집합
+      hints: config.hints.map(
+        (h) => ({ id: h.id, cost: h.cost }) as Challenge['config']['hints'][number],
+      ),
+    },
+  };
+}
+
 export function mapSubmission(row: SubmissionRow): Submission {
   return {
     id: row.id,

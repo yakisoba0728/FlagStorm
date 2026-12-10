@@ -152,7 +152,12 @@ export class LocalProvider implements RunnerProvider {
     const child = spawn('/bin/sh', ['-c', spec.command ?? 'true'], {
       detached: false,
       stdio: 'ignore',
-      env: { ...process.env, ...spec.env },
+      // 부모 process.env 전체를 상속하지 않는다 (비밀/환경 유출 방지, NFR-6).
+      // 셸과 node 실행에 필요한 최소 변수만 전달하고 spec.env를 병합한다.
+      env: {
+        PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+        ...(spec.env ?? {}),
+      },
     });
     // spawn 실패(exit 없음, error 이벤트)는 핸들 error로 표시
     child.once('error', () => {

@@ -8,12 +8,17 @@
  *   공유 구독자의 Redis 채널 참조 카운트를 관리한다 (마지막 구독자 해제 시 UNSUBSCRIBE).
  *
  * 보안 (보안 검토 반영):
- * - 연결 시 세션 토큰 검증 (쿠키 `token` 또는 쿼리 `?token=`): HMAC-SHA256 서명
- *   JWT식 토큰(`base64url(header).base64url(payload).sig`)의 서명+만료 검증만 수행.
- *   실패 시 HTTP 401 (업그레이드 전 거부). 토큰 형상은 Stream A auth.ts와 동일:
- *   payload `{ sub, role, exp }` (sub/userId 중 하나 필수, exp는 초 단위 epoch).
+ * - 연결 시 세션 토큰 검증 — REST와 동일한 Stream A auth.ts의 verifyToken 재사용
+ *   (HMAC-SHA256 서명 + exp + payload 구조). 추출 우선순위:
+ *   쿼리 `?token=`(비브라우저 클라이언트) > 쿠키 `flagstorm_session`(SESSION_COOKIE,
+ *   REST와 동일 쿠키명) > 쿠키 `token`(레거시 호환). 토큰이 있지만 유효하지 않으면
+ *   HTTP 401 (업그레이드 전 거부). 토큰이 없으면 익명 읽기 전용 연결 허용
+ *   (관전 화면: 구독/수신만 가능, submit은 ack 'unauthorized', admin 채널은 role 게이팅).
+ *   NFR-6: `?token=` 사용 시 접근 로그에 원문 토큰이 남지 않도록 URL 마스킹(maskTokenInUrl).
  *   시크릿: opts.authSecret > env FLAGSTORM_WS_AUTH_SECRET > env SESSION_SECRET.
  *   (방어적으로 미인증 연결에서 submit이 도달하면 ack error code 'unauthorized')
+ * - admin 채널 role 게이팅: role이 organizer/admin인 연결만 `admin` 채널 구독 허용
+ *   (인스턴스 내부 엔드포인트 정보 유출 방지).
  * - submit 레이트 리밋: 이벤트 설정 rateLimits.submissionsPerMinPerTeam(또는 opts
  *   기본값) — Redis INCR+TTL 60초 창, 키 `rl:{eventId}:{teamId}:submits`
  *   (REST 경로와 동일 스키마; teamId 클레임 없으면 userId로 대체).
@@ -40,18 +45,19 @@ import type {
   WsClientMessage,
   WsServerMessage,
 } from '@flagstorm/shared';
+import { SESSION_COOKIE, verifyToken, type TokenPayload } from '../api/auth.js';
 import { feedSeqKey, feedStreamKey, rtChannel } from './redis-publisher.js';
 import type { LeaderboardExtras } from './leaderboard.js';
 import type { LeaderboardService } from './types.js';
 
 /** 토큰 검증 통과 시 onSubmit에 전달되는 인증 컨텍스트 */
 export interface WsAuthContext {
-  /** 토큰 payload의 `sub`(또는 `userId`) 클레임 */
+  /** 토큰 payload의 `sub` 클레임 (사용자 id) */
   userId: string;
   /** 토큰 payload의 `teamId` 클레임 (없으면 null — 레이트 리밋 신원은 userId 대체) */
   teamId: string | null;
-  /** 토큰 payload의 `role` 클레임 (Stream A auth.ts 형식; 없으면 undefined) */
-  role?: string;
+  /** 토큰 payload의 `role` 클레임 (Stream A: player/author/organizer/admin) */
+  role: string;
   /** 전체 payload 클레임 */
   claims: Record<string, unknown>;
 }
@@ -116,54 +122,54 @@ const SLUG_PATTERN = /^[a-z0-9-]{3,40}$/;
 const WS_CHANNEL_KINDS = new Set(['leaderboard', 'feed', 'team', 'admin']);
 
 /**
- * 세션 토큰 검증 — HMAC 서명 JWT식 토큰(`h.p.s`, base64url)의 서명과 만료만 검사.
- * 토큰 형상: payload는 `{ sub?: string, userId?: string, teamId?: string, exp?: number(초), ... }`.
- * 검증 실패 시 null.
+ * Stream A auth.ts verifyToken(HMAC-SHA256 서명 + exp + 구조) 결과를
+ * WS 인증 컨텍스트로 매핑한다. 검증 자체는 REST와 동일한 verifyToken 재사용.
  */
-export function verifyWsToken(token: string, secret: string): WsAuthContext | null {
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const [header, payload, signature] = parts;
-  if (!header || !payload || !signature) return null;
-
-  // 서명 검증 (타이밍 안전 비교)
-  const expected = createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url');
-  const sigBuf = Buffer.from(signature, 'base64url');
-  const expBuf = Buffer.from(expected, 'base64url');
-  if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) return null;
-
-  let claims: unknown;
-  try {
-    claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-  } catch {
-    return null;
-  }
-  if (typeof claims !== 'object' || claims === null || Array.isArray(claims)) return null;
-  const c = claims as Record<string, unknown>;
-
-  // 만료 검사 (exp: 초 단위 epoch — 없으면 만료 없음으로 간주)
-  if (typeof c.exp === 'number' && c.exp * 1000 < Date.now()) return null;
-
-  const userId = typeof c.sub === 'string' ? c.sub : typeof c.userId === 'string' ? c.userId : null;
-  if (!userId) return null;
-  const teamId = typeof c.teamId === 'string' && c.teamId ? c.teamId : null;
-  const role = typeof c.role === 'string' && c.role ? c.role : undefined;
-  return { userId, teamId, role, claims: c };
+export function wsAuthFromTokenPayload(payload: TokenPayload): WsAuthContext {
+  const claims: Record<string, unknown> = { ...payload };
+  return {
+    userId: payload.sub,
+    teamId: typeof claims.teamId === 'string' && claims.teamId ? claims.teamId : null,
+    role: payload.role,
+    claims,
+  };
 }
 
-/** 테스트/서버 공용: HMAC-SHA256 서명 JWT식 토큰 생성 */
+/**
+ * NFR-6: 접근 로그용 URL에서 `?token=` 쿼리 파라미터를 마스킹한다.
+ * 예: '/ws?event=demo&token=abc.def.ghi' → '/ws?event=demo&token=***'
+ */
+export function maskTokenInUrl(url: string): string {
+  return url.replace(/([?&]token=)[^&]*/, '$1***');
+}
+
+/**
+ * 테스트/서버 공용: HMAC-SHA256 서명 JWT식 토큰 생성.
+ * Stream A verifyToken이 `exp`를 요구하므로 — 미지정 시 기본 1시간 만료로
+ * 채운다 (payload에 exp를 직접 넣으면 그것으로 덮어써짐).
+ * 형상: `{ sub, role, exp, ...추가클레임 }` (TokenPayload 호환).
+ */
 export function signWsToken(
   secret: string,
   payload: Record<string, unknown>,
   header: Record<string, unknown> = { alg: 'HS256', typ: 'JWT' },
 ): string {
+  const full: Record<string, unknown> = {
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    ...payload,
+  };
   const h = Buffer.from(JSON.stringify(header)).toString('base64url');
-  const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const p = Buffer.from(JSON.stringify(full)).toString('base64url');
   const s = createHmac('sha256', secret).update(`${h}.${p}`).digest('base64url');
   return `${h}.${p}.${s}`;
 }
 
-/** 토큰 추출: 쿼리 `?token=` 우선, 없으면 쿠키 `token=` */
+/**
+ * 토큰 추출 우선순위:
+ * 1. 쿼리 `?token=` — 비브라우저 클라이언트용 (접근 로그 마스킹은 preHandler에서 수행)
+ * 2. 쿠키 `flagstorm_session` — SESSION_COOKIE, REST와 동일 쿠키명 (브라우저 WS)
+ * 3. 쿠키 `token` — 레거시 호환
+ */
 function extractToken(query: unknown, cookieHeader: string | undefined): string | null {
   if (query && typeof query === 'object') {
     const q = (query as Record<string, unknown>).token;
@@ -171,19 +177,21 @@ function extractToken(query: unknown, cookieHeader: string | undefined): string 
     if (Array.isArray(q) && typeof q[0] === 'string' && q[0]) return q[0];
   }
   if (typeof cookieHeader === 'string') {
+    const cookies: Record<string, string> = {};
     for (const pair of cookieHeader.split(';')) {
       const idx = pair.indexOf('=');
       if (idx < 0) continue;
       const name = pair.slice(0, idx).trim();
-      const value = pair.slice(idx + 1).trim();
-      if (name === 'token' && value) {
-        try {
-          return decodeURIComponent(value);
-        } catch {
-          return value;
-        }
+      let value = pair.slice(idx + 1).trim();
+      try {
+        value = decodeURIComponent(value);
+      } catch {
+        /* URI 디코딩 실패 시 원문 사용 */
       }
+      if (name && value) cookies[name] = value;
     }
+    if (cookies[SESSION_COOKIE]) return cookies[SESSION_COOKIE];
+    if (cookies.token) return cookies.token;
   }
   return null;
 }
@@ -317,26 +325,30 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
           return;
         }
 
-        // 2) 세션 토큰: 쿼리 또는 쿠키, HMAC 서명 + 만료 검증
+        // 2) 세션 토큰: 쿼리 ?token= 또는 쿠키(flagstorm_session/token).
+        //    토큰이 없으면 익명 읽기 전용 연결 허용 (관전 화면 — 구독/수신만).
+        //    검증은 REST와 동일한 Stream A auth.ts verifyToken (서명+만료+구조).
         const token = extractToken(q, req.headers.cookie);
-        if (!token) {
-          await reply.code(401).send({
-            statusCode: 401,
-            error: 'Unauthorized',
-            message: 'Missing session token (query ?token= or cookie token=)',
-          });
-          return;
+        if (token) {
+          try {
+            const payload = verifyToken(token, secret);
+            (req as FastifyRequest & { wsAuth?: WsAuthContext }).wsAuth =
+              wsAuthFromTokenPayload(payload);
+          } catch {
+            await reply.code(401).send({
+              statusCode: 401,
+              error: 'Unauthorized',
+              message: 'Invalid or expired session token',
+            });
+            return;
+          }
+          // NFR-6: ?token= 사용 시 접근 로그에 원문 토큰이 남지 않도록 마스킹
+          // (토큰 추출 완료 후 — 쿼리 파싱에는 영향 없음. fastify의 request.url은
+          //  raw.url의 getter이므로 raw.url만 치환하면 로그에도 반영된다)
+          req.raw.url = maskTokenInUrl(req.raw.url ?? '');
         }
-        const auth = verifyWsToken(token, secret);
-        if (!auth) {
-          await reply.code(401).send({
-            statusCode: 401,
-            error: 'Unauthorized',
-            message: 'Invalid or expired session token',
-          });
-          return;
-        }
-        (req as FastifyRequest & { wsAuth?: WsAuthContext }).wsAuth = auth;
+        // 익명(토큰 없음): wsAuth 미부착 — 핸들러의 방어 분리가
+        // submit을 ack 'unauthorized'로 응답하고, admin 채널은 role 게이팅으로 거부됨.
       },
     },
     async (socket, req) => {
@@ -447,38 +459,6 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
         return out;
       }
 
-      // ── 초기 스냅샷: 리더보드 + 최근 피드 20건 ──────────────
-      try {
-        const lb = await opts.leaderboard.getLeaderboard(connEventSlug);
-        const seq = await currentFeedSeq(connEventSlug);
-        send({ type: 'leaderboard', seq, eventSlug: connEventSlug, entries: lb.entries });
-
-        const recent = (await opts.redis.xrevrange(
-          feedStreamKey(connEventSlug),
-          '+',
-          '-',
-          'COUNT',
-          20,
-        )) as Array<[string, string[]]>;
-        for (const [, fields] of [...recent].reverse()) {
-          const obj = fieldsToObject(fields);
-          if (!obj.item) continue;
-          try {
-            send({
-              type: 'feed',
-              seq: Number(obj.seq ?? 0),
-              eventSlug: connEventSlug,
-              item: JSON.parse(obj.item),
-            });
-          } catch {
-            // 손상된 이력 항목은 건너뜀
-          }
-        }
-      } catch (err) {
-        app.log.warn({ err, eventSlug: connEventSlug }, '[ws] initial snapshot failed');
-        send({ type: 'error', message: 'initial snapshot failed' });
-      }
-
       // ── 하트비트: 30초 ping, pong 없으면 종료 ────────────────
       let alive = true;
       socket.on('pong', () => {
@@ -535,6 +515,15 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
             }
             let capReported = false;
             for (const ch of channels) {
+              // admin 채널 role 게이팅: organizer/admin 역할만 구독 허용
+              // (인스턴스 내부 엔드포인트 정보 유출 방지)
+              if (ch.kind === 'admin' && auth?.role !== 'organizer' && auth?.role !== 'admin') {
+                send({
+                  type: 'error',
+                  message: 'admin channel requires role: organizer or admin',
+                });
+                continue;
+              }
               for (const rc of redisChannelsFor(ch, connEventSlug)) {
                 // 연결당 총 채널 수 상한 (기존 채널 재구독은 카운트 증가만)
                 if (!chanCounts.has(rc) && chanCounts.size >= maxChannelsPerConnection) {
@@ -681,6 +670,40 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
             send({ type: 'error', message: `unknown message type: ${String((msg as { type?: unknown }).type)}` });
         }
       });
+
+      // ── 초기 스냅샷: 리더보드 + 최근 피드 20건 ──────────────
+      // 메시지 리스너 등록 후에 전송한다 — 클라이언트가 onopen 즉시 subscribe를
+      // 보내도 유실되지 않도록 (리스너 등록 전 도착 메시지는 EventEmitter로 유실됨).
+      try {
+        const lb = await opts.leaderboard.getLeaderboard(connEventSlug);
+        const seq = await currentFeedSeq(connEventSlug);
+        send({ type: 'leaderboard', seq, eventSlug: connEventSlug, entries: lb.entries });
+
+        const recent = (await opts.redis.xrevrange(
+          feedStreamKey(connEventSlug),
+          '+',
+          '-',
+          'COUNT',
+          20,
+        )) as Array<[string, string[]]>;
+        for (const [, fields] of [...recent].reverse()) {
+          const obj = fieldsToObject(fields);
+          if (!obj.item) continue;
+          try {
+            send({
+              type: 'feed',
+              seq: Number(obj.seq ?? 0),
+              eventSlug: connEventSlug,
+              item: JSON.parse(obj.item),
+            });
+          } catch {
+            // 손상된 이력 항목은 건너뜀
+          }
+        }
+      } catch (err) {
+        app.log.warn({ err, eventSlug: connEventSlug }, '[ws] initial snapshot failed');
+        send({ type: 'error', message: 'initial snapshot failed' });
+      }
 
       // ── 정리: close/error 시 리스너 + Redis 구독 해제 ────────
       const cleanup = (): void => {

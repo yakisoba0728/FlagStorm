@@ -6,8 +6,10 @@ import { asc, desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import {
   EVENT_STATUS_TRANSITIONS,
+  deepMergeConfig,
   mergeEventConfig,
   type CompetitionMode,
+  type DeepPartial,
   type EventConfig,
   type ExportResponse,
   type LeaderboardResponse,
@@ -28,7 +30,7 @@ import {
 import type { AppDeps, AppOptions } from '../app.js';
 import { mapChallenge, mapEvent, mapScoringEvent, mapService, mapSubmission, mapTeam } from './mappers.js';
 import { assertEventWriter, badRequest, findEventBySlug, findUserTeamsInEvent } from './helpers.js';
-import { requireAuth } from './auth.js';
+import { requireAuth, requireRole } from './auth.js';
 
 const MODES = [
   'jeopardy',
@@ -119,6 +121,64 @@ export const eventConfigSchema = z.object({
     .optional(),
 });
 
+/** RuleCondition (shared 타입) — field별 판별 유니온 zod 버전 */
+const ruleConditionSchema = z.discriminatedUnion('field', [
+  z.object({
+    field: z.literal('category'),
+    op: z.enum(['eq', 'in']),
+    value: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+  }),
+  z.object({
+    field: z.literal('points'),
+    op: z.enum(['gte', 'lte', 'eq']),
+    value: z.number(),
+  }),
+  z.object({
+    field: z.literal('tag'),
+    op: z.literal('eq'),
+    value: z.string().min(1),
+  }),
+  z.object({
+    field: z.literal('team'),
+    op: z.literal('eq'),
+    value: z.string().min(1),
+  }),
+  z.object({
+    field: z.literal('timeWindow'),
+    op: z.literal('within'),
+    value: z.object({
+      startMin: z.number().min(0),
+      endMin: z.number().min(0).optional(),
+    }),
+  }),
+  z.object({
+    field: z.literal('count'),
+    op: z.literal('gte'),
+    value: z.number().int().min(0),
+  }),
+]);
+
+/** RuleEffect (shared 타입) — type별 판별 유니온 zod 버전 */
+const ruleEffectSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('add_points'), points: z.number().int() }),
+  z.object({
+    type: z.literal('multiply'),
+    factor: z.number().min(0.1).max(10),
+    applyTo: z.enum(['submission', 'team_total']),
+  }),
+  z.object({
+    type: z.literal('set_bonus'),
+    bonus: z.string().min(1),
+    points: z.number().int(),
+  }),
+  z.object({ type: z.literal('decay_apply'), decay: decaySchema }),
+  z.object({
+    type: z.literal('notify'),
+    channel: z.enum(['feed', 'announcement']),
+    message: z.string().min(1).max(2000),
+  }),
+]);
+
 const scoringRuleSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -133,10 +193,13 @@ const scoringRuleSchema = z.object({
     'time_elapsed',
     'manual',
   ]),
-  conditions: z.array(z.unknown()),
-  effects: z.array(z.unknown()),
+  conditions: z.array(ruleConditionSchema),
+  effects: z.array(ruleEffectSchema),
   version: z.number().int().positive(),
 });
+
+/** PATCH /api/events/:slug/status 전용 본문 */
+const statusSchema = z.object({ status: z.enum(STATUSES) });
 
 const createEventSchema = z.object({
   slug: z.string().regex(EVENT_SLUG_RE, 'slug must match ^[a-z0-9-]{3,40}$'),
@@ -168,21 +231,21 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
   const { db } = deps;
 
   return async function eventPlugin(app: FastifyInstance) {
-    // GET /api/events?status=... — 인증된 모든 역할
-    app.get(
-      '/events',
-      { preHandler: requireAuth(app) },
-      async (req) => {
-        const query = z
-          .object({ status: z.enum(STATUSES).optional() })
-          .safeParse(req.query);
-        if (!query.success) throw badRequest(app, query.error);
-        const rows = query.data.status
-          ? await db.select().from(events).where(eq(events.status, query.data.status)).orderBy(desc(events.createdAt))
-          : await db.select().from(events).orderBy(desc(events.createdAt));
-        return { events: rows.map(mapEvent) };
-      },
-    );
+    // GET /api/events?status=... — 공개 읽기 (관전 모드, 비로그인 허용)
+    app.get('/events', async (req) => {
+      const query = z
+        .object({ status: z.enum(STATUSES).optional() })
+        .safeParse(req.query);
+      if (!query.success) throw badRequest(app, query.error);
+      const rows = query.data.status
+        ? await db
+            .select()
+            .from(events)
+            .where(eq(events.status, query.data.status))
+            .orderBy(desc(events.createdAt))
+        : await db.select().from(events).orderBy(desc(events.createdAt));
+      return { events: rows.map(mapEvent) };
+    });
 
     // POST /api/events — 인증된 모든 역할 (생성자가 createdBy가 됨)
     app.post(
@@ -228,10 +291,9 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
       },
     );
 
-    // GET /api/events/:slug
+    // GET /api/events/:slug — 공개 읽기 (관전 모드)
     app.get<{ Params: { slug: string } }>(
       '/events/:slug',
-      { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
         return mapEvent(event);
@@ -263,9 +325,15 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
           statusChanged = true;
         }
 
+        // 중첩 부분 패치 — 기존 config에 deep-merge 후 기본값 채움
         const nextConfig =
           body.config !== undefined
-            ? mergeEventConfig({ ...(event.config as EventConfig), ...body.config })
+            ? mergeEventConfig(
+                deepMergeConfig(
+                  event.config as EventConfig,
+                  body.config as DeepPartial<EventConfig>,
+                ),
+              )
             : (event.config as EventConfig);
 
         const updates: Partial<typeof events.$inferInsert> = { updatedAt: new Date() };
@@ -294,20 +362,26 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
           before: before as unknown as Record<string, unknown>,
           after: after as unknown as Record<string, unknown>,
         });
+        // ADR-004 내구성 — live/scoring 전이 시 리더보드 복원 + 스냅샷 스케줄링
+        if (
+          statusChanged &&
+          (body.status === 'live' || body.status === 'scoring')
+        ) {
+          await deps.onEventWentLive?.(event.id);
+        }
         return after;
       },
     );
 
-    // GET /api/events/:slug/leaderboard — Stream C 리더보드 서비스에 위임
+    // GET /api/events/:slug/leaderboard — 공개 읽기 (관전 모드)
+    // Stream C 리더보드 서비스에 위임; myTeam은 인증 사용자에게만
     app.get<{ Params: { slug: string } }>(
       '/events/:slug/leaderboard',
-      { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
-        const user = req.user;
-        if (!user) throw app.httpErrors.unauthorized();
-        const userTeams = await findUserTeamsInEvent(db, user.id, event.id);
-        const myTeamId = userTeams[0]?.team.id;
+        const myTeamId = req.user
+          ? (await findUserTeamsInEvent(db, req.user.id, event.id))[0]?.team.id
+          : undefined;
         const lb = await deps.leaderboard.getLeaderboard(event.slug, myTeamId);
         const response: LeaderboardResponse = {
           eventId: event.id,
@@ -319,10 +393,54 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
       },
     );
 
+    // PATCH /api/events/:slug/status — 전용 상태 전이 (Stream D 경로 계약)
+    app.patch<{ Params: { slug: string } }>(
+      '/events/:slug/status',
+      { preHandler: requireAuth(app) },
+      async (req) => {
+        const event = await findEventBySlug(db, req.params.slug, app);
+        const user = req.user;
+        if (!user) throw app.httpErrors.unauthorized();
+        assertEventWriter(app, user, event);
+        const parsed = statusSchema.safeParse(req.body);
+        if (!parsed.success) throw badRequest(app, parsed.error);
+        const next = parsed.data.status;
+        // 동일 상태로의 전이는 no-op (감사 로그 없음)
+        if (next === event.status) return mapEvent(event);
+
+        const allowed = EVENT_STATUS_TRANSITIONS[event.status];
+        if (!allowed.includes(next)) {
+          throw app.httpErrors.conflict(
+            `Invalid status transition: ${event.status} -> ${next} (allowed: ${allowed.join(', ') || 'none'})`,
+          );
+        }
+        const before = mapEvent(event);
+        const [row] = await db
+          .update(events)
+          .set({ status: next, updatedAt: new Date() })
+          .where(eq(events.id, event.id))
+          .returning();
+        const after = mapEvent(row);
+        await db.insert(auditLog).values({
+          eventId: event.id,
+          actor: { type: 'user', id: user.id, name: user.displayName },
+          action: 'event.status_change',
+          before: { status: before.status },
+          after: { status: after.status },
+        });
+        // ADR-004 내구성 — live/scoring 전이 시 리더보드 복원 + 스냅샷 스케줄링
+        if (next === 'live' || next === 'scoring') {
+          await deps.onEventWentLive?.(event.id);
+        }
+        return after;
+      },
+    );
+
     // GET /api/events/:slug/export — 전체 이벤트 JSON export (FR-P3)
+    // PII(팀원 이메일) 포함 — organizer/admin 전용
     app.get<{ Params: { slug: string } }>(
       '/events/:slug/export',
-      { preHandler: requireAuth(app) },
+      { preHandler: requireRole(app, ['organizer', 'admin']) },
       async (req): Promise<ExportResponse> => {
         const event = await findEventBySlug(db, req.params.slug, app);
         const teamRows = await db.select().from(teams).where(eq(teams.eventId, event.id)).orderBy(asc(teams.createdAt));

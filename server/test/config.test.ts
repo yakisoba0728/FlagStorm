@@ -55,4 +55,37 @@ describe('loadConfig', () => {
   it('알 수 없는 NODE_ENV는 throw한다', () => {
     expect(() => loadConfig({ ...BASE_ENV, NODE_ENV: 'staging' })).toThrow();
   });
+
+  it('CORS_ORIGINS — 기본값은 개발용 Vite 출처, 쉼표 목록 파싱', () => {
+    const cfg = loadConfig({ ...BASE_ENV });
+    expect(cfg.CORS_ORIGINS).toEqual(['http://localhost:5173']);
+
+    const multi = loadConfig({
+      ...BASE_ENV,
+      CORS_ORIGINS: 'http://a.test, http://b.test ,http://c.test',
+    });
+    expect(multi.CORS_ORIGINS).toEqual([
+      'http://a.test',
+      'http://b.test',
+      'http://c.test',
+    ]);
+  });
+
+  it('COOKIE_SECURE — NODE_ENV 기반 기본값 + 명시적 오버라이드', () => {
+    // 개발 기본: false
+    expect(loadConfig({ ...BASE_ENV }).cookieSecure).toBe(false);
+    // 프로덕션 기본: true
+    expect(
+      loadConfig({ ...BASE_ENV, NODE_ENV: 'production' }).cookieSecure,
+    ).toBe(true);
+    // 명시적 오버라이드 (프로덕션에서도 false 허용)
+    expect(
+      loadConfig({ ...BASE_ENV, NODE_ENV: 'production', COOKIE_SECURE: 'false' })
+        .cookieSecure,
+    ).toBe(false);
+    // 개발에서도 true 허용
+    expect(
+      loadConfig({ ...BASE_ENV, COOKIE_SECURE: 'true' }).cookieSecure,
+    ).toBe(true);
+  });
 });

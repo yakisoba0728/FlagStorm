@@ -8,8 +8,13 @@
     "noEmit": true,
     "declaration": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client", "vitest/globals"]
+    "types": ["vite/client", "vitest/globals", "node"],
+    "baseUrl": ".",
+    "paths": {
+      "@server-src/*": ["../server/src/*"],
+      "@server-test/*": ["../server/test/*"]
+    }
   },
-  "include": ["src"],
+  "include": ["src", "e2e", "playwright.config.ts"],
   "exclude": ["node_modules", "dist"]
 }

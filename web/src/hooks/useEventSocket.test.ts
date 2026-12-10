@@ -1,7 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LeaderboardEntry, WsFeedItem } from '@flagstorm/shared';
-import { nextBackoffDelay, useEventSocket, WS_MAX_DELAY_MS } from './useEventSocket';
+import {
+  eventSocketUrl,
+  nextBackoffDelay,
+  useEventSocket,
+  WS_MAX_DELAY_MS,
+} from './useEventSocket';
 
 /** 테스트용 WebSocket 목 — 인스턴스를 수집해 open/message/close를 수동 trigger */
 class MockWebSocket {
@@ -293,5 +298,38 @@ describe('useEventSocket', () => {
     expect(nextBackoffDelay(4, () => 0.5)).toBe(16000);
     expect(nextBackoffDelay(5, () => 0.5)).toBe(WS_MAX_DELAY_MS);
     expect(nextBackoffDelay(10, () => 0.5)).toBe(WS_MAX_DELAY_MS);
+  });
+});
+
+describe('eventSocketUrl 토큰 (서버 WS 인증: 쿼리 ?token= 우선)', () => {
+  const loc = { protocol: 'http:', host: 'localhost:5173' } as Pick<Location, 'protocol' | 'host'>;
+
+  it('토큰 없으면 쿼리에 token이 없다', () => {
+    const url = eventSocketUrl('demo-ctf', loc, null);
+    expect(url).toBe('ws://localhost:5173/ws?event=demo-ctf');
+    expect(url).not.toContain('token=');
+  });
+
+  it('토큰 있으면 &token= 쿼리를 붙인다 (인코딩 포함)', () => {
+    const url = eventSocketUrl('demo-ctf', loc, 'abc.def_123-456');
+    expect(url).toBe('ws://localhost:5173/ws?event=demo-ctf&token=abc.def_123-456');
+    const special = eventSocketUrl('demo', loc, 'a b&c=d');
+    expect(special).toContain('token=a%20b%26c%3Dd');
+  });
+
+  it('https면 wss:// 스킴', () => {
+    const url = eventSocketUrl('demo', { protocol: 'https:', host: 'ctf.example.com' }, 'tok');
+    expect(url).toBe('wss://ctf.example.com/ws?event=demo&token=tok');
+  });
+
+  it('훅에 token 옵션을 주면 연결 URL에 토큰이 실린다', () => {
+    vi.useFakeTimers();
+    MockWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    renderHook(() => useEventSocket('demo', { token: 'session-token-1' }));
+    expect(MockWebSocket.instances[0].url).toContain('event=demo');
+    expect(MockWebSocket.instances[0].url).toContain('token=session-token-1');
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 });

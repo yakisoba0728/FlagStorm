@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T10:57:43.987Z",
+  "updatedAt": "2026-12-10T12:20:46.260Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,15 +125,15 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T10:57:43.987Z",
-      "status": "running",
-      "workerCount": 6,
+      "updatedAt": "2026-12-10T12:20:46.260Z",
+      "status": "done",
+      "workerCount": 11,
       "taskCounts": {
-        "total": 6,
+        "total": 11,
         "pending": 0,
         "blocked": 0,
-        "inProgress": 1,
-        "completed": 5,
+        "inProgress": 0,
+        "completed": 11,
         "failed": 0
       },
       "agents": [
@@ -141,11 +141,11 @@
           "name": "stream-a-server-core:astream",
           "role": "stream-a-server-core",
           "ownership": "astream-a-server-core-6fae795e800d4923",
-          "status": "running",
+          "status": "done",
           "currentStep": null,
-          "latestUpdate": null,
+          "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:57:43.987Z"
+          "updatedAt": "2026-12-10T11:33:46.270Z"
         },
         {
           "name": "stream-b-scoring:astream",
@@ -155,7 +155,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:50:04.634Z"
+          "updatedAt": "2026-12-10T11:16:41.627Z"
         },
         {
           "name": "stream-c-realtime:astream",
@@ -165,7 +165,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:50:59.451Z"
+          "updatedAt": "2026-12-10T11:23:54.548Z"
         },
         {
           "name": "stream-d-web:astream",
@@ -173,9 +173,9 @@
           "ownership": "astream-d-web-8b37ee894c062d17",
           "status": "done",
           "currentStep": null,
-          "latestUpdate": "Marked as stale during unmatched stop reconciliation - exceed...",
-          "completedSummary": "Marked as stale during unmatched stop reconciliation - exceed...",
-          "updatedAt": "2026-12-10T10:41:29.159Z"
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:23:56.258Z"
         },
         {
           "name": "stream-e-ad-koth-engines:astream",
@@ -195,33 +195,99 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:49:27.154Z"
+          "updatedAt": "2026-12-10T11:18:02.236Z"
+        },
+        {
+          "name": "m1-architect-review:am1-arc",
+          "role": "m1-architect-review",
+          "ownership": "am1-architect-review-4d89ff901860b3f4",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:37:42.366Z"
+        },
+        {
+          "name": "m1-security-review:am1-sec",
+          "role": "m1-security-review",
+          "ownership": "am1-security-review-af4ac33fd332c8ba",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:02:34.839Z"
+        },
+        {
+          "name": "m1-code-review:am1-cod",
+          "role": "m1-code-review",
+          "ownership": "am1-code-review-8e61c326a05a2f81",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:06:39.884Z"
+        },
+        {
+          "name": "m1-e2e-gate:am1-e2e",
+          "role": "m1-e2e-gate",
+          "ownership": "am1-e2e-gate-f2d1c13ecc56c824",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:54:51.056Z"
+        },
+        {
+          "name": "m1-loadtest-gate:am1-loa",
+          "role": "m1-loadtest-gate",
+          "ownership": "am1-loadtest-gate-f855b4470a06c417",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T12:20:46.260Z"
         }
       ],
       "timeline": [
         {
-          "id": "session-stop:astream-c-realtime-d63c3cc74c44ee06:2026-12-10T10:50:59.451Z",
-          "at": "2026-12-10T10:50:59.451Z",
+          "id": "session-stop:am1-architect-review-4d89ff901860b3f4:2026-12-10T11:37:42.366Z",
+          "at": "2026-12-10T11:37:42.366Z",
           "kind": "completion",
-          "agent": "stream-c-realtime:astream",
+          "agent": "m1-architect-review:am1-arc",
           "detail": "completed",
-          "sourceKey": "session-stop:astream-c-realtime-d63c3cc74c44ee06"
+          "sourceKey": "session-stop:am1-architect-review-4d89ff901860b3f4"
         },
         {
-          "id": "session-stop:astream-a-server-core-6fae795e800d4923:2026-12-10T10:57:43.763Z",
-          "at": "2026-12-10T10:57:43.763Z",
-          "kind": "completion",
-          "agent": "stream-a-server-core:astream",
-          "detail": "Marked as stale during unmatched stop reconciliation - exceeded timeout",
-          "sourceKey": "session-stop:astream-a-server-core-6fae795e800d4923"
-        },
-        {
-          "id": "session-start:astream-a-server-core-6fae795e800d4923:2026-12-10T10:57:43.987Z",
-          "at": "2026-12-10T10:57:43.987Z",
+          "id": "session-start:am1-e2e-gate-f2d1c13ecc56c824:2026-12-10T11:38:28.543Z",
+          "at": "2026-12-10T11:38:28.543Z",
           "kind": "update",
-          "agent": "stream-a-server-core:astream",
-          "detail": "started stream-a-server-core:astream",
-          "sourceKey": "session-start:astream-a-server-core-6fae795e800d4923"
+          "agent": "m1-e2e-gate:am1-e2e",
+          "detail": "started m1-e2e-gate:am1-e2e",
+          "sourceKey": "session-start:am1-e2e-gate-f2d1c13ecc56c824"
+        },
+        {
+          "id": "session-start:am1-loadtest-gate-f855b4470a06c417:2026-12-10T11:38:31.591Z",
+          "at": "2026-12-10T11:38:31.591Z",
+          "kind": "update",
+          "agent": "m1-loadtest-gate:am1-loa",
+          "detail": "started m1-loadtest-gate:am1-loa",
+          "sourceKey": "session-start:am1-loadtest-gate-f855b4470a06c417"
+        },
+        {
+          "id": "session-stop:am1-e2e-gate-f2d1c13ecc56c824:2026-12-10T11:54:51.056Z",
+          "at": "2026-12-10T11:54:51.056Z",
+          "kind": "completion",
+          "agent": "m1-e2e-gate:am1-e2e",
+          "detail": "completed",
+          "sourceKey": "session-stop:am1-e2e-gate-f2d1c13ecc56c824"
+        },
+        {
+          "id": "session-stop:am1-loadtest-gate-f855b4470a06c417:2026-12-10T12:20:46.260Z",
+          "at": "2026-12-10T12:20:46.260Z",
+          "kind": "completion",
+          "agent": "m1-loadtest-gate:am1-loa",
+          "detail": "completed",
+          "sourceKey": "session-stop:am1-loadtest-gate-f855b4470a06c417"
         }
       ]
     }

@@ -1,58 +1,26 @@
 {
   "version": 1,
   "entries": {
-    "445ed27a3872b681d98190bae61ccb84954e1bc4e140df5370be958dee776b3a": {
-      "last_emitted_at_ms": 1796900140380,
-      "message": "Verify changes work after editing. Test functionality before marking complete."
-    },
     "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
-      "last_emitted_at_ms": 1796900075046,
+      "last_emitted_at_ms": 1796905266978,
       "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
     },
+    "445ed27a3872b681d98190bae61ccb84954e1bc4e140df5370be958dee776b3a": {
+      "last_emitted_at_ms": 1796904975340,
+      "message": "Verify changes work after editing. Test functionality before marking complete."
+    },
     "466399dafa2d20f60587180bad0a07358eb7f2bce724df0ff682f038ad33f5ad": {
-      "last_emitted_at_ms": 1796899784882,
+      "last_emitted_at_ms": 1796904323201,
       "message": "Read multiple files in parallel when possible for faster analysis."
     },
-    "f22a4bddb513cf05c28e7affd70d715ac79f3c564c02719c4568e274bb3fa1d4": {
-      "last_emitted_at_ms": 1796899318097,
-      "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: 스트림 F: 프로바이더/워커 | Active agents: 2"
+    "6952f8917c8a99da93ac872eb75cdc22c790bc70f08a1a749822aeebe6ef832d": {
+      "last_emitted_at_ms": 1796902711391,
+      "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: M1 게이트: 부하 테스트 | Active agents: 1"
     },
-    "1dfdc6914ffb623638be5eb867334e43453bda83c86e5603c7c7bc1fe4af8440": {
-      "last_emitted_at_ms": 1796898959598,
-      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: 스트림 E: A&D/KoTH 엔진 | Active agents: 4"
-    },
-    "6e401412c61ac7f49a7cb0bd00b641167cc74b5447890efb9399a3d22b6efc0f": {
-      "last_emitted_at_ms": 1796898727435,
-      "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: 스트림 D: 웹 프론트엔드 | Active agents: 3"
-    },
-    "bedf039b4d469af0c07ca4fca0374df6d84b26b566cc928ec489e2e658f76498": {
-      "last_emitted_at_ms": 1796898718614,
-      "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: 스트림 C: 실시간/리더보드 | Active agents: 2"
-    },
-    "045b80f8af75009267b11af45ead6499e6b60a9f65600534ded4273e97a8f9b5": {
-      "last_emitted_at_ms": 1796898709674,
-      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: 스트림 B: 채점 엔진/원장 | Active agents: 1"
-    },
-    "4cfa0ff2ca3de947e41fb760812a85b2378e85eaefb7c4e4f23ea8bb8de3432c": {
-      "last_emitted_at_ms": 1796898701190,
-      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: 스트림 A: 서버 코어 API"
-    },
-    "35ae02f880edd242d043b79cef8f7e77821e280bfd8d468904bf800972945820": {
-      "last_emitted_at_ms": 1796898347160,
-      "message": "Spawning agent: general-purpose (sonnet) | Task: 네이밍/브랜딩/라이선스 조사 | Active agents: 3"
-    },
-    "8c116a23eb6f4f8058bba0aa824f5be12b8a897997f514ac4385997386f0591c": {
-      "last_emitted_at_ms": 1796898342181,
-      "message": "Spawning agent: oh-my-claudecode:architect (opus) | Task: 아키텍처 패턴 조사 | Active agents: 2"
-    },
-    "19ecebd3f30def48a6ed0b2c09eed4b011ed809a97ca6d8dce08922e6e4c6cc9": {
-      "last_emitted_at_ms": 1796898338290,
-      "message": "Spawning agent: general-purpose (sonnet) | Task: 대회 유형별 요구사항 조사 | Active agents: 1"
-    },
-    "b01e61f5334e0b8042c0377d75b5e68a81eaaed654c7cc2edcd192ca9fe8cb1a": {
-      "last_emitted_at_ms": 1796898333605,
-      "message": "Spawning agent: general-purpose (sonnet) | Task: 시장/경쟁 플랫폼 조사"
+    "cfcbe1c075e38f8fdc2f10b96494485615261706f905667300e0a0b37ef53f0b": {
+      "last_emitted_at_ms": 1796902708353,
+      "message": "Spawning agent: oh-my-claudecode:test-engineer (sonnet) | Task: M1 게이트: 브라우저 E2E"
     }
   },
-  "updated_at": "2026-12-10T10:55:40.380Z"
+  "updated_at": "2026-12-10T12:21:06.978Z"
 }

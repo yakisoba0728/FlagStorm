@@ -68,8 +68,14 @@ class FakeContainer implements DockerContainerLike {
 class FakeDockerClient implements DockerClientLike {
   containers = new Map<string, FakeContainer>();
   createdConfigs: Array<Record<string, unknown>> = [];
+  createdNetworks: Array<Record<string, unknown>> = [];
   failCreateWith: Error | null = null;
   private seq = 0;
+
+  async createNetwork(opts: Record<string, unknown>) {
+    this.createdNetworks.push(opts);
+    return { id: `net-${this.createdNetworks.length}`, Name: String(opts.Name ?? '') };
+  }
 
   async createContainer(opts: Record<string, unknown>) {
     if (this.failCreateWith) throw this.failCreateWith;
@@ -134,6 +140,7 @@ describe('DockerProvider.createInstance', () => {
       Image: string;
       Cmd: string[];
       Env: string[];
+      User: string;
       Labels: Record<string, string>;
       ExposedPorts: Record<string, unknown>;
       HostConfig: {
@@ -142,6 +149,8 @@ describe('DockerProvider.createInstance', () => {
         CapAdd?: string[];
         Privileged: boolean;
         ReadonlyRootfs: boolean;
+        PidsLimit: number;
+        NetworkMode: string;
         Memory?: number;
         MemorySwap?: number;
         CpuShares?: number;
@@ -149,6 +158,11 @@ describe('DockerProvider.createInstance', () => {
       };
     };
     expect(config.Image).toBe('flagstorm/web:latest');
+    // 비루트 실행 + 포크 폭주 방지
+    expect(config.User).toBe('65534:65534');
+    expect(config.HostConfig.PidsLimit).toBe(256);
+    // 팀별 격리 네트워크 (FR-A8)
+    expect(config.HostConfig.NetworkMode).toBe('flagstorm-ev-1-team-1');
     expect(config.Cmd).toEqual(['sh', '-c', 'node server.js']);
     expect(config.Env).toContain('FLAGSTORM_TEAM=team-1');
     expect(config.Labels[LABEL_EVENT]).toBe('ev-1');
@@ -178,6 +192,22 @@ describe('DockerProvider.createInstance', () => {
     await provider.createInstance({ ...SPEC, image: undefined });
     const config = client.createdConfigs[0] as { Image: string };
     expect(config.Image).toBe('flagstorm/challenge:latest');
+  });
+
+  it('동일 이벤트+팀 인스턴스는 네트워크를 재사용하고, 다른 팀은 별도 네트워크를 가진다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    await provider.createInstance({ ...SPEC, name: 'web-1' });
+    await provider.createInstance({ ...SPEC, name: 'web-2' });
+    await provider.createInstance({ ...SPEC, teamId: 'team-2', name: 'other' });
+
+    expect(client.createdNetworks).toHaveLength(2);
+    expect(client.createdNetworks[0]).toMatchObject({
+      Name: 'flagstorm-ev-1-team-1',
+      Driver: 'bridge',
+      Labels: { 'flagstorm.event': 'ev-1', 'flagstorm.team': 'team-1' },
+    });
+    expect(client.createdNetworks[1]).toMatchObject({ Name: 'flagstorm-ev-1-team-2' });
   });
 
   it('생성 실패 시 원시 오류 대신 error 상태 핸들을 반환한다 (던지지 않음)', async () => {

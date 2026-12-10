@@ -82,6 +82,11 @@ export interface AppDeps {
   rulesEvaluator: RulesEvaluator;
   publisher: RealtimePublisher;
   leaderboard: LeaderboardService;
+  /**
+   * 이벤트가 live/scoring으로 전이될 때 호출되는 선택적 훅 (ADR-004 내구성).
+   * index.ts는 리더보드 원장 복원 + 스냅샷 스케줄러 등록에 사용한다.
+   */
+  onEventWentLive?: (eventId: string) => void | Promise<void>;
 }
 
 /** 앱 동작 설정 (환경 변수에서 로드되어 전달된다) */
@@ -92,17 +97,32 @@ export interface AppOptions {
   eventFlagSecret: string;
   /** 세션 쿠키 Secure 플래그 (HTTPS 배포 시 true) */
   cookieSecure?: boolean;
+  /**
+   * CORS 허용 출처 목록 (CORS_ORIGINS). credentials: true와 함께 사용되며
+   * 목록에 없는 출처에는 CORS 헤더를 붙이지 않는다.
+   * 기본값: 개발용 Vite 출처.
+   */
+  corsOrigins?: string[];
+  /** 전역 레이트 리밋 최대 요청 수 (기본 300/분 — 부하 테스트·배포 튜닝용) */
+  rateLimitMax?: number;
+  /** 전역 레이트 리밋 시간 창(초) (기본 60) */
+  rateLimitWindowSec?: number;
   /** pino 로그 레벨 (기본 'info'; 테스트는 'silent') */
   logLevel?: string;
 }
 
-/** ChallengeConfig 기본값 채움 — 문제 설정 Partial을 완전한 형태로 정규화 */
+/** corsOrigins 미지정 시 기본 허용 출처 (개발용) */
+export const DEFAULT_CORS_ORIGINS = ['http://localhost:5173'];
+
+/**
+ * ChallengeConfig 기본값 채움 — 문제 설정 Partial을 완전한 형태로 정규화.
+ * 기본 플래그는 비어있지 않은 static 값 (약한 기본값 방지 — 생성 시 검증과 동일 규칙).
+ */
 export function withChallengeConfigDefaults(
   partial?: Partial<ChallengeConfig>,
 ): ChallengeConfig {
   return {
-    // 기본 플래그: static (값 미지정 — 운영자가 설정; 미설정 시 엔진은 false)
-    flag: { type: 'static', ...(partial?.flag ?? {}) },
+    flag: partial?.flag ?? { type: 'static', value: 'FLAGSTORM{changeme}' },
     hints: partial?.hints ?? [],
     unlock: partial?.unlock ?? { type: 'immediate' },
     ...(partial?.firstBloodBonus !== undefined
@@ -119,10 +139,17 @@ export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
   });
 
   // ── 플러그인 ────────────────────────────────────────────
-  app.register(cors, { origin: true, credentials: true });
+  // 허용 출처 목록만 자격증명(cookies)과 함께 허용 — 모든 출처 허용은 금지
+  app.register(cors, {
+    origin: options.corsOrigins ?? DEFAULT_CORS_ORIGINS,
+    credentials: true,
+  });
   app.register(cookie);
   // 전역 기본 레이트 리밋 (세부 제출 한도는 이벤트 설정 기반 — submissions.ts)
-  app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  app.register(rateLimit, {
+    max: options.rateLimitMax ?? 300,
+    timeWindow: `${options.rateLimitWindowSec ?? 60} second`,
+  });
   app.register(sensible);
 
   // ── 보안 헤더 (NFR-6) ──────────────────────────────────

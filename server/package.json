@@ -31,7 +31,7 @@
     "ioredis": "^5",
     "nanoid": "^5",
     "pg": "^8",
-    "zod": "^3.23"
+    "zod": "^4"
   },
   "devDependencies": {
     "@types/dockerode": "^4.0.2",

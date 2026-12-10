@@ -1,5 +1,5 @@
 {
-  "id": "69c46592-788c-4598-b1ad-6819ce4c4250",
+  "id": "55ea53a8-e581-4096-844f-5ef2473ac707",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -852,13 +852,13 @@
         "event_id": {
           "name": "event_id",
           "type": "uuid",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
         "team_id": {
           "name": "team_id",
           "type": "uuid",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
         "total": {
@@ -934,7 +934,15 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "score_snapshots_event_id_team_id_pk": {
+          "name": "score_snapshots_event_id_team_id_pk",
+          "columns": [
+            "event_id",
+            "team_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

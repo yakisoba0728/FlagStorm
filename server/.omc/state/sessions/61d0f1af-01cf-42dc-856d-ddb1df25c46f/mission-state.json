@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T10:48:58.742Z",
+  "updatedAt": "2026-12-10T11:13:34.817Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -7,14 +7,14 @@
       "name": "none",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:48:58.742Z",
-      "updatedAt": "2026-12-10T10:48:58.742Z",
+      "updatedAt": "2026-12-10T11:13:34.817Z",
       "status": "running",
-      "workerCount": 1,
+      "workerCount": 4,
       "taskCounts": {
-        "total": 1,
+        "total": 4,
         "pending": 0,
         "blocked": 0,
-        "inProgress": 1,
+        "inProgress": 4,
         "completed": 0,
         "failed": 0
       },
@@ -27,17 +27,63 @@
           "currentStep": null,
           "latestUpdate": null,
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:48:58.742Z"
+          "updatedAt": "2026-12-10T11:13:32.217Z"
+        },
+        {
+          "name": "stream-b-scoring:astream",
+          "role": "stream-b-scoring",
+          "ownership": "astream-b-scoring-25e68c81e56c24f2",
+          "status": "running",
+          "currentStep": null,
+          "latestUpdate": null,
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:13:30.727Z"
+        },
+        {
+          "name": "stream-d-web:astream",
+          "role": "stream-d-web",
+          "ownership": "astream-d-web-8b37ee894c062d17",
+          "status": "running",
+          "currentStep": null,
+          "latestUpdate": null,
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:13:33.721Z"
+        },
+        {
+          "name": "stream-f-providers-workers:astream",
+          "role": "stream-f-providers-workers",
+          "ownership": "astream-f-providers-workers-3a3eb51bd540f7eb",
+          "status": "running",
+          "currentStep": null,
+          "latestUpdate": null,
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T11:13:34.817Z"
         }
       ],
       "timeline": [
         {
-          "id": "session-start:astream-c-realtime-d63c3cc74c44ee06:2026-12-10T10:48:58.742Z",
-          "at": "2026-12-10T10:48:58.742Z",
+          "id": "session-start:astream-c-realtime-d63c3cc74c44ee06:2026-12-10T11:13:32.217Z",
+          "at": "2026-12-10T11:13:32.217Z",
           "kind": "update",
           "agent": "stream-c-realtime:astream",
           "detail": "started stream-c-realtime:astream",
           "sourceKey": "session-start:astream-c-realtime-d63c3cc74c44ee06"
+        },
+        {
+          "id": "session-start:astream-d-web-8b37ee894c062d17:2026-12-10T11:13:33.721Z",
+          "at": "2026-12-10T11:13:33.721Z",
+          "kind": "update",
+          "agent": "stream-d-web:astream",
+          "detail": "started stream-d-web:astream",
+          "sourceKey": "session-start:astream-d-web-8b37ee894c062d17"
+        },
+        {
+          "id": "session-start:astream-f-providers-workers-3a3eb51bd540f7eb:2026-12-10T11:13:34.817Z",
+          "at": "2026-12-10T11:13:34.817Z",
+          "kind": "update",
+          "agent": "stream-f-providers-workers:astream",
+          "detail": "started stream-f-providers-workers:astream",
+          "sourceKey": "session-start:astream-f-providers-workers-3a3eb51bd540f7eb"
         }
       ]
     }

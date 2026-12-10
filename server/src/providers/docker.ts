@@ -6,8 +6,14 @@
  *   diskMb는 docker 표준 API가 강제하지 못한다 — 볼륨 쿼터는 오케스트레이션
  *   계층(컴포즈/스토리지 드라이버) 책임으로 문서화한다.
  * - 최소 권한: privileged=false, cap_drop=ALL, 포트 <1024이면 NET_BIND_SERVICE만 추가.
+ * - 비루트 실행: User='65534:65534' (nobody UID:GID) — 기본 루트 실행 회피.
+ * - 포크 폭주 방지: HostConfig.PidsLimit (기본 256).
  * - read-only rootfs (ReadonlyRootfs=true) — 쓰기 필요한 이미지는 볼륨 마운트로 대응.
  * - 재시작: RestartPolicy 'unless-stopped' (크래시 후 자동 재시작, FR-A6 자동 재시작).
+ * - 네트워크: 팀별 사용자 정의 bridge 네트워크 (FR-A8 팀 간 격리).
+ *   네이밍 `flagstorm-{eventId}-{teamId}`, 라벨로 이벤트/팀 추적. 더 강한 격리가
+ *   필요하면 이벤트 전체를 한 네트워크로 묶는 방향(`flagstorm-{eventId}`)으로
+ *   networkNameFor만 교체하면 된다.
  *
  * 네트워킹 (FR-A8, research §4.3): 팀별 네트워크는 프로바이더가 만들지 않고
  * 배포 계층(컴포즈/프록시)이 관리한다. 프로바이더는 동적 호스트 포트 할당과
@@ -61,6 +67,12 @@ export interface DockerListEntryLike {
   State?: string;
 }
 
+/** 네트워크 생성 결과의 프로바이더가 소비하는 최소 부분 */
+export interface DockerNetworkLike {
+  id?: string;
+  Name?: string;
+}
+
 /**
  * dockerode 인스턴스가 구조적으로 만족하는 최소 인터페이스.
  * 기본 팩토리는 `new Docker()`(dockerode)를 반환한다.
@@ -69,6 +81,8 @@ export interface DockerClientLike {
   createContainer(opts: Record<string, unknown>): Promise<DockerContainerLike & { Id?: string }>;
   getContainer(id: string): DockerContainerLike;
   listContainers(opts?: Record<string, unknown>): Promise<DockerListEntryLike[]>;
+  /** 팀별 격리 네트워크 생성 (이미 존재하는 경우 예외 — 호출측이 무시) */
+  createNetwork(opts: Record<string, unknown>): Promise<DockerNetworkLike>;
 }
 
 export interface DockerProviderOptions {
@@ -81,6 +95,12 @@ export interface DockerProviderOptions {
   /** 헬스체크 프로브 함수 주입 (테스트용) */
   probe?: (endpoint: string | undefined, hc?: InstanceSpec['healthcheck']) => Promise<HealthProbeResult>;
 }
+
+/** 비루트 실행 기본 계정 — nobody UID:GID (이미지에 계정이 없어도 docker가 허용) */
+export const DEFAULT_CONTAINER_USER = '65534:65534';
+
+/** 컨테이너당 최대 프로세스 수 — 포크 폭주 방지 */
+export const DEFAULT_PIDS_LIMIT = 256;
 
 /** 라벨 스킴 — listInstances 필터링과 운영 대시보드 그룹핑에 사용 */
 export const LABEL_EVENT = 'flagstorm.event';
@@ -97,6 +117,8 @@ export class DockerProvider implements RunnerProvider {
   private readonly probeFn: NonNullable<DockerProviderOptions['probe']>;
   /** 생성한 인스턴스의 로컬 캐시 (스펙/핸들 유지 — 재시작·리셋에 재사용) */
   private readonly registry = new Map<string, InstanceHandle>();
+  /** 이미 생성(또는 시도)한 팀별 네트워크 — 이벤트당 1회만 생성 */
+  private readonly seenNetworks = new Set<string>();
 
   constructor(opts: DockerProviderOptions = {}) {
     this.host = opts.host ?? 'localhost';
@@ -121,7 +143,8 @@ export class DockerProvider implements RunnerProvider {
     };
     try {
       const docker = await this.clientPromise;
-      const container = await docker.createContainer(this.buildContainerConfig(spec));
+      const network = await this.ensureNetwork(spec);
+      const container = await docker.createContainer(this.buildContainerConfig(spec, network));
       await container.start();
       const inspect = await container.inspect().catch(() => null);
       const handle: InstanceHandle = {
@@ -302,8 +325,43 @@ export class DockerProvider implements RunnerProvider {
 
   // ── 내부: 컨테이너 설정 구성 ─────────────────────────
 
+  /**
+   * 팀별 격리 네트워크 보장 (FR-A8, NFR-3): `flagstorm-{eventId}-{teamId}`.
+   * 생성 실패(이미 존재 등)는 진행 — 네트워크 이름으로 재시도해도 동일 결과.
+   */
+  private async ensureNetwork(spec: InstanceSpec): Promise<string> {
+    const name = this.networkNameFor(spec);
+    if (this.seenNetworks.has(name)) return name;
+    this.seenNetworks.add(name);
+    try {
+      const docker = await this.clientPromise;
+      await docker.createNetwork({
+        Name: name,
+        Driver: 'bridge',
+        Labels: {
+          [LABEL_EVENT]: spec.eventId,
+          [LABEL_TEAM]: spec.teamId,
+        },
+      });
+    } catch {
+      // 이미 존재하는 네트워크면 그대로 사용한다 (멱등)
+    }
+    return name;
+  }
+
+  /** 네트워크 이름: DNS-safe 소문자/하이픈 규약으로 정규화 */
+  private networkNameFor(spec: InstanceSpec): string {
+    const sanitize = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]+/g, '-')
+        .replace(/^[-.]+|[-.]+$/g, '')
+        .slice(0, 40);
+    return `flagstorm-${sanitize(spec.eventId)}-${sanitize(spec.teamId)}`;
+  }
+
   /** 테스트 가능한 순수 설정 빌더 (피그 클라이언트로 검증 가능) */
-  buildContainerConfig(spec: InstanceSpec): Record<string, unknown> {
+  buildContainerConfig(spec: InstanceSpec, networkMode?: string): Record<string, unknown> {
     const image = spec.image ?? this.defaultImage;
     const ports = spec.ports ?? [];
     const resources = spec.resources ?? {};
@@ -332,17 +390,23 @@ export class DockerProvider implements RunnerProvider {
       CapDrop: ['ALL'],
       Privileged: false,
       ReadonlyRootfs: true,
+      // 포크 폭주 방지 (NFR-3)
+      PidsLimit: DEFAULT_PIDS_LIMIT,
+      // 팀별 격리 네트워크 (FR-A8) — 미지정 시 기본 bridge
+      NetworkMode: networkMode ?? 'bridge',
     };
     if (capAdd.length > 0) hostConfig.CapAdd = capAdd;
     if (memoryBytes !== undefined) {
       hostConfig.Memory = memoryBytes;
-      // 스왑 포함 상한 ( MemorySwap == Memory면 스왑 사용 불가)
+      // 스왑 포함 상한 (MemorySwap == Memory면 스왑 사용 불가)
       hostConfig.MemorySwap = memoryBytes;
     }
     if (cpuShares !== undefined) hostConfig.CpuShares = cpuShares;
 
     return {
       Image: image,
+      // 비루트 실행 (nobody UID:GID) — 기본 루트 실행 회피 (NFR-3)
+      User: DEFAULT_CONTAINER_USER,
       Labels: {
         [LABEL_EVENT]: spec.eventId,
         [LABEL_TEAM]: spec.teamId,

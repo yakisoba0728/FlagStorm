@@ -66,14 +66,67 @@ describe('api client', () => {
     vi.unstubAllGlobals();
   });
 
-  it('GET 요청은 credentials include와 JSON 파싱 결과 반환', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, [{ id: 'e1', slug: 'demo' }]));
+  it('GET 요청은 credentials include, {events} 래핑 언랩 후 배열 반환', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { events: [{ id: 'e1', slug: 'demo' }] }),
+    );
     const events = await api.listEvents();
     expect(events).toEqual([{ id: 'e1', slug: 'demo' }]);
+    expect(Array.isArray(events)).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/events',
       expect.objectContaining({ method: 'GET', credentials: 'include' }),
     );
+  });
+
+  it('me()는 {user} 래핑을 언랩하여 User 반환', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { user: { id: 'u1', email: 'a@b.c', displayName: 'A', locale: 'ko', role: 'player', createdAt: 'x' } }),
+    );
+    const user = await api.me();
+    expect(user).toMatchObject({ id: 'u1', email: 'a@b.c' });
+    expect((user as { user?: unknown }).user).toBeUndefined();
+  });
+
+  it('listChallenges()는 {challenges} 래핑을 언랩', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { challenges: [{ id: 'c1', title: 'T', solveCount: 2, myStatus: 'solved' }] }),
+    );
+    const challenges = await api.listChallenges('demo');
+    expect(Array.isArray(challenges)).toBe(true);
+    expect(challenges).toEqual([
+      expect.objectContaining({ id: 'c1', solveCount: 2, myStatus: 'solved' }),
+    ]);
+  });
+
+  it('listTeams()는 {teams} 래핑을 언랩', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { teams: [{ id: 't1', slug: 'red' }] }));
+    expect(await api.listTeams('demo')).toEqual([{ id: 't1', slug: 'red' }]);
+  });
+
+  it('joinTeam()은 {team, member} 응답에서 team을 언랩', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(201, { team: { id: 't1', slug: 'red' }, member: { userId: 'u1', role: 'member', joinedAt: 'x' } }),
+    );
+    const team = await api.joinTeam('demo', { joinCode: 'ABCD1234' });
+    expect(team).toMatchObject({ id: 't1', slug: 'red' });
+  });
+
+  it('listAnnouncements()는 {announcements} 래핑을 언랩', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { announcements: [{ id: 'a1', title: '공지' }] }),
+    );
+    expect(await api.listAnnouncements('demo')).toEqual([{ id: 'a1', title: '공지' }]);
+  });
+
+  it('logout()은 204 빈 본문에서도 예외 없이 resolve', async () => {
+    fetchMock.mockResolvedValueOnce(textResponse(204, ''));
+    await expect(api.logout()).resolves.toBeUndefined();
+  });
+
+  it('deleteChallenge()는 204 빈 본문에서도 예외 없이 resolve', async () => {
+    fetchMock.mockResolvedValueOnce(textResponse(204, ''));
+    await expect(api.deleteChallenge('demo', 'c1')).resolves.toBeUndefined();
   });
 
   it('POST는 본문을 JSON 직렬화하여 전송', async () => {

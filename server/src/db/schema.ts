@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   index,
   serial,
+  primaryKey,
 } from 'drizzle-orm/pg-core';
 
 // ── 열거형 ─────────────────────────────────────────────
@@ -358,21 +359,23 @@ export const instances = pgTable(
 export const scoreSnapshots = pgTable(
   'score_snapshots',
   {
-    // 복합 PK (event, team) — drizzle은 primaryKey()가 붙은 컬럼들의 조합으로 PK 생성
     eventId: uuid('event_id')
       .notNull()
-      .primaryKey()
       .references(() => events.id, { onDelete: 'cascade' }),
     teamId: uuid('team_id')
       .notNull()
-      .primaryKey()
       .references(() => teams.id, { onDelete: 'cascade' }),
     total: integer('total').notNull().default(0),
     breakdown: jsonb('breakdown').notNull().default({}),
     rank: integer('rank'),
     takenAt: timestamp('taken_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('score_snapshots_event_idx').on(t.eventId)],
+  // 복합 PK (event, team) — 테이블 수준 제약으로 렌더링한다.
+  // 컬럼별 .primaryKey()는 drizzle-kit이 인라인 PK 2개(잘못된 SQL)로 렌더링할 수 있다.
+  (t) => [
+    primaryKey({ columns: [t.eventId, t.teamId] }),
+    index('score_snapshots_event_idx').on(t.eventId),
+  ],
 );
 
 /** 감사 추적 — FK 'restrict'로 부모 삭제 시 감사 로그 보존 (보안 검토 픽스). */

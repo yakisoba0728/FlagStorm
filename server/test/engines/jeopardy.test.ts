@@ -152,6 +152,28 @@ describe('validateFlag — regex', () => {
     expect(validateFlag({ type: 'regex', pattern: '^(ab|ba)+$' }, 'abba', 't', 'c', 's')).toBe(true);
   });
 
+  it('rejects nested-group body ambiguity: (a(b|bc)c)+ style', () => {
+    // 중첩 그룹 내 선택지 'b'/'bc' 공통 접두어 — 재귀 모호성 검사로 거부
+    expect(validateFlag({ type: 'regex', pattern: '^(a(b|bc)c)+$' }, 'abcbc', 't', 'c', 's')).toBe(false);
+  });
+
+  it('rejects (a+)+ family (nested quantifier regression)', () => {
+    expect(validateFlag({ type: 'regex', pattern: '^(a+)*b$' }, 'aab', 't', 'c', 's')).toBe(false);
+    expect(validateFlag({ type: 'regex', pattern: '^(a*)+$' }, 'aaa', 't', 'c', 's')).toBe(false);
+    expect(validateFlag({ type: 'regex', pattern: '^(ab+)+c$' }, 'abbc', 't', 'c', 's')).toBe(false);
+    expect(validateFlag({ type: 'regex', pattern: '^((a+)b)+$' }, 'aab', 't', 'c', 's')).toBe(false);
+    expect(validateFlag({ type: 'regex', pattern: '^(a|b+)+$' }, 'abb', 't', 'c', 's')).toBe(false); // 선택지 내 수량사
+  });
+
+  it('rejects quantifier propagation through unquantified subgroups', () => {
+    // 내부 (b+)의 수량사가 외부 그룹 본문으로 전파 → 중첩 수량사
+    expect(validateFlag({ type: 'regex', pattern: '^(a(b+)c)+$' }, 'abc', 't', 'c', 's')).toBe(false);
+    expect(validateFlag({ type: 'regex', pattern: '^(x(a+)y)*$' }, 'xay', 't', 'c', 's')).toBe(false);
+    // 수량사가 없는 중첩 그룹은 허용: (a(b)c)+ — 본문에 수량사 없음
+    expect(validateFlag({ type: 'regex', pattern: '^(a(b)c)+$' }, 'abc', 't', 'c', 's')).toBe(true);
+    expect(validateFlag({ type: 'regex', pattern: '^(a(b)c)+$' }, 'abbc', 't', 'c', 's')).toBe(false); // 매칭 실패(가드 아님)
+  });
+
   it('classic ReDoS patterns return fast (guard rejects before regex test)', () => {
     // 가드 없으면 긴 비매칭 입력에서 지수 백트래킹 — 가드 있으면 O(1) 거부
     const start = performance.now();

@@ -3,16 +3,48 @@
     {
       "agent_id": "astream-c-realtime-d63c3cc74c44ee06",
       "agent_type": "stream-c-realtime",
-      "started_at": "2026-12-10T10:48:58.742Z",
+      "started_at": "2026-12-10T11:13:32.217Z",
       "parent_mode": "none",
       "status": "running",
       "synthetic": true,
       "telemetry_status": "unmatched_stop",
       "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "am1-architect-review-4d89ff901860b3f4",
+      "agent_type": "m1-architect-review",
+      "started_at": "2026-12-10T11:13:08.645Z",
+      "parent_mode": "none",
+      "status": "completed",
+      "completed_at": "2026-12-10T11:13:08.645Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "astream-b-scoring-25e68c81e56c24f2",
+      "agent_type": "stream-b-scoring",
+      "started_at": "2026-12-10T11:13:30.727Z",
+      "parent_mode": "none",
+      "status": "running"
+    },
+    {
+      "agent_id": "astream-d-web-8b37ee894c062d17",
+      "agent_type": "stream-d-web",
+      "started_at": "2026-12-10T11:13:33.721Z",
+      "parent_mode": "none",
+      "status": "running"
+    },
+    {
+      "agent_id": "astream-f-providers-workers-3a3eb51bd540f7eb",
+      "agent_type": "stream-f-providers-workers",
+      "started_at": "2026-12-10T11:13:34.817Z",
+      "parent_mode": "none",
+      "status": "running"
     }
   ],
-  "total_spawned": 1,
-  "total_completed": 1,
-  "total_failed": 0,
-  "last_updated": "2026-12-10T10:48:58.850Z"
+  "total_spawned": 5,
+  "total_completed": 2,
+  "total_failed": 1,
+  "last_updated": "2026-12-10T11:13:34.925Z"
 }

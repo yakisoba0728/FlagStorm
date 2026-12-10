@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { useEventSocket } from '../hooks/useEventSocket';
 import { LeaderboardTable } from '../components/LeaderboardTable';
@@ -13,6 +14,7 @@ import { LeaderboardTable } from '../components/LeaderboardTable';
 export default function LeaderboardPage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const { t } = useI18n();
+  const { token } = useAuth();
 
   const eventQuery = useQuery({
     queryKey: ['event', slug],
@@ -28,7 +30,7 @@ export default function LeaderboardPage() {
     refetchInterval: 5000,
   });
 
-  const socket = useEventSocket(slug);
+  const socket = useEventSocket(slug, { token });
 
   // WS 리더보드가 있으면 우선, 없으면 REST 폴백 데이터
   const useSocketData = socket.connected && socket.leaderboard !== null;

@@ -8,6 +8,12 @@ export const DEFAULT_MAX_FEED_ITEMS = 100;
 export interface UseEventSocketOptions {
   /** 피드 리스트 상한 (기본 100) */
   maxFeedItems?: number;
+  /**
+   * 세션 토큰 — WS 인증. 서버 계약: 쿼리 `?token=` 우선, 없으면 쿠키
+   * (브라우저가 핸드셰이크에 자동 동봉). 쿠키는 httpOnly라 JS에서 읽을 수
+   * 없으므로 로그인 시 저장한 토큰을 쿼리로 전달한다.
+   */
+  token?: string | null;
 }
 
 export interface UseEventSocketResult {
@@ -20,13 +26,21 @@ export interface UseEventSocketResult {
   send: (msg: WsClientMessage) => void;
 }
 
-/** location에서 이벤트 WebSocket URL 파생 (http→ws, https→wss) */
+/**
+ * location에서 이벤트 WebSocket URL 파생 (http→ws, https→wss).
+ * 토큰이 있으면 `&token=` 쿼리를 붙인다 (서버 WS 인증: 쿼리 우선).
+ */
 export function eventSocketUrl(
   eventSlug: string,
   loc: Pick<Location, 'protocol' | 'host'> = window.location,
+  token?: string | null,
 ): string {
   const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${loc.host}/ws?event=${encodeURIComponent(eventSlug)}`;
+  let url = `${proto}//${loc.host}/ws?event=${encodeURIComponent(eventSlug)}`;
+  if (token) {
+    url += `&token=${encodeURIComponent(token)}`;
+  }
+  return url;
 }
 
 /** 지수 백오프: BASE * 2^attempt (상한 MAX), 지터 0.75~1.25배 */
@@ -44,6 +58,7 @@ export function nextBackoffDelay(attempt: number, random: () => number = Math.ra
  */
 export function useEventSocket(eventSlug: string, options: UseEventSocketOptions = {}): UseEventSocketResult {
   const maxFeedItems = options.maxFeedItems ?? DEFAULT_MAX_FEED_ITEMS;
+  const token = options.token ?? null;
 
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[] | null>(null);
   const [feed, setFeed] = useState<WsFeedItem[]>([]);
@@ -104,7 +119,7 @@ export function useEventSocket(eventSlug: string, options: UseEventSocketOptions
     }
 
     function connect() {
-      const ws = new WebSocket(eventSocketUrl(eventSlug));
+      const ws = new WebSocket(eventSocketUrl(eventSlug, window.location, token));
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -157,7 +172,7 @@ export function useEventSocket(eventSlug: string, options: UseEventSocketOptions
       }
       wsRef.current = null;
     };
-  }, [eventSlug, maxFeedItems]);
+  }, [eventSlug, maxFeedItems, token]);
 
   return { leaderboard, feed, connected, send };
 }

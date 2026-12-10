@@ -23,9 +23,53 @@ describe('이벤트 API', () => {
     return `${prefix}-${randomUUID().slice(0, 8)}`;
   }
 
-  it('미인증 접근 — 401', async () => {
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/events' });
-    expect(res.statusCode).toBe(401);
+  it('공개 읽기 — 비로그인 목록/상세/리더보드/공지, 쓰기는 인증 필요', async () => {
+    const user = await registerUser(ctx.app);
+    const slug = eventSlug('public');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: { slug, name: 'Public Read', modes: ['jeopardy'] },
+    });
+    expect(created.statusCode).toBe(201);
+    const createdEvent = created.json() as Event;
+
+    // 비로그인 읽기 — 모두 200 (관전 모드)
+    const list = await ctx.app.inject({ method: 'GET', url: '/api/events' });
+    expect(list.statusCode).toBe(200);
+    expect((list.json() as { events: Event[] }).events.length).toBeGreaterThanOrEqual(1);
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+    });
+    expect(detail.statusCode).toBe(200);
+    expect((detail.json() as Event).slug).toBe(slug);
+
+    // 리더보드 — 비인증이면 myTeam null
+    const lb = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/leaderboard`,
+    });
+    expect(lb.statusCode).toBe(200);
+    const lbBody = lb.json() as LeaderboardResponse;
+    expect(lbBody.myTeam).toBeNull();
+    expect(lbBody.eventId).toBe(createdEvent.id);
+
+    const ann = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/announcements`,
+    });
+    expect(ann.statusCode).toBe(200);
+
+    // 쓰기는 여전히 인증 필요 — 401
+    const write = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      payload: { slug: `${slug}-x`, name: 'X', modes: ['jeopardy'] },
+    });
+    expect(write.statusCode).toBe(401);
   });
 
   it('이벤트 생성 — 기본 설정 병합(mergeEventConfig) + 상태 draft', async () => {
@@ -232,6 +276,98 @@ describe('이벤트 API', () => {
     expect(statusChanges.length).toBeGreaterThanOrEqual(5);
   });
 
+  it('PATCH config — 중첩 부분 병합 (기존 값 보존)', async () => {
+    const user = await registerUser(ctx.app);
+    const slug = eventSlug('merge');
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: {
+        slug,
+        name: 'Merge Test',
+        modes: ['jeopardy'],
+        config: {
+          jeopardy: {
+            flagNormalization: { trim: false, caseInsensitive: true },
+            firstBloodBonus: 75,
+          },
+          rateLimits: { submissionsPerMinPerTeam: 45 },
+        },
+      },
+    });
+
+    // 부분 패치: jeopardy.firstBloodBonus만 변경
+    const res = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}`,
+      headers: user.headers,
+      payload: { config: { jeopardy: { firstBloodBonus: 100 } } },
+    });
+    expect(res.statusCode).toBe(200);
+    const event = res.json() as Event;
+    // 변경된 필드
+    expect(event.config.jeopardy?.firstBloodBonus).toBe(100);
+    // 중첩 보존 — shallow spread였다면 기본값으로 되돌아갔을 값
+    expect(event.config.jeopardy?.flagNormalization).toEqual({
+      trim: false,
+      caseInsensitive: true,
+    });
+    // 다른 섹션 보존
+    expect(event.config.rateLimits.submissionsPerMinPerTeam).toBe(45);
+  });
+
+  it('onEventWentLive 훅 — live/scoring 전이 시에만 호출', async () => {
+    const seen: string[] = [];
+    const hookCtx = await buildTestApp({
+      onEventWentLive: (eventId) => {
+        seen.push(eventId);
+      },
+    });
+    try {
+      const user = await registerUser(hookCtx.app);
+      const slug = eventSlug('hook');
+      const created = await hookCtx.app.inject({
+        method: 'POST',
+        url: '/api/events',
+        headers: user.headers,
+        payload: { slug, name: 'Hook Test', modes: ['jeopardy'] },
+      });
+      const event = created.json() as Event;
+      // draft — 훅 미호출
+      expect(seen).toHaveLength(0);
+
+      await hookCtx.app.inject({
+        method: 'PATCH',
+        url: `/api/events/${slug}/status`,
+        headers: user.headers,
+        payload: { status: 'published' },
+      });
+      // published — 훅 미호출
+      expect(seen).toHaveLength(0);
+
+      await hookCtx.app.inject({
+        method: 'PATCH',
+        url: `/api/events/${slug}/status`,
+        headers: user.headers,
+        payload: { status: 'live' },
+      });
+      // live — 훅 호출
+      expect(seen).toEqual([event.id]);
+
+      await hookCtx.app.inject({
+        method: 'PATCH',
+        url: `/api/events/${slug}`,
+        headers: user.headers,
+        payload: { status: 'scoring' },
+      });
+      // scoring — 훅 재호출 (메인 PATCH 라우트도 훅 보유)
+      expect(seen).toEqual([event.id, event.id]);
+    } finally {
+      await hookCtx.close();
+    }
+  });
+
   it('수정 권한 — 생성자 외 일반 사용자(player)는 403', async () => {
     const creator = await registerUser(ctx.app);
     const slug = eventSlug('perm');
@@ -371,7 +507,124 @@ describe('이벤트 API', () => {
     expect(body.myTeam?.teamId).toBe(teamBody.id);
   });
 
-  it('export — 전체 이벤트 JSON (FR-P3)', async () => {
+  it('PATCH /events/:slug/status — 전용 상태 전이 라우트 (Stream D 계약)', async () => {
+    const user = await registerUser(ctx.app);
+    const slug = eventSlug('status');
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: { slug, name: 'Status Route', modes: ['jeopardy'] },
+    });
+
+    // 유효 전이: draft → published
+    const ok = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}/status`,
+      headers: user.headers,
+      payload: { status: 'published' },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect((ok.json() as Event).status).toBe('published');
+
+    // 무효 전이: published → finished (허용: live, draft, archived)
+    const invalid = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}/status`,
+      headers: user.headers,
+      payload: { status: 'finished' },
+    });
+    expect(invalid.statusCode).toBe(409);
+
+    // 동일 상태 — no-op 200
+    const same = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}/status`,
+      headers: user.headers,
+      payload: { status: 'published' },
+    });
+    expect(same.statusCode).toBe(200);
+
+    // 잘못된 본문 — 400
+    const badBody = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}/status`,
+      headers: user.headers,
+      payload: { status: 'not-a-status' },
+    });
+    expect(badBody.statusCode).toBe(400);
+
+    // 감사 로그에 상태 전이 기록
+    const audits = await ctx.db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(eq(auditLog.action, 'event.status_change'));
+    expect(audits.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('scoringRules DSL 검증 — 유효 규칙 200, 잘못된 규칙 400', async () => {
+    const user = await registerUser(ctx.app);
+    const slug = eventSlug('rules');
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: { slug, name: 'Rules Test', modes: ['jeopardy'] },
+    });
+
+    const validRules = [
+      {
+        id: 'r1',
+        name: 'Web 카테고리 보너스',
+        enabled: true,
+        trigger: 'flag_submitted',
+        conditions: [
+          { field: 'category', op: 'eq', value: 'web' },
+          { field: 'points', op: 'gte', value: 100 },
+          { field: 'timeWindow', op: 'within', value: { startMin: 0, endMin: 60 } },
+        ],
+        effects: [
+          { type: 'add_points', points: 25 },
+          { type: 'multiply', factor: 1.5, applyTo: 'submission' },
+          { type: 'set_bonus', bonus: 'early_bird', points: 10 },
+          { type: 'decay_apply', decay: { type: 'linear', params: { pointsPerHour: 5 } } },
+          { type: 'notify', channel: 'feed', message: '보너스!' },
+        ],
+        version: 1,
+      },
+    ];
+    const ok = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}`,
+      headers: user.headers,
+      payload: { scoringRules: validRules },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect((ok.json() as Event).scoringRules).toHaveLength(1);
+
+    // 잘못된 규칙: 알 수 없는 condition field + 범위 밖 factor (0.01 < 0.1)
+    const invalid = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}`,
+      headers: user.headers,
+      payload: {
+        scoringRules: [
+          {
+            id: 'r2',
+            name: 'Bad Rule',
+            enabled: true,
+            trigger: 'flag_submitted',
+            conditions: [{ field: 'universe', op: 'eq', value: 'x' }],
+            effects: [{ type: 'multiply', factor: 0.01, applyTo: 'submission' }],
+            version: 1,
+          },
+        ],
+      },
+    });
+    expect(invalid.statusCode).toBe(400);
+  });
+
+  it('export — organizer/admin 전용 (PII), 전체 이벤트 JSON (FR-P3)', async () => {
     const user = await registerUser(ctx.app);
     const slug = eventSlug('exp');
     await ctx.app.inject({
@@ -399,6 +652,19 @@ describe('이벤트 API', () => {
       },
     });
 
+    // 일반 참가자(player) — PII(이메일) 포함 export → 403
+    const forbidden = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/export`,
+      headers: user.headers,
+    });
+    expect(forbidden.statusCode).toBe(403);
+
+    // organizer 승격 후 — 200
+    await ctx.db
+      .update(users)
+      .set({ role: 'organizer' })
+      .where(eq(users.id, user.id));
     const res = await ctx.app.inject({
       method: 'GET',
       url: `/api/events/${slug}/export`,

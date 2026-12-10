@@ -39,9 +39,11 @@
     {
       "agent_id": "astream-a-server-core-6fae795e800d4923",
       "agent_type": "stream-a-server-core",
-      "started_at": "2026-12-10T10:57:43.987Z",
+      "started_at": "2026-12-10T11:30:39.795Z",
       "parent_mode": "autopilot",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T11:33:46.270Z",
+      "duration_ms": 186475
     },
     {
       "agent_id": "astream-b-scoring-25e68c81e56c24f2",
@@ -49,27 +51,26 @@
       "started_at": "2026-12-10T10:46:09.877Z",
       "parent_mode": "autopilot",
       "status": "completed",
-      "completed_at": "2026-12-10T10:50:04.634Z",
-      "duration_ms": 234757
+      "completed_at": "2026-12-10T11:16:41.627Z",
+      "duration_ms": 1831750
     },
     {
       "agent_id": "astream-c-realtime-d63c3cc74c44ee06",
       "agent_type": "stream-c-realtime",
-      "started_at": "2026-12-10T10:40:49.344Z",
+      "started_at": "2026-12-10T11:23:41.515Z",
       "parent_mode": "autopilot",
       "status": "completed",
-      "completed_at": "2026-12-10T10:50:59.451Z",
-      "duration_ms": 610107
+      "completed_at": "2026-12-10T11:23:54.548Z",
+      "duration_ms": 13033
     },
     {
       "agent_id": "astream-d-web-8b37ee894c062d17",
       "agent_type": "stream-d-web",
-      "started_at": "2026-12-10T10:32:07.609Z",
+      "started_at": "2026-12-10T11:23:49.357Z",
       "parent_mode": "autopilot",
       "status": "completed",
-      "completed_at": "2026-12-10T10:41:29.159Z",
-      "duration_ms": 561550,
-      "output_summary": "Marked as stale during unmatched stop reconciliation - exceeded timeout"
+      "completed_at": "2026-12-10T11:23:56.258Z",
+      "duration_ms": 6901
     },
     {
       "agent_id": "astream-e-ad-koth-engines-cb41760fb40aa455",
@@ -95,11 +96,11 @@
     {
       "agent_id": "astream-f-providers-workers-3a3eb51bd540f7eb",
       "agent_type": "stream-f-providers-workers",
-      "started_at": "2026-12-10T10:41:58.309Z",
+      "started_at": "2026-12-10T11:17:31.614Z",
       "parent_mode": "autopilot",
       "status": "completed",
-      "completed_at": "2026-12-10T10:49:27.154Z",
-      "duration_ms": 448845
+      "completed_at": "2026-12-10T11:18:02.236Z",
+      "duration_ms": 30622
     },
     {
       "agent_id": "a3594e33be60cb54f",
@@ -111,10 +112,55 @@
       "synthetic": true,
       "telemetry_status": "unmatched_stop",
       "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "am1-architect-review-4d89ff901860b3f4",
+      "agent_type": "m1-architect-review",
+      "started_at": "2026-12-10T10:59:21.568Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T11:37:42.366Z",
+      "duration_ms": 2300798
+    },
+    {
+      "agent_id": "am1-security-review-af4ac33fd332c8ba",
+      "agent_type": "m1-security-review",
+      "started_at": "2026-12-10T10:59:26.970Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T11:02:34.839Z",
+      "duration_ms": 187869
+    },
+    {
+      "agent_id": "am1-code-review-8e61c326a05a2f81",
+      "agent_type": "m1-code-review",
+      "started_at": "2026-12-10T10:59:30.700Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T11:06:39.884Z",
+      "duration_ms": 429184
+    },
+    {
+      "agent_id": "am1-e2e-gate-f2d1c13ecc56c824",
+      "agent_type": "m1-e2e-gate",
+      "started_at": "2026-12-10T11:38:28.543Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T11:54:51.056Z",
+      "duration_ms": 982513
+    },
+    {
+      "agent_id": "am1-loadtest-gate-f855b4470a06c417",
+      "agent_type": "m1-loadtest-gate",
+      "started_at": "2026-12-10T11:38:31.591Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T12:20:46.260Z",
+      "duration_ms": 2534669
     }
   ],
-  "total_spawned": 13,
-  "total_completed": 14,
+  "total_spawned": 25,
+  "total_completed": 31,
   "total_failed": 5,
-  "last_updated": "2026-12-10T10:57:44.094Z"
+  "last_updated": "2026-12-10T12:20:46.266Z"
 }

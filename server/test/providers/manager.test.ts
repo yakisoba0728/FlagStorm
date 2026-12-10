@@ -232,6 +232,9 @@ describe('InstanceManager × 실제 프로바이더', () => {
       async listContainers() {
         return [];
       },
+      async createNetwork() {
+        return { id: 'net-1' };
+      },
     };
     const provider = new DockerProvider({ docker: client });
     const manager = new InstanceManager(provider, new MemoryInstanceStore());

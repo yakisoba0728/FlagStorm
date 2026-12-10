@@ -14,6 +14,8 @@ RUN npm run build -w shared && npm run build -w web
 FROM nginx:1.27-alpine AS runtime
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/web/dist /usr/share/nginx/html
-EXPOSE 80
+# 비루트 실행 (보안 검토 L6) — nginx 마스터/워커 모두 nginx 사용자, 비특권 포트 8080
+USER nginx
+EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --retries=5 \
-  CMD wget -qO- http://127.0.0.1:80/ || exit 1
+  CMD wget -qO- http://127.0.0.1:8080/ || exit 1

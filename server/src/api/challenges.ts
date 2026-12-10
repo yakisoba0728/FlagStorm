@@ -3,27 +3,71 @@
  * 목록은 solveCount(서브쿼리)와 내 상태(myStatus)를 포함한다.
  * DELETE는 하드 삭제가 아니라 status='archived' 소프트 삭제 (데이터 모델 §3.4).
  */
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
-import type { Challenge, ChallengeConfig, ServiceBundle } from '@flagstorm/shared';
-import { auditLog, challenges, submissions } from '../db/schema.js';
+import type {
+  Challenge,
+  ChallengeConfig,
+  DeepPartial,
+  ServiceBundle,
+  User,
+} from '@flagstorm/shared';
+import { deepMergeConfig } from '@flagstorm/shared';
+import {
+  auditLog,
+  challenges,
+  submissions,
+  type ChallengeRow,
+  type EventRow,
+} from '../db/schema.js';
 import { withChallengeConfigDefaults } from '../app.js';
 import type { AppDeps, AppOptions } from '../app.js';
-import { mapChallenge } from './mappers.js';
-import { assertEventWriter, badRequest, findEventBySlug, findUserTeamsInEvent } from './helpers.js';
+import { mapChallengeForPlayer } from './mappers.js';
+import {
+  assertEventWriter,
+  badRequest,
+  findEventBySlug,
+  findUserTeamsInEvent,
+} from './helpers.js';
 import { requireAuth } from './auth.js';
 import { decaySchema } from './events.js';
 
 const CHALLENGE_SLUG_RE = /^[a-z0-9-]{1,60}$/;
 
-const flagConfigSchema = z.object({
-  type: z.enum(['static', 'regex', 'dynamic_hmac']),
-  value: z.string().max(500).optional(),
-  /** 정규식 플래그 — ReDoS 가드: 최대 길이 200 (FR-J2) */
-  pattern: z.string().max(200).optional(),
-  dynamicSecretRef: z.string().max(100).optional(),
-});
+const flagConfigSchema = z
+  .object({
+    type: z.enum(['static', 'regex', 'dynamic_hmac']),
+    value: z.string().max(500).optional(),
+    /** 정규식 플래그 — ReDoS 가드: 최대 길이 200 (FR-J2) */
+    pattern: z.string().max(200).optional(),
+    dynamicSecretRef: z.string().max(100).optional(),
+  })
+  .superRefine((flag, ctx) => {
+    // 약한 기본값 방지: 타입별 필수 필드를 강제한다
+    if (
+      flag.type === 'static' &&
+      (!flag.value || flag.value.trim().length === 0)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['value'],
+        message: 'static flag requires a non-empty value',
+      });
+    }
+    if (
+      flag.type === 'regex' &&
+      (!flag.pattern || flag.pattern.trim().length === 0)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['pattern'],
+        message: 'regex flag requires a non-empty pattern',
+      });
+    }
+    // dynamic_hmac: value/pattern 불필요 — HMAC을 이벤트 시크릿과
+    // teamSlug:challengeSlug에서 계산한다 (FR-J2)
+  });
 
 const hintSchema = z.object({
   id: z.string().min(1).max(50),
@@ -45,7 +89,7 @@ const challengeConfigSchema = z.object({
   unlock: z
     .object({
       type: z.enum(['immediate', 'time', 'category', 'sequential']),
-      params: z.record(z.unknown()).optional(),
+      params: z.record(z.string(), z.unknown()).optional(),
     })
     .optional(),
 });
@@ -147,6 +191,36 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
     return map;
   }
 
+  /**
+   * 문제 해석 — 슬러그 또는 uuid 모두 허용 (Stream D 경로 계약).
+   * uuid 비교는 id를 text로 캐스팅해 비-uuid 파라미터의 22P02를 피한다.
+   */
+  async function findChallengeBySlugOrId(
+    eventId: string,
+    param: string,
+  ): Promise<ChallengeRow | null> {
+    const row = await db.query.challenges.findFirst({
+      where: and(
+        eq(challenges.eventId, eventId),
+        or(
+          eq(challenges.slug, param),
+          sql`${challenges.id}::text = ${param}`,
+        ),
+      ),
+    });
+    return row ?? null;
+  }
+
+  /** 이벤트 쓰기 권한 사용자 여부 (비인증 = false → 참가자 뷰) */
+  function isWriterFor(user: User | null, event: EventRow): boolean {
+    if (!user) return false;
+    return (
+      user.role === 'organizer' ||
+      user.role === 'admin' ||
+      event.createdBy === user.id
+    );
+  }
+
   return async function challengePlugin(app: FastifyInstance) {
     // POST /api/events/:slug/challenges
     app.post<{ Params: { slug: string } }>(
@@ -184,30 +258,38 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
           action: 'challenge.created',
           after: { challengeId: row.id, slug: row.slug, points: row.points },
         });
-        return reply.code(201).send(mapChallenge(row));
+        return reply.code(201).send(mapChallengeForPlayer(row, true));
       },
     );
 
-    // GET /api/events/:slug/challenges — solveCount + myStatus
+    // GET /api/events/:slug/challenges — 공개 읽기 (관전 모드)
+    // 작성자(organizer/admin/이벤트 생성자)는 전체 상태, 참가자에게는 published만.
+    // solveCount(서브쿼리) + 팀 멤버에게만 myStatus.
     app.get<{ Params: { slug: string } }>(
       '/events/:slug/challenges',
-      { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
         const user = req.user;
-        if (!user) throw app.httpErrors.unauthorized();
+        const isWriter = isWriterFor(user, event);
         const rows = await db
           .select({
             challenge: challenges,
             solveCount: sql<number>`(SELECT COUNT(*)::int FROM submissions s WHERE s.challenge_id = ${challenges.id} AND s.kind = 'flag' AND s.result = 'correct')`,
           })
           .from(challenges)
-          .where(eq(challenges.eventId, event.id))
+          .where(
+            isWriter
+              ? eq(challenges.eventId, event.id)
+              : and(
+                  eq(challenges.eventId, event.id),
+                  eq(challenges.status, 'published'),
+                ),
+          )
           .orderBy(asc(challenges.sortOrder), asc(challenges.createdAt));
-        const statusMap = await myStatusMap(user.id, event.id);
+        const statusMap = user ? await myStatusMap(user.id, event.id) : null;
         return {
           challenges: rows.map((r) => {
-            const base = mapChallenge(r.challenge);
+            const base = mapChallengeForPlayer(r.challenge, isWriter);
             return {
               ...base,
               solveCount: r.solveCount,
@@ -220,18 +302,19 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
       },
     );
 
-    // GET /api/events/:slug/challenges/:challengeSlug
+    // GET /api/events/:slug/challenges/:challengeSlug — 공개 읽기 (관전 모드)
+    // 비-작성자에게는 published 문제만 노출 (draft/hidden/archived는 404)
     app.get<{ Params: { slug: string; challengeSlug: string } }>(
       '/events/:slug/challenges/:challengeSlug',
-      { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
         const user = req.user;
-        if (!user) throw app.httpErrors.unauthorized();
-        const row = await db.query.challenges.findFirst({
-          where: eq(challenges.slug, req.params.challengeSlug),
-        });
-        if (!row || row.eventId !== event.id) {
+        const isWriter = isWriterFor(user, event);
+        const row = await findChallengeBySlugOrId(
+          event.id,
+          req.params.challengeSlug,
+        );
+        if (!row || (!isWriter && row.status !== 'published')) {
           throw app.httpErrors.notFound(
             `Challenge not found: ${req.params.challengeSlug}`,
           );
@@ -243,8 +326,8 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
           })
           .from(challenges)
           .where(eq(challenges.id, row.id));
-        const statusMap = await myStatusMap(user.id, event.id);
-        const base = mapChallenge(withCount.challenge);
+        const statusMap = user ? await myStatusMap(user.id, event.id) : null;
+        const base = mapChallengeForPlayer(withCount.challenge, isWriter);
         return {
           ...base,
           solveCount: withCount.solveCount,
@@ -264,10 +347,11 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
         const user = req.user;
         if (!user) throw app.httpErrors.unauthorized();
         assertEventWriter(app, user, event);
-        const row = await db.query.challenges.findFirst({
-          where: eq(challenges.slug, req.params.challengeSlug),
-        });
-        if (!row || row.eventId !== event.id) {
+        const row = await findChallengeBySlugOrId(
+          event.id,
+          req.params.challengeSlug,
+        );
+        if (!row) {
           throw app.httpErrors.notFound(
             `Challenge not found: ${req.params.challengeSlug}`,
           );
@@ -284,9 +368,13 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
         if (body.points !== undefined) updates.points = body.points;
         if (body.status !== undefined) updates.status = body.status;
         if (body.sortOrder !== undefined) updates.sortOrder = body.sortOrder;
+        // 중첩 부분 패치 — 기존 config에 deep-merge 후 기본값 채움
         if (body.config !== undefined) {
           updates.config = withChallengeConfigDefaults(
-            body.config as Partial<ChallengeConfig>,
+            deepMergeConfig(
+              row.config as ChallengeConfig,
+              body.config as DeepPartial<ChallengeConfig>,
+            ) as Partial<ChallengeConfig>,
           );
         }
         if (body.bundle !== undefined) updates.bundle = body.bundle as ServiceBundle;
@@ -302,7 +390,7 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
           before: { challengeId: row.id, slug: row.slug },
           after: { challengeId: updated.id, slug: updated.slug, points: updated.points },
         });
-        return mapChallenge(updated);
+        return mapChallengeForPlayer(updated, true);
       },
     );
 
@@ -315,10 +403,11 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
         const user = req.user;
         if (!user) throw app.httpErrors.unauthorized();
         assertEventWriter(app, user, event);
-        const row = await db.query.challenges.findFirst({
-          where: eq(challenges.slug, req.params.challengeSlug),
-        });
-        if (!row || row.eventId !== event.id) {
+        const row = await findChallengeBySlugOrId(
+          event.id,
+          req.params.challengeSlug,
+        );
+        if (!row) {
           throw app.httpErrors.notFound(
             `Challenge not found: ${req.params.challengeSlug}`,
           );

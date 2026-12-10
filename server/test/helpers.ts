@@ -5,7 +5,12 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { Redis } from 'ioredis';
 import type { Event, RegisterRequest, Team } from '@flagstorm/shared';
-import { buildApp, type AppOptions, type LedgerStoreLike } from '../src/app.js';
+import {
+  buildApp,
+  type AppDeps,
+  type AppOptions,
+  type LedgerStoreLike,
+} from '../src/app.js';
 import { createDb, type Db } from '../src/db/client.js';
 import { LedgerStore } from '../src/ledger/store.js';
 import { mapScoringEvent } from '../src/api/mappers.js';
@@ -15,6 +20,7 @@ import {
   FakePublisher,
   createFakeRulesEvaluator,
   type FakeRuleEvent,
+  type FakeRuleNotification,
 } from './fakes.js';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from './infra.js';
 
@@ -28,12 +34,17 @@ export interface TestContext {
   rules: ReturnType<typeof createFakeRulesEvaluator>;
   publisher: FakePublisher;
   leaderboard: FakeLeaderboard;
+  /** createWsSubmitHandler 등 코어 함수 테스트용 조립된 의존성 */
+  deps: AppDeps;
+  options: AppOptions;
   close: () => Promise<void>;
 }
 
 export interface BuildTestAppOptions {
   appOptions?: Partial<AppOptions>;
   ruleEvents?: FakeRuleEvent[];
+  ruleNotifications?: FakeRuleNotification[];
+  onEventWentLive?: (eventId: string) => void | Promise<void>;
 }
 
 /** 실제 인프라(db/redis) + fake 엔진으로 buildApp 조립 */
@@ -50,26 +61,31 @@ export async function buildTestApp(
       (await ledgerStore.append(drafts)).map(mapScoringEvent),
   };
   const jeopardy = new FakeJeopardyEngine();
-  const rules = createFakeRulesEvaluator(options.ruleEvents);
+  const rules = createFakeRulesEvaluator(
+    options.ruleEvents,
+    options.ruleNotifications,
+  );
   const publisher = new FakePublisher();
   const leaderboard = new FakeLeaderboard();
-  const app = buildApp(
-    {
-      db,
-      redis,
-      ledger,
-      jeopardyEngine: jeopardy,
-      rulesEvaluator: rules,
-      publisher,
-      leaderboard,
-    },
-    {
-      sessionSecret: 'test-session-secret-0123456789',
-      eventFlagSecret: 'test-event-flag-secret-123456',
-      logLevel: 'silent',
-      ...options.appOptions,
-    },
-  );
+  const options_: AppOptions = {
+    sessionSecret: 'test-session-secret-0123456789',
+    eventFlagSecret: 'test-event-flag-secret-123456',
+    logLevel: 'silent',
+    ...options.appOptions,
+  };
+  const deps: AppDeps = {
+    db,
+    redis,
+    ledger,
+    jeopardyEngine: jeopardy,
+    rulesEvaluator: rules,
+    publisher,
+    leaderboard,
+    ...(options.onEventWentLive
+      ? { onEventWentLive: options.onEventWentLive }
+      : {}),
+  };
+  const app = buildApp(deps, options_);
   await app.ready();
   return {
     app,
@@ -80,6 +96,8 @@ export async function buildTestApp(
     rules,
     publisher,
     leaderboard,
+    deps,
+    options: options_,
     close: async () => {
       await app.close();
       redis.disconnect();

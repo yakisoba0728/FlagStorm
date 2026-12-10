@@ -62,10 +62,9 @@ export function announcementRoutes(
       },
     );
 
-    // GET /api/events/:slug/announcements — 최신순 목록
+    // GET /api/events/:slug/announcements — 공개 읽기 (관전 모드), 최신순
     app.get<{ Params: { slug: string } }>(
       '/events/:slug/announcements',
-      { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
         const rows = await db

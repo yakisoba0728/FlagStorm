@@ -16,7 +16,10 @@ import {
   teams,
   users,
 } from '../../src/db/schema.js';
-import { createLeaderboardService } from '../../src/realtime/leaderboard.js';
+import {
+  createLeaderboardService,
+  startSnapshotScheduler,
+} from '../../src/realtime/leaderboard.js';
 import {
   cleanupEventRedis,
   isPgUp,
@@ -25,6 +28,7 @@ import {
   resetTestDatabase,
   setupTestDatabase,
   uniqueSlug,
+  waitFor,
 } from './infra.js';
 
 const infraUp = (await isRedisUp()) && (await isPgUp());
@@ -265,6 +269,41 @@ describe.skipIf(!infraUp)('leaderboard service (integration)', () => {
       ['restore-b', 30, 2],
       ['restore-c', -40, 3],
     ]);
+    await cleanupEventRedis(redis, fx.eventId, fx.eventSlug);
+  });
+
+  it('startSnapshotScheduler: 주기적 snapshot → score_snapshots 반영 + stop 정리', async () => {
+    const fx = await seedFixture('sched');
+    const svc = createLeaderboardService(redis, db);
+    await svc.applyScoringEvent(fx.eventId, { id: 50, teamId: fx.teamA.id, type: 'FLAG_SOLVED', pointsDelta: 120 });
+
+    const errors: unknown[] = [];
+    const sched = startSnapshotScheduler(svc, fx.eventId, 50, (e) => errors.push(e));
+    try {
+      const q = () =>
+        db.select().from(scoreSnapshots).where(eq(scoreSnapshots.eventId, fx.eventId));
+      // 첫 주기: 스냅샷 행 생성
+      await waitFor(q, (rows) => rows.length === 1, 3000);
+      const first = await q();
+      expect(first[0].total).toBe(120);
+      expect(first[0].rank).toBe(1);
+
+      // 점수 추가 → 다음 주기 스냅샷이 갱신 (upsert)
+      await svc.applyScoringEvent(fx.eventId, { id: 51, teamId: fx.teamA.id, type: 'FLAG_SOLVED', pointsDelta: 30 });
+      await waitFor(q, (rows) => rows[0]?.total === 150, 3000);
+      expect(errors).toHaveLength(0);
+    } finally {
+      sched.stop();
+    }
+
+    // stop 이후에는 Redis 변경이 DB에 반영되지 않음
+    await svc.applyScoringEvent(fx.eventId, { id: 52, teamId: fx.teamA.id, type: 'FLAG_SOLVED', pointsDelta: 999 });
+    await new Promise((r) => setTimeout(r, 250));
+    const after = await db
+      .select()
+      .from(scoreSnapshots)
+      .where(eq(scoreSnapshots.eventId, fx.eventId));
+    expect(after[0].total).toBe(150);
     await cleanupEventRedis(redis, fx.eventId, fx.eventSlug);
   });
 

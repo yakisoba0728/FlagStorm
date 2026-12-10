@@ -12,7 +12,7 @@
  *  g. 피드/리더보드 발행
  *  h. SubmitFlagResponse 반환
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import type {
@@ -44,7 +44,7 @@ const submitSchema = z.object({
   kind: z
     .enum(['flag', 'attack', 'defense', 'hint_purchase', 'service_action'])
     .optional(),
-  meta: z.record(z.unknown()).optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** pointsAwarded에 합산할 양수 델타 타입 (FLAG_SOLVED 계열 + 규칙/페이즈 보너스) */
@@ -222,6 +222,8 @@ export async function submitFlag(
         eventSecret: options.eventFlagSecret,
       })
     : [];
+  // 규칙 multiply(team_total) 효과의 기준값 — 제출 이전 팀 총점
+  const teamTotalBefore = await teamTotal(db, event.id, team.id);
   const rulesResult = await rulesEvaluator(event.scoringRules as ScoringRule[], {
     trigger: 'flag_submitted',
     subject: {
@@ -229,6 +231,12 @@ export async function submitFlag(
       points: challenge.points,
       teamSlug: team.slug,
       challengeSlug: challenge.slug,
+      // 규칙 초안(draft) 계약 필드 — evaluateRules가 subject에서 읽는다.
+      // 누락 시 eventId='' / teamId=null / 멱등키 `rule:{id}::`로 퇴화한다.
+      eventId: event.id,
+      teamId: team.id,
+      uniqueRef: submission.id,
+      teamTotal: teamTotalBefore,
     },
     context: {
       eventId: event.id,
@@ -264,7 +272,7 @@ export async function submitFlag(
     throw err;
   }
 
-  // g. 발행 — 피드(정답 시) + 리더보드 반영/브로드캐스트
+  // g. 발행 — 피드(정답 시) + 규칙 알림 + 리더보드 반영(제출당 1회 배칭, NFR-1)
   if (validation.correct) {
     await publisher.publishFeedItem(event.slug, {
       at: new Date().toISOString(),
@@ -275,6 +283,28 @@ export async function submitFlag(
       points: pointsAwarded,
     });
   }
+  for (const notification of rulesResult.notifications) {
+    if (notification.channel === 'feed') {
+      await publisher.publishFeedItem(event.slug, {
+        at: new Date().toISOString(),
+        kind: 'system',
+        text: notification.message,
+      });
+    } else {
+      // 'announcement' — WS 브로드캐스트 전용(영속화 없음). createdBy: 'system'
+      await publisher.publishAnnouncement(event.slug, {
+        id: submission.id,
+        eventId: event.id,
+        title: 'Rule notification',
+        body: notification.message,
+        priority: 'info',
+        publishedAt: new Date().toISOString(),
+        createdBy: 'system',
+      });
+    }
+  }
+  // 리더보드: 채점 이벤트 모두 반영 후 스냅샷 1회 조회 + 브로드캐스트 1회
+  // (이전: 이벤트당 재조회/재발행 — 정답 1건에 최대 3회)
   for (const se of persisted) {
     await leaderboard.applyScoringEvent(event.id, {
       teamId: se.teamId,
@@ -282,9 +312,9 @@ export async function submitFlag(
       pointsDelta: se.pointsDelta,
       id: se.id,
     });
-    const lb = await leaderboard.getLeaderboard(event.slug);
-    await publisher.publishLeaderboard(event.slug, lb.entries);
   }
+  const lb = await leaderboard.getLeaderboard(event.slug);
+  await publisher.publishLeaderboard(event.slug, lb.entries);
 
   // h. 응답
   return {
@@ -303,20 +333,27 @@ export function submissionRoutes(
   const { db, redis } = deps;
 
   return async function submissionPlugin(app: FastifyInstance) {
+    /**
+     * 문제 해석 — 슬러그 또는 uuid 모두 허용 (Stream D 경로 계약).
+     * 먼저 슬러그로 찾고, 없으면 uuid로 찾는다 (둘 다 실패하면 404).
+     * uuid 비교는 id를 text로 캐스팅해 비-uuid 파라미터의 22P02를 피한다.
+     */
     async function findChallenge(req: {
       params: { slug: string; challengeSlug: string };
     }): Promise<{ event: EventRow; challenge: ChallengeRow }> {
       const event = await findEventBySlug(db, req.params.slug, app);
+      const param = req.params.challengeSlug;
       const challenge = await db.query.challenges.findFirst({
         where: and(
           eq(challenges.eventId, event.id),
-          eq(challenges.slug, req.params.challengeSlug),
+          or(
+            eq(challenges.slug, param),
+            sql`${challenges.id}::text = ${param}`,
+          ),
         ),
       });
       if (!challenge) {
-        throw app.httpErrors.notFound(
-          `Challenge not found: ${req.params.challengeSlug}`,
-        );
+        throw app.httpErrors.notFound(`Challenge not found: ${param}`);
       }
       return { event, challenge };
     }
@@ -402,6 +439,17 @@ export function submissionRoutes(
         const hint = challengeConfig.hints?.find((h) => h.id === hintId);
         if (!hint) throw app.httpErrors.notFound(`Hint not found: ${hintId}`);
 
+        // revealAt 게이트 — time 타입 힌트는 공개 시각 이전 구매 불가 (409).
+        // manual 타입은 항상 허용 (구매 자체가 공개 메커니즘 — 문서화된 정책).
+        if (hint.revealAt?.type === 'time') {
+          const revealAt = new Date(hint.revealAt.at);
+          if (new Date() < revealAt) {
+            throw app.httpErrors.conflict(
+              `Hint "${hint.id}" is not revealed yet (available at ${hint.revealAt.at})`,
+            );
+          }
+        }
+
         // 결정적 멱등성 키 — 힌트당 1회 구매
         const idempotencyKey = `hint:${team.id}:${challenge.id}:${hint.id}`;
         const inserted = await db
@@ -458,6 +506,7 @@ export function submissionRoutes(
           },
         });
 
+        // 리더보드 배칭 — 이벤트 모두 반영 후 조회/발행 1회 (제출과 동일 패턴)
         for (const se of persisted) {
           await deps.leaderboard.applyScoringEvent(event.id, {
             teamId: se.teamId,
@@ -465,14 +514,16 @@ export function submissionRoutes(
             pointsDelta: se.pointsDelta,
             id: se.id,
           });
-          const lb = await deps.leaderboard.getLeaderboard(event.slug);
-          await deps.publisher.publishLeaderboard(event.slug, lb.entries);
         }
+        const lb = await deps.leaderboard.getLeaderboard(event.slug);
+        await deps.publisher.publishLeaderboard(event.slug, lb.entries);
 
         return reply.code(201).send({
           submission: mapSubmission(updated),
           scoringEvents: persisted,
           teamScoreAfter: await teamTotal(db, event.id, team.id),
+          // 구매로 공개되는 힌트 본문 (참가자 목록 뷰에서는 숨겨짐)
+          hint: { id: hint.id, text: hint.text, cost: hint.cost },
         });
       },
     );

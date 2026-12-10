@@ -83,7 +83,8 @@ describe('App routing smoke', () => {
         return jsonResponse(401, { error: { code: 'unauthorized', message: 'Unauthorized' } });
       }
       if (url === '/api/events') {
-        return jsonResponse(200, [EVENT]);
+        // 서버 계약: {events:[...]} 래핑
+        return jsonResponse(200, { events: [EVENT] });
       }
       return jsonResponse(404, { error: { code: 'not_found', message: 'Not found' } });
     });
@@ -128,7 +129,9 @@ describe('App routing smoke', () => {
       }
       if (url === '/api/events/demo-ctf') return jsonResponse(200, EVENT);
       if (url === '/api/events/demo-ctf/challenges') {
-        return jsonResponse(200, [
+        // 서버 계약: {challenges:[...]} 래핑
+        return jsonResponse(200, {
+          challenges: [
           {
             id: 'c1',
             eventId: 'e1',
@@ -146,7 +149,8 @@ describe('App routing smoke', () => {
             solveCount: 2,
             myStatus: 'unsolved',
           },
-        ]);
+          ],
+        });
       }
       return jsonResponse(404, { error: { code: 'not_found', message: 'Not found' } });
     });
@@ -192,6 +196,45 @@ describe('App routing smoke', () => {
     renderApp('/events/demo-ctf/leaderboard');
     expect(await screen.findByRole('heading', { name: /리더보드/ })).toBeInTheDocument();
     expect(await screen.findByText('Red Team')).toBeInTheDocument();
+  });
+
+  it('관전 라우트가 공개 리더보드 + 실시간 피드를 렌더한다 (비로그인 접근)', async () => {
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/me') {
+        // 관전 화면은 비로그인(401) 상태에서도 동작해야 한다
+        return jsonResponse(401, { error: { code: 'unauthorized', message: 'Unauthorized' } });
+      }
+      if (url === '/api/events/demo-ctf') return jsonResponse(200, EVENT);
+      if (url === '/api/events/demo-ctf/leaderboard') {
+        return jsonResponse(200, {
+          eventId: 'e1',
+          updatedAt: '2026-12-10T00:00:00Z',
+          entries: [
+            {
+              rank: 1,
+              teamId: 't1',
+              teamSlug: 'red',
+              teamName: 'Red Team',
+              total: 100,
+              breakdown: { jeopardy: 100, attack: 0, defense: 0, koth: 0, bonus: 0, penalty: 0 },
+            },
+          ],
+          myTeam: null,
+        });
+      }
+      return jsonResponse(404, { error: { code: 'not_found', message: 'Not found' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderApp('/events/demo-ctf/watch');
+    expect(
+      await screen.findByRole('heading', { name: '관전 모드', level: 1 }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Red Team')).toBeInTheDocument();
+    // 실시간 피드 섹션 (WS 스텁 — 빈 피드 안내 문구)
+    expect(screen.getByText('실시간 피드')).toBeInTheDocument();
+    expect(screen.getByText('아직 피드 항목이 없습니다')).toBeInTheDocument();
   });
 
   it('알 수 없는 라우트는 404 화면을 보여준다', async () => {

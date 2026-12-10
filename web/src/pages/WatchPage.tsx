@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { useEventSocket } from '../hooks/useEventSocket';
 import { LeaderboardTable } from '../components/LeaderboardTable';
@@ -9,10 +10,15 @@ import { LiveFeed } from '../components/LiveFeed';
 /**
  * 관전 화면 (FR-K6, 공개 — 비로그인 접근 가능):
  * 공개 리더보드 + 실시간 피드.
+ *
+ * 서버 계약: 읽기 라우트는 비인증 접근 허용(스펙 §3.3/§5 공개 관전 — Stream A와
+ * coord됨). WS는 로그인 시 ?token=, 비로그인 관전자는 익명 읽기 연결을 사용한다
+ * (Stream C — 익명 WS 허용 coord됨; 미허용 시 폴링으로 동작).
  */
 export default function WatchPage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const { t } = useI18n();
+  const { token } = useAuth();
 
   const eventQuery = useQuery({
     queryKey: ['event', slug],
@@ -27,7 +33,7 @@ export default function WatchPage() {
     refetchInterval: 5000,
   });
 
-  const socket = useEventSocket(slug);
+  const socket = useEventSocket(slug, { token });
 
   const useSocketData = socket.connected && socket.leaderboard !== null;
   const entries = useSocketData ? (socket.leaderboard ?? []) : (lbQuery.data?.entries ?? []);
