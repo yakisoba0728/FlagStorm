@@ -65,8 +65,51 @@ describe('deepMergeConfig', () => {
     expect(result.arr).toEqual([9]);
   });
 
-  it('override 없으면 base 반환', () => {
-    const base = { a: 1 };
-    expect(deepMergeConfig(base)).toBe(base);
+  it('override 없어도 새 객체 반환 (기본값 alias 방지 — 보안 픽스)', () => {
+    const base = { a: 1, nested: { x: 1 } };
+    const result = deepMergeConfig(base);
+    expect(result).toStrictEqual(base);
+    expect(result).not.toBe(base); // alias 아님
+    expect(result.nested).not.toBe(base.nested); // 깊은 복사
+  });
+});
+describe('보안 검토 픽스 검증', () => {
+  it('프로토타입 오염 키 무시 (__proto__, constructor, prototype)', () => {
+    const malicious = JSON.parse('{"__proto__": {"polluted": "yes"}, "constructor": {"bad": 1}, "teamPlay": "both"}');
+    const cfg = mergeEventConfig(malicious);
+    expect((cfg as any).polluted).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(cfg, 'polluted')).toBe(false);
+    expect(({} as any).polluted).toBeUndefined(); // 프로토타입 오염 없음
+    expect(cfg.teamPlay).toBe('both'); // 정상 필드는 적용됨
+  });
+
+  it('반환값은 기본값과 alias하지 않는다 (구조 변경 가능)', () => {
+    const cfg = mergeEventConfig();
+    cfg.jeopardy!.flagNormalization.trim = false;
+    cfg.attackDefense!.instanceTtl.idleStopMin = 999;
+    expect(DEFAULT_EVENT_CONFIG.jeopardy!.flagNormalization.trim).toBe(true);
+    expect(DEFAULT_EVENT_CONFIG.attackDefense!.instanceTtl.idleStopMin).toBe(30);
+  });
+
+  it('런타임 검증 — 범위 밖 값 거부', () => {
+    expect(() => mergeEventConfig({ rateLimits: { submissionsPerMinPerTeam: -5 } })).toThrow();
+    expect(() => mergeEventConfig({ rateLimits: { submissionsPerMinPerTeam: 999999 } })).toThrow();
+    expect(() => mergeEventConfig({ teamPlay: 'bogus' as any })).toThrow();
+    expect(() =>
+      mergeEventConfig({ attackDefense: { checkIntervalSec: 1 } }), // 최소 5
+    ).toThrow();
+    expect(() =>
+      mergeEventConfig({ koth: { captureToken: { ttlSec: 5 } } }), // 최소 10
+    ).toThrow();
+  });
+
+  it('런타임 검증 — 경계값 허용', () => {
+    expect(() =>
+      mergeEventConfig({
+        rateLimits: { submissionsPerMinPerTeam: 1 },
+        attackDefense: { checkIntervalSec: 5, defenseRatePerSec: 1 },
+        koth: { holdRatePerSec: 1, captureToken: { ttlSec: 10 } },
+      }),
+    ).not.toThrow();
   });
 });

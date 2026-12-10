@@ -1,0 +1,81 @@
+# FlagStorm 단일 호스트 배포 (헌장 §3: docker compose up 한 번으로 풀스택 기동)
+# 사용: FLAGSTORM_DOMAIN=ctf.example.com docker compose -f deploy/docker-compose.yml up -d
+name: flagstorm
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${FLAGSTORM_DB:-flagstorm}
+      POSTGRES_USER: ${FLAGSTORM_DB_USER:-flagstorm}
+      POSTGRES_PASSWORD: ${FLAGSTORM_DB_PASSWORD:?FLAGSTORM_DB_PASSWORD 필요}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FLAGSTORM_DB_USER:-flagstorm}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://${FLAGSTORM_DB_USER:-flagstorm}:${FLAGSTORM_DB_PASSWORD}@postgres:5432/${FLAGSTORM_DB:-flagstorm}
+      REDIS_URL: redis://redis:6379
+      SESSION_SECRET: ${FLAGSTORM_SESSION_SECRET:?FLAGSTORM_SESSION_SECRET 필요}
+      EVENT_FLAG_SECRET: ${FLAGSTORM_EVENT_FLAG_SECRET:?FLAGSTORM_EVENT_FLAG_SECRET 필요}
+      WEBHOOK_SECRET_KEY: ${FLAGSTORM_WEBHOOK_SECRET_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    depends_on:
+      - server
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      FLAGSTORM_DOMAIN: ${FLAGSTORM_DOMAIN:-localhost}
+      FLAGSTORM_AUTO_HTTPS: ${FLAGSTORM_AUTO_HTTPS:-off}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      - server
+      - web
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  caddyconfig:

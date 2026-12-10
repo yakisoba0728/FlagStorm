@@ -65,6 +65,8 @@ export const en: Ko = {
     eventDescription: 'Description',
     eventModes: 'Modes',
     eventLocale: 'Default language',
+    localeKo: 'Korean',
+    localeEn: 'English',
     createEventSubmit: 'Create event',
     creating: 'Creating…',
     emptyEvents: 'No events yet. Create the first one!',

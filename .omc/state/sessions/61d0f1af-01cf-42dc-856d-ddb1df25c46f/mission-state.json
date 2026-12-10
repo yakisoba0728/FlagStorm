@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T10:32:07.609Z",
+  "updatedAt": "2026-12-10T10:35:59.811Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,14 +125,14 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T10:32:07.609Z",
+      "updatedAt": "2026-12-10T10:35:59.811Z",
       "status": "running",
-      "workerCount": 4,
+      "workerCount": 5,
       "taskCounts": {
-        "total": 4,
+        "total": 5,
         "pending": 0,
         "blocked": 0,
-        "inProgress": 4,
+        "inProgress": 5,
         "completed": 0,
         "failed": 0
       },
@@ -176,17 +176,19 @@
           "latestUpdate": null,
           "completedSummary": null,
           "updatedAt": "2026-12-10T10:32:07.609Z"
+        },
+        {
+          "name": "stream-e-ad-koth-engines:astream",
+          "role": "stream-e-ad-koth-engines",
+          "ownership": "astream-e-ad-koth-engines-cb41760fb40aa455",
+          "status": "running",
+          "currentStep": null,
+          "latestUpdate": null,
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T10:35:59.811Z"
         }
       ],
       "timeline": [
-        {
-          "id": "session-start:astream-b-scoring-25e68c81e56c24f2:2026-12-10T10:31:49.856Z",
-          "at": "2026-12-10T10:31:49.856Z",
-          "kind": "update",
-          "agent": "stream-b-scoring:astream",
-          "detail": "started stream-b-scoring:astream",
-          "sourceKey": "session-start:astream-b-scoring-25e68c81e56c24f2"
-        },
         {
           "id": "session-start:astream-c-realtime-d63c3cc74c44ee06:2026-12-10T10:31:58.790Z",
           "at": "2026-12-10T10:31:58.790Z",
@@ -202,6 +204,14 @@
           "agent": "stream-d-web:astream",
           "detail": "started stream-d-web:astream",
           "sourceKey": "session-start:astream-d-web-8b37ee894c062d17"
+        },
+        {
+          "id": "session-start:astream-e-ad-koth-engines-cb41760fb40aa455:2026-12-10T10:35:59.811Z",
+          "at": "2026-12-10T10:35:59.811Z",
+          "kind": "update",
+          "agent": "stream-e-ad-koth-engines:astream",
+          "detail": "started stream-e-ad-koth-engines:astream",
+          "sourceKey": "session-start:astream-e-ad-koth-engines-cb41760fb40aa455"
         }
       ]
     }

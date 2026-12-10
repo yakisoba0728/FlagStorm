@@ -1,6 +1,14 @@
 {
   "version": 1,
   "entries": {
+    "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
+      "last_emitted_at_ms": 1796899018421,
+      "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
+    },
+    "1dfdc6914ffb623638be5eb867334e43453bda83c86e5603c7c7bc1fe4af8440": {
+      "last_emitted_at_ms": 1796898959598,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: 스트림 E: A&D/KoTH 엔진 | Active agents: 4"
+    },
     "466399dafa2d20f60587180bad0a07358eb7f2bce724df0ff682f038ad33f5ad": {
       "last_emitted_at_ms": 1796898773499,
       "message": "Read multiple files in parallel when possible for faster analysis."
@@ -16,10 +24,6 @@
     "bedf039b4d469af0c07ca4fca0374df6d84b26b566cc928ec489e2e658f76498": {
       "last_emitted_at_ms": 1796898718614,
       "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: 스트림 C: 실시간/리더보드 | Active agents: 2"
-    },
-    "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
-      "last_emitted_at_ms": 1796898716492,
-      "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
     },
     "045b80f8af75009267b11af45ead6499e6b60a9f65600534ded4273e97a8f9b5": {
       "last_emitted_at_ms": 1796898709674,
@@ -46,5 +50,5 @@
       "message": "Spawning agent: general-purpose (sonnet) | Task: 시장/경쟁 플랫폼 조사"
     }
   },
-  "updated_at": "2026-12-10T10:32:53.499Z"
+  "updated_at": "2026-12-10T10:36:58.421Z"
 }

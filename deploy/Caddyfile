@@ -1,0 +1,28 @@
+# FlagStorm 단일 호스트 리버스 프록시 (ADR-003: Caddy — 와일드카드 TLS 자동)
+# 글로벌 옵션
+{
+	# 실제 도메인+DNS 환경에서만 on (개발은 off — 로컬 HTTP)
+	auto_https {$FLAGSTORM_AUTO_HTTPS:off}
+}
+
+# 메인 도메인: API/WS는 서버, 나머지는 웹 정적
+{$FLAGSTORM_DOMAIN:localhost} {
+	handle /api/* {
+		reverse_proxy server:3000
+	}
+	handle /ws {
+		reverse_proxy server:3000
+	}
+	handle /healthz {
+		reverse_proxy server:3000
+	}
+	handle {
+		reverse_proxy web:80
+	}
+}
+
+# 팀 와일드카드 서브도메인: {team}.{FLAGSTORM_DOMAIN} → 웹 앱
+# (앱 계층에서 Host 헤더로 팀/이벤트 식별 — 조사 03 §4 호스트 기반 라우팅)
+*.{$FLAGSTORM_DOMAIN:localhost} {
+	reverse_proxy web:80
+}

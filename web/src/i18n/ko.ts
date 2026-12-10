@@ -63,6 +63,8 @@ export const ko = {
     eventDescription: '설명',
     eventModes: '모드',
     eventLocale: '기본 언어',
+    localeKo: '한국어',
+    localeEn: 'English',
     createEventSubmit: '대회 생성',
     creating: '생성 중…',
     emptyEvents: '아직 대회가 없습니다. 첫 번째 대회를 만들어 보세요!',

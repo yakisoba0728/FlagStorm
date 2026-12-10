@@ -82,6 +82,8 @@ export interface AppOptions {
   sessionSecret: string;
   /** dynamic_hmac 플래그 검증용 이벤트 시크릿 (EVENT_FLAG_SECRET) */
   eventFlagSecret: string;
+  /** 세션 쿠키 Secure 플래그 (HTTPS 배포 시 true) */
+  cookieSecure?: boolean;
   /** pino 로그 레벨 (기본 'info'; 테스트는 'silent') */
   logLevel?: string;
 }

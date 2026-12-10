@@ -30,11 +30,17 @@
 (비어 있음 — 발생 시 append)
 
 ## 재개 지점
-- 2026-12-10 19:50 KST: Phase 0 거의 완료.
-  - 완료: 프롬프트 비판 분석, 헌장 v1(docs/01-charter.md), 스펙(docs/02-spec.md),
-    ADR-001(FlagStorm+Apache-2.0), ADR-002(모노레포). git 커밋됨.
-  - 조사 완료: arch-research(research/03, 결정표 포함 499행), branding(research/04).
-  - 진행 중: market-research, mode-requirements — 완료 시 research/01,02 확인하고
-    스펙 보강 후 Phase 1(아키텍처 계획+스캐폴딩)으로 진행.
-  - 다음 단계: M1 구현 시작 (스택: TS+Fastify+Drizzle+Postgres+Redis+React/Vite,
-    로컬 Node 22 기준, 프로바이더 추상화 docker/local).
+- 2026-12-10 20:00 KST: Phase 2 (Execution) 진행 중 — 구현 스트림 5기 병렬 실행.
+  - 완료: 조사 4건(research/01-04, 2021줄), 헌장 v1, 스펙 v1(엣지케이스 FR-J10..12/A10..13/K7..10/G1..2 보강),
+    ADR-001~004, 데이터 모델(docs/03), 모노레포 스캐폴딩(shared/server/web workspaces),
+    Drizzle 스키마(14 테이블), 스트림 간 계약 파일(ledger/types, engines/types, realtime/types),
+    보안 검토 픽스 5건 커밋(2289cb9), shared 테스트 9/9 통과.
+  - 실행 중 스트림:
+    - A (opus): 서버 코어 API — server/src/{api,config,app,index,db/client}, migrations, 테스트
+    - B (opus): 채점 엔진 — server/src/ledger/store.ts, engines/{jeopardy,rules}.ts, fast-check 속성 테스트
+    - C (sonnet): 실시간 — server/src/realtime/{redis-publisher,leaderboard,ws,helpers}.ts, 테스트
+    - D (sonnet): 웹 — web/src/** (React 19+Vite, i18n, WS 훅, 페이지), 테스트
+    - E (opus): A&D/KoTH 엔진 — server/src/engines/{attackdefense,koth}.ts, 테스트
+  - 다음: 스트림 완료 알림 → 통합(빌드/린트/테스트 전체) → M1 검증 → M2/M3 (A&D/KoTH API+워커) →
+    M4 (하이브리드+규칙) → M5 (레인지/교육/배포/문서).
+  - 미해결: 상표 최종 클리어런스(KIPO/USPTO) — 출시 전 액션. 웹훅 배송 구현은 M4.

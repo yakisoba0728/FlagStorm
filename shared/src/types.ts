@@ -4,6 +4,7 @@
  * server / web 양쪽이 동일 타입을 사용한다. 변경 시 ADR-004(채점 아키텍처)와
  * docs/03-data-model.md 정합성을 유지할 것.
  */
+import { z } from 'zod';
 
 // ─────────────────────────────────────────────
 // 열거형
@@ -645,21 +646,27 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** 프로토타입 오염 위험 키 (보안 검토 픽스) */
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * 재귀적 deep merge — 부분 override의 중첩 필드가 누락되어도
  * 기본값의 필수 하위 필드가 유실되지 않는다 (보안 검토 픽스: fail-open 방지).
- * 배열/배열은 치환(병합 아님) — 설정 객체에서 배열은 원자적으로 취급.
+ * - 반환값은 항상 새 객체(structuredClone 기반) — 기본값과 alias 금지.
+ * - __proto__/constructor/prototype 키는 무시 (프로토타입 오염 방지).
+ * - 배열은 치환(병합 아님) — 설정 객체에서 배열은 원자적으로 취급.
  */
 export function deepMergeConfig<T>(base: T, override?: DeepPartial<T>): T {
-  if (override === undefined || override === null) return base;
-  const result: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  const result = structuredClone(base) as Record<string, unknown>;
+  if (override === undefined || override === null) return result as T;
   for (const [key, value] of Object.entries(override as Record<string, unknown>)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
     if (value === undefined) continue;
     const baseVal = result[key];
     if (isPlainObject(baseVal) && isPlainObject(value)) {
       result[key] = deepMergeConfig(baseVal, value as Partial<Record<string, unknown>>);
     } else {
-      result[key] = value;
+      result[key] = structuredClone(value);
     }
   }
   return result as T;
@@ -675,14 +682,89 @@ export type DeepPartial<T> = {
     : T[P];
 };
 
+// ── 런타임 검증 스키마 (보안 검토 픽스: 컴파일 타임 타입은 JSON 입력에서 소거되므로
+//    API 경계에서 값 범위/열거형을 zod로 강제한다) ─────────────────────────
+
+export const decayConfigSchema = z.object({
+  type: z.enum(['none', 'linear', 'step']),
+  params: z
+    .object({
+      pointsPerHour: z.number().int().min(1).max(100000).optional(),
+      stepPoints: z.number().int().min(1).max(100000).optional(),
+      intervalMin: z.number().int().min(1).max(1440).optional(),
+    })
+    .optional(),
+});
+
+export const eventConfigInputSchema = z.object({
+  teamPlay: z.enum(['team', 'individual', 'both']).optional(),
+  jeopardy: z
+    .object({
+      flagNormalization: z
+        .object({ trim: z.boolean(), caseInsensitive: z.boolean() })
+        .partial()
+        .optional(),
+      firstBloodBonus: z.number().int().min(0).max(100000).optional(),
+      secondBloodBonus: z.number().int().min(0).max(100000).optional(),
+      hintDefaultCost: z.number().int().min(0).max(100000).optional(),
+      decayDefault: decayConfigSchema.optional(),
+    })
+    .optional(),
+  attackDefense: z
+    .object({
+      checkIntervalSec: z.number().int().min(5).max(3600).optional(),
+      defenseRatePerSec: z.number().int().min(1).max(10000).optional(),
+      attackWeight: z.number().positive().max(100).optional(),
+      defenseWeight: z.number().positive().max(100).optional(),
+      downtimePenaltyPerMin: z.number().int().min(0).max(10000).optional(),
+      restartPolicy: z.enum(['unlimited', 'limited', 'auto']).optional(),
+      maxRestarts: z.number().int().min(1).max(1000).optional(),
+      instanceTtl: z
+        .object({
+          idleStopMin: z.number().int().min(1).max(1440).optional(),
+          destroyHr: z.number().int().min(1).max(168).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  koth: z
+    .object({
+      holdRatePerSec: z.number().int().min(1).max(10000).optional(),
+      captureToken: z
+        .object({
+          enabled: z.boolean().optional(),
+          ttlSec: z.number().int().min(10).max(86400).optional(),
+          bonus: z.number().int().min(0).max(100000).optional(),
+        })
+        .optional(),
+      rotation: z
+        .object({
+          enabled: z.boolean().optional(),
+          intervalMin: z.number().int().min(1).max(10080).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  rateLimits: z
+    .object({
+      submissionsPerMinPerTeam: z.number().int().min(1).max(10000).optional(),
+    })
+    .optional(),
+});
+
+/**
+ * 이벤트 설정 병합 — 입력을 zod로 런타임 검증(범위/열거형)한 뒤
+ * 기본값과 deep merge한다. 반환값은 DEFAULT_EVENT_CONFIG와 alias하지 않는다.
+ */
 export function mergeEventConfig(partial?: DeepPartial<EventConfig>): EventConfig {
+  const parsed = eventConfigInputSchema.parse(partial ?? {}) as DeepPartial<EventConfig>;
   const d = DEFAULT_EVENT_CONFIG;
   return {
-    ...d,
-    ...partial,
-    jeopardy: deepMergeConfig(d.jeopardy!, partial?.jeopardy),
-    attackDefense: deepMergeConfig(d.attackDefense!, partial?.attackDefense),
-    koth: deepMergeConfig(d.koth!, partial?.koth),
-    rateLimits: deepMergeConfig(d.rateLimits, partial?.rateLimits),
+    ...structuredClone(d),
+    ...parsed,
+    jeopardy: deepMergeConfig(d.jeopardy!, parsed.jeopardy),
+    attackDefense: deepMergeConfig(d.attackDefense!, parsed.attackDefense),
+    koth: deepMergeConfig(d.koth!, parsed.koth),
+    rateLimits: deepMergeConfig(d.rateLimits, parsed.rateLimits),
   };
 }

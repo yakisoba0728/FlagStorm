@@ -98,17 +98,7 @@ export function createLeaderboardService(redis: Redis, db: NodePgDatabase): Lead
   }
 
   return {
-    async applyScoringEvent(eventId, ev) {
-      // 멱등 게이트: 같은 이벤트 id는 1회만 반영 (SADD 0 = 이미 반영됨)
-      const added = await redis.sadd(appliedKey(eventId), String(ev.id));
-      if (added === 0) return;
-      // 팀 없는 이벤트(개인전 시스템 이벤트 등)는 총점에 집계하지 않음
-      if (!ev.teamId) return;
-      const bucket = scoringTypeToBucket(ev.type, ev.pointsDelta);
-      const delta = String(ev.pointsDelta);
-      await redis.zincrby(scoresKey(eventId), delta, ev.teamId);
-      await redis.hincrbyfloat(bdKey(eventId, ev.teamId), bucket, delta);
-    },
+    applyScoringEvent,
 
     async getLeaderboard(eventSlug, myTeamId) {
       const evRows = await db
@@ -203,7 +193,7 @@ export function createLeaderboardService(redis: Redis, db: NodePgDatabase): Lead
         .where(eq(scoringEvents.eventId, eventId))
         .orderBy(asc(scoringEvents.id));
       for (const row of rows) {
-        await this.applyScoringEvent(eventId, {
+        await applyScoringEvent(eventId, {
           teamId: row.teamId,
           type: row.type,
           pointsDelta: row.pointsDelta,

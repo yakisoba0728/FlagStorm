@@ -63,10 +63,17 @@
       "started_at": "2026-12-10T10:32:07.609Z",
       "parent_mode": "autopilot",
       "status": "running"
+    },
+    {
+      "agent_id": "astream-e-ad-koth-engines-cb41760fb40aa455",
+      "agent_type": "stream-e-ad-koth-engines",
+      "started_at": "2026-12-10T10:35:59.811Z",
+      "parent_mode": "autopilot",
+      "status": "running"
     }
   ],
-  "total_spawned": 8,
+  "total_spawned": 9,
   "total_completed": 4,
   "total_failed": 0,
-  "last_updated": "2026-12-10T10:32:07.718Z"
+  "last_updated": "2026-12-10T10:35:59.919Z"
 }
