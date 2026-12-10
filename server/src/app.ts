@@ -149,6 +149,10 @@ export interface AppOptions {
    * 배열. 미지정 시 ['loopback', 'linklocal', 'uniquelocal'] — 로컬/사설
    * 프록시(Caddy 등)의 X-Forwarded-For만 신뢰하고, 직접 노출 배포에서
    * XFF 위조로 per-IP 레이트 리밋이 우회되는 것을 방지한다.
+   * 공인 IP 프록시(예: Cloudflare, 공개 IP 클라우드 LB) 뒤 배포에서는
+   * 프록시 CIDR을 TRUST_PROXY에 명시해야 한다 — 미포함 시 전 트래픽이
+   * 프록시 단일 IP로 집계돼 per-IP 레이트 리밋이 공유 버킷으로 붕괴한다
+   * (예: Cloudflare — '104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22').
    */
   trustProxy?: boolean | string[];
 }
