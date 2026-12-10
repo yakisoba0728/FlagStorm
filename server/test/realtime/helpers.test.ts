@@ -69,12 +69,13 @@ describe('scoringTypeToBucket', () => {
 
 describe('computeRank', () => {
   it('total 내림차순 랭크 (1-based)', () => {
+    // 정렬 결과: b(300)→1, c(200)→2, a(100)→3
     const ranks = computeRank([
       { teamId: 'a', total: 100 },
       { teamId: 'b', total: 300 },
       { teamId: 'c', total: 200 },
     ]);
-    expect(ranks).toEqual([2, 1, 3]);
+    expect(ranks).toEqual([3, 1, 2]);
   });
 
   it('동점이면 teamId 오름차순으로 결정적 동점 처리', () => {
@@ -96,9 +97,10 @@ describe('computeRank', () => {
       { teamId: 't2', total: 50 },
       { teamId: 't1', total: 50 },
     ];
-    // 각 입력에 대해 (total 내림차순, teamId 오름차순) 순서와 일치하는 랭크
-    expect(computeRank(a)).toEqual([2, 1, 3] as number[]);
-    expect(computeRank(b)).toEqual([3, 1, 2] as number[]);
+    // a: 정렬 t3(90)→1, t1(50)→2, t2(50)→3 → 입력순 [2, 3, 1]
+    // b: 정렬 t3(90)→1, t1(50)→2, t2(50)→3 → 입력순 [1, 3, 2]
+    expect(computeRank(a)).toEqual([2, 3, 1]);
+    expect(computeRank(b)).toEqual([1, 3, 2]);
   });
 
   it('부분 동점 + 단조 랭크: 랭크는 1..n 순열', () => {

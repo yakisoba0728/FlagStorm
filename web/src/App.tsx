@@ -1,0 +1,74 @@
+import { type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from './auth/AuthContext';
+import { I18nProvider, useI18n } from './i18n';
+import { Layout } from './components/Layout';
+import HomePage from './pages/HomePage';
+import LoginPage from './pages/LoginPage';
+import RegisterPage from './pages/RegisterPage';
+import EventBoardPage from './pages/EventBoardPage';
+import LeaderboardPage from './pages/LeaderboardPage';
+import WatchPage from './pages/WatchPage';
+import AdminPage from './pages/AdminPage';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      staleTime: 15_000,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+function NotFoundPage() {
+  const { t } = useI18n();
+  return (
+    <div>
+      <h1 className="page-heading">{t('layout.notFound')}</h1>
+      <p className="page-subheading">{t('layout.notFoundMessage')}</p>
+      <Link to="/" className="btn btn-primary">
+        {t('nav.home')}
+      </Link>
+    </div>
+  );
+}
+
+/** 라우트 테이블 (테스트에서 MemoryRouter와 함께 사용 가능) */
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<Layout />}>
+        <Route index element={<HomePage />} />
+        <Route path="login" element={<LoginPage />} />
+        <Route path="register" element={<RegisterPage />} />
+        <Route path="events/:slug" element={<EventBoardPage />} />
+        <Route path="events/:slug/leaderboard" element={<LeaderboardPage />} />
+        <Route path="events/:slug/watch" element={<WatchPage />} />
+        <Route path="admin/events/:slug" element={<AdminPage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Routes>
+  );
+}
+
+/** AuthContext의 user.locale을 I18nProvider에 중계 */
+function I18nBridge({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  return <I18nProvider userLocale={user?.locale}>{children}</I18nProvider>;
+}
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <I18nBridge>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </I18nBridge>
+      </AuthProvider>
+    </QueryClientProvider>
+  );
+}

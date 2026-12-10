@@ -194,3 +194,47 @@
   모두 로그 보존.
 - FR-G2: 레이트 조이너 — 이미 홀드 중인 언덕/진행 중 문제도 캡처/풀이 가능,
   보너스 잔여량 리더보드 표시.
+
+## 8. 조사 기반 스펙 보강 (2026-12-10, research/01·02 완료 반영)
+
+### Jeopardy 추가
+- FR-J13: 풀이 수 기반 동적 점수 옵션 — `points = max(floor, base − decay × solves)`
+  (이벤트 설정 `decayModel: 'time'|'solve'|'none'`, floor 비율 설정). 레트로
+  재계산 시 풀이 시점 점수 스냅샷 보존(FR-J11과 연동).
+- FR-J14: 플래그 정규화 보강 — NFC 정규화 기본 적용, 멀티 플래그(집합 멤버십
+  검증) 옵션, 이벤트 프리픽스 정책(`prefix: 'event'|'challenge'|'none'`).
+  authored 원본과 정규화 형태를 분리 저장(검증은 정규화 형태, 표시는 원본).
+
+### A&D 추가
+- FR-A14: SLA 기반 방어 점수 옵션 — 업틱 비율(업TickCount/총TickCount) × SLA 가중치.
+  SLA 승수설계로 "서비스를 그냥 끄는식 패치"Gameserver 틱 루프와 연동
+  (research/02 §2.3). 기본: FR-A2의 초당 점수율 방식, SLA는 이벤트별 옵션.
+
+### KoTH 추가
+- FR-K11: 솔루션 품질 티어 모드 옵션 — DEF CON식 랭크 티어(예: 10/6/3/2/1)로
+  캡처 점수 차등 (이벤트 설정 `koth.scoringModel: 'hold'|'token'|'quality'|'hybrid'`).
+
+### Hybrid 추가
+- FR-H5: 크로스 모드 집계 전략 설정 — `sum|weighted|carry_forward|replacement`
+  + 페이즈별 정규화 옵션. qualifier 컷오프(top-N 자동 계산 → 다음 페이즈 진출).
+- FR-H6: 페이즈 결과 스냅샷 불변 보존 — 페이즈 종료 시 점수 스냅샷 확정(이후
+  규칙 변경의 소급 영향 없음), 페이즈별+통합 리더보드 병행.
+
+### Custom 규칙 추가
+- FR-CU5: 규칙 우선순위(`priority: number`) + 재귀 발동 깊이 제한(기본 3) +
+  사이클 감지(규칙 A의 효과가 규칙 B를 연쇄 발동하는 무한 루프 방지).
+- FR-CU6: 규칙 한계(`limits`: 트리거당 최대 발동 횟수, 시간당 최대 점수 효과)
+  — 규칙 오발동으로 점수 폭주 방지.
+
+### 일반 보강
+- FR-G3: 동점 처리 체인 명확화 — (1) 총점 → (2) 제출 수 최소 → (3) 최초 달성
+  시간 → (4) 퍼스트 블러드 수 (research/02 공통 엣지 케이스).
+- FR-T5: 교육 모드 상세 — 5단 난이도 티어(Beginner→Master), 뱃지+XP+레벨
+  (XP는 감쇠 없음), 연습 시도는 경쟁 리더보드 완전 격리(FR-T2 강화).
+
+### 구현 파급 (마일스톤 매핑)
+- M1 (현재 스트림): FR-J13(solve 기반 감쇠)은 M1.5 후속으로 추가 — M1은 시간
+  기반 감쇠로 진행 중. FR-J14 NFC 정규화는 Stream B 결과물 리뷰 시 반영.
+- M2 (A&D): FR-A14 SLA 옵션 — Stream E 엔진 리뷰 후 보강.
+- M3 (KoTH): FR-K11 품질 티어 — Stream E 결과물 리뷰 후 보강.
+- M4 (Hybrid/규칙): FR-H5/H6, FR-CU5/CU6 명세 반영.
