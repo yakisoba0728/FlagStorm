@@ -16,6 +16,18 @@
 	handle /healthz {
 		reverse_proxy server:3000
 	}
+	handle /readyz {
+		reverse_proxy server:3000
+	}
+	# /metrics는 비인증 (서버측 문서화된 결정 — NFR-7). 외부 노출을 제한하려면
+	# 아래 basicauth를 활성화 (해시는 `caddy hash-password`로 생성)하거나,
+	# 네트워크 수준(방화벽/사설망 바인딩)으로 제한한다.
+	handle /metrics {
+		# basicauth {
+		# 	admin {$FLAGSTORM_METRICS_USER:metrics} {$FLAGSTORM_METRICS_PASSWORD_HASH}
+		# }
+		reverse_proxy server:3000
+	}
 	handle {
 		reverse_proxy web:8080
 	}
@@ -23,6 +35,7 @@
 
 # 팀 와일드카드 서브도메인: {team}.{FLAGSTORM_DOMAIN} → 웹 앱
 # (앱 계층에서 Host 헤더로 팀/이벤트 식별 — 조사 03 §4 호스트 기반 라우팅)
+# web은 비루트 nginx로 8080에서 서비스된다 (Dockerfile.web EXPOSE 8080).
 *.{$FLAGSTORM_DOMAIN:localhost} {
-	reverse_proxy web:80
+	reverse_proxy web:8080
 }

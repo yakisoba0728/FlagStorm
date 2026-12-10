@@ -431,8 +431,12 @@ export interface TrainingExportRow {
  * CSV 필드 중화 대상 (보안 리뷰 M-3 / OWASP CSV injection 권고):
  * `=`(수식), `+`(양음수), `-`(음수), `@`(함수 참조) 및 선행 제어문자
  * 탭(\t)/CR(\r)/LF(\n).
+ *
+ * 선행 공백 허용 (보안 라운드2 F2): `" =SUM(A1)"`처럼 공백/제어문자가
+ * 수식 문자 앞에 오는 값도 중화 대상이다 — `\s`는 탭/CR/LF를 포함하므로
+ * 제어문자 케이스도 동일 패턴으로 커버된다.
  */
-const CSV_FORMULA_LEADING = /^[=+\-@\t\r\n]/;
+const CSV_FORMULA_LEADING = /^\s*[=+\-@\t\r\n]/;
 
 /**
  * CSV 필드 이스케이프 (쉼표/따옴표/개행 포함 시 따옴표로 감쌈).

@@ -1,0 +1,283 @@
+/**
+ * FlagStorm M5 스케일아웃 검증 — 동시 팀 1,000+ (헌장 §4 성공 기준 1행).
+ *
+ * k6-load.js와 동일한 시드/제출 모델(VU 1개 = 동시 팀 1개, 팀당 ~1회/초 제출)을
+ * 스케일아웃 대상 규모로 확장한다. 스케일아웃 배포 구성은
+ * deploy/docker-compose.scaleout.yml (레플리카 N개 + LB).
+ *
+ * 시나리오 (SCENARIO 환경 변수):
+ *  - "ramp"     : RAMP_DURATION 동안 0→SCALEOUT_TEAMS(기본 1000) VU 램프업 후
+ *                 HOLD_DURATION 유지, 램프다운. 1000팀 동시 부하 검증.
+ *  - "soak"     : SOAK_VUS(기본 500) × SOAK_DURATION(기본 1h) 장시간 지속.
+ *                 가용성 기준(99.5%) 검증 프로파일 — http_req_failed 대신
+ *                 checks 기준 사용(409는 정상 응답이므로).
+ *  - "sustained": RATE(기본 100 회/초) × DURATION(기본 5m) — NFR-1 피크
+ *                 처리율을 스케일아웃 구성에서 재검증.
+ *
+ * 분산 실행(선택 — 단일 호스트가 병목이면 k6 분산 모드로 실행):
+ *   k6 run loadtest/k6-scaleout.js --out json=results/scaleout.json
+ *   또는 k6 operator/분산 VU: 각 인스턴스에 BASE_URL + RUN_TAG 공유,
+ *   VU는 인스턴스 수로 분배되므로 SCALEOUT_TEAMS는 총합 기준으로 설정.
+ *
+ * 실행 예:
+ *   SCENARIO=ramp SCALEOUT_TEAMS=1000 BASE_URL=http://localhost \
+ *     k6 run loadtest/k6-scaleout.js
+ *   SCENARIO=soak SOAK_VUS=500 SOAK_DURATION=1h k6 run loadtest/k6-scaleout.js
+ *
+ * 환경 변수:
+ *   BASE_URL (기본 http://localhost — Caddy 경유), SEED_TEAMS (기본과 동일),
+ *   SCALEOUT_TEAMS (기본 1000), RAMP_DURATION (기본 5m), HOLD_DURATION (기본 10m),
+ *   SOAK_VUS (기본 500), SOAK_DURATION (기본 1h), RATE (기본 100), DURATION (기본 5m),
+ *   RUN_TAG (기본 so — 이벤트 슬러그 접미사, 실행별 충돌 방지)
+ */
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+import { Counter } from 'k6/metrics';
+
+const BASE = __ENV.BASE_URL || 'http://localhost';
+const TEAMS = parseInt(__ENV.SEED_TEAMS || __ENV.SCALEOUT_TEAMS || '1000', 10);
+const SCENARIO = __ENV.SCENARIO || 'ramp';
+const SCALEOUT_TEAMS = parseInt(__ENV.SCALEOUT_TEAMS || '1000', 10);
+const RAMP_DURATION = __ENV.RAMP_DURATION || '5m';
+const HOLD_DURATION = __ENV.HOLD_DURATION || '10m';
+const SOAK_VUS = parseInt(__ENV.SOAK_VUS || '500', 10);
+const SOAK_DURATION = __ENV.SOAK_DURATION || '1h';
+const RATE = parseInt(__ENV.RATE || '100', 10);
+const DURATION = __ENV.DURATION || '5m';
+const RUN_TAG = (__ENV.RUN_TAG || 'so').toLowerCase().replace(/[^a-z0-9-]/g, '');
+
+const JSON_HEADERS = { headers: { 'Content-Type': 'application/json' } };
+
+/** 명시적 Cookie + Bearer 병행 — 쿠키 저리와 무관하게 결정론적 신원 */
+function authHeaders(token) {
+  return {
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: `flagstorm_session=${token}`,
+      Authorization: `Bearer ${token}`,
+    },
+  };
+}
+
+const CHALLENGE_DEFS = [
+  { slug: 'warmup', title: 'Warmup', category: 'General', points: 100 },
+  { slug: 'crypto-basic', title: 'Crypto Basic', category: 'Cryptography', points: 200 },
+  { slug: 'crypto-hard', title: 'Crypto Hard', category: 'Cryptography', points: 400 },
+  { slug: 'web-basic', title: 'Web Basic', category: 'Web', points: 200 },
+  { slug: 'web-hard', title: 'Web Hard', category: 'Web', points: 400 },
+  { slug: 'pwn-basic', title: 'Pwn Basic', category: 'Binary', points: 300 },
+  { slug: 'pwn-hard', title: 'Pwn Hard', category: 'Binary', points: 500 },
+  { slug: 'forensics-basic', title: 'Forensics Basic', category: 'Forensics', points: 250 },
+  { slug: 'rev-basic', title: 'Rev Basic', category: 'Reverse Engineering', points: 300 },
+  { slug: 'misc-final', title: 'Misc Final', category: 'Miscellaneous', points: 500 },
+];
+
+/** 시드: organizer + 이벤트(live) + 문제 10개 + 플레이어 TEAMS명(팀 생성) */
+export function setup() {
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace('T', '')
+    .slice(0, 12);
+  const eventSlug = `so-${RUN_TAG}-${stamp}`.slice(0, 40);
+
+  // 1) organizer 등록
+  let res = http.post(
+    `${BASE}/api/auth/register`,
+    JSON.stringify({
+      email: `organizer-${stamp}@loadtest.local`,
+      password: 'LoadTestPass123',
+      displayName: 'Scaleout Organizer',
+    }),
+    JSON_HEADERS,
+  );
+  check(res, { 'setup: register organizer 201': (r) => r.status === 201 });
+  const organizer = authHeaders(res.json('token'));
+
+  // 2) 이벤트 생성 (팀당 제출 한도 상향 — 스케일 부하 테스트용)
+  res = http.post(
+    `${BASE}/api/events`,
+    JSON.stringify({
+      slug: eventSlug,
+      name: 'M5 Scaleout Event',
+      description: 'Seeded by loadtest/k6-scaleout.js for 1000+ team validation',
+      modes: ['jeopardy'],
+      config: { rateLimits: { submissionsPerMinPerTeam: 600 } },
+    }),
+    organizer,
+  );
+  check(res, { 'setup: create event 201': (r) => r.status === 201 });
+
+  // 3) 상태 전이 draft → published → live
+  res = http.patch(
+    `${BASE}/api/events/${eventSlug}/status`,
+    JSON.stringify({ status: 'published' }),
+    organizer,
+  );
+  check(res, { 'setup: event published 200': (r) => r.status === 200 });
+  res = http.patch(
+    `${BASE}/api/events/${eventSlug}/status`,
+    JSON.stringify({ status: 'live' }),
+    organizer,
+  );
+  check(res, { 'setup: event live 200': (r) => r.status === 200 });
+
+  // 4) 문제 10개 (정적 플래그)
+  const challenges = [];
+  for (const c of CHALLENGE_DEFS) {
+    res = http.post(
+      `${BASE}/api/events/${eventSlug}/challenges`,
+      JSON.stringify({
+        slug: c.slug,
+        title: c.title,
+        description: `Scaleout challenge: ${c.title}`,
+        category: c.category,
+        points: c.points,
+        config: {
+          flag: { type: 'static', value: `FLAGSTORM{${eventSlug}_${c.slug}_flag}` },
+        },
+      }),
+      organizer,
+    );
+    check(res, { [`setup: challenge ${c.slug} 201`]: (r) => r.status === 201 });
+    challenges.push({ slug: c.slug, flag: `FLAGSTORM{${eventSlug}_${c.slug}_flag}` });
+  }
+
+  // 5) 플레이어 병렬 등록 (서버측 argon2 해시가 병목 — 배치 처리)
+  const regRequests = [];
+  for (let i = 0; i < TEAMS; i++) {
+    regRequests.push({
+      method: 'POST',
+      url: `${BASE}/api/auth/register`,
+      body: JSON.stringify({
+        email: `player${i}-${stamp}@loadtest.local`,
+        password: 'LoadTestPass123',
+        displayName: `Scaleout Player ${i}`,
+      }),
+      params: JSON_HEADERS,
+    });
+  }
+  const regRes = http.batch(regRequests);
+  const registered = regRes.filter((r) => r.status === 201);
+  check(
+    { registered: registered.length },
+    { 'setup: all players registered': (v) => v.registered === TEAMS },
+  );
+
+  // 6) 팀 생성 — 요청별 명시적 Cookie로 신원 결정론화 (쿠키 저리 우회)
+  const teamRequests = registered.map((r, i) => ({
+    method: 'POST',
+    url: `${BASE}/api/events/${eventSlug}/teams`,
+    body: JSON.stringify({ name: `Scaleout Team ${i}` }),
+    params: authHeaders(r.json('token')),
+  }));
+  const teamRes = http.batch(teamRequests);
+  const created = teamRes.filter((r) => r.status === 201);
+  check(
+    { created: created.length },
+    { 'setup: all teams created': (v) => v.created === TEAMS },
+  );
+
+  // 등록 응답과 팀 응답 인덱스 매핑 (필터로 순서 보존)
+  let regIdx = 0;
+  const teams = [];
+  for (const r of teamRes) {
+    if (r.status !== 201) continue;
+    teams.push({ slug: r.json('slug'), token: registered[regIdx].json('token') });
+    regIdx++;
+  }
+
+  console.log(
+    `setup done: event=${eventSlug} challenges=${challenges.length} teams=${teams.length}`,
+  );
+  return { base: BASE, eventSlug, challenges, teams };
+}
+
+function scenarios() {
+  if (SCENARIO === 'soak') {
+    return {
+      soak: {
+        executor: 'constant-vus',
+        vus: SOAK_VUS,
+        duration: SOAK_DURATION,
+      },
+    };
+  }
+  if (SCENARIO === 'sustained') {
+    return {
+      submit: {
+        executor: 'constant-arrival-rate',
+        rate: RATE,
+        timeUnit: '1s',
+        duration: DURATION,
+        preAllocatedVUs: Math.min(200, Math.max(50, RATE)),
+        maxVUs: 600,
+      },
+    };
+  }
+  // ramp (기본): 0 → SCALEOUT_TEAMS 램프업 → 유지 → 램프다운
+  return {
+    submit: {
+      executor: 'ramping-vus',
+      startVUs: 0,
+      stages: [
+        { duration: RAMP_DURATION, target: SCALEOUT_TEAMS },
+        { duration: HOLD_DURATION, target: SCALEOUT_TEAMS },
+        { duration: '2m', target: 0 },
+      ],
+    },
+  };
+}
+
+export const options = {
+  scenarios: scenarios(),
+  thresholds: {
+    // NFR-1: p95 제출 응답 < 150ms (스케일아웃 구성에서도 유지 목표)
+    'http_req_duration{endpoint:submit}': ['p(95)<150', 'p(99)<400'],
+    // 409(문제당 정답 1회)는 정상 비즈니스 응답 — checks 기준으로 검증.
+    // soak(가용성 99.5%): 체크 성공률 기준. ramp: k6-load.js와 동일 기준.
+    checks: SCENARIO === 'soak' ? ['rate>0.995'] : ['rate>0.95'],
+  },
+};
+
+const okCounter = new Counter('submit_status_200');
+const conflictCounter = new Counter('submit_status_409');
+const errorCounter = new Counter('submit_status_other');
+
+export default function (data) {
+  // ramp: VU별 고정 팀 (N VU = N 동시 팀). soak/sustained: 반복마다 무작위 팀.
+  const team =
+    SCENARIO === 'ramp'
+      ? data.teams[__VU % data.teams.length]
+      : data.teams[Math.floor(Math.random() * data.teams.length)];
+  const challenge = data.challenges[Math.floor(Math.random() * data.challenges.length)];
+  // 현실적 혼합: 오답 60% / 정답 40%
+  const correct = Math.random() < 0.4;
+  const payload = correct
+    ? challenge.flag
+    : `FLAGSTORM{guess_${challenge.slug}_${__ITER}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const res = http.post(
+    `${data.base}/api/events/${data.eventSlug}/challenges/${challenge.slug}/submit`,
+    JSON.stringify({
+      idempotencyKey: `${team.slug}-${challenge.slug}-${__ITER}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      payload,
+    }),
+    {
+      ...authHeaders(team.token),
+      tags: { endpoint: 'submit' },
+    },
+  );
+
+  if (res.status === 200) okCounter.add(1);
+  else if (res.status === 409) conflictCounter.add(1);
+  else errorCounter.add(1);
+
+  check(res, {
+    'submit handled (200 or 409 one-correct)': (r) =>
+      r.status === 200 || r.status === 409,
+  });
+
+  // 팀 단위 현실적 제출 cadence (~1회/초) — VU 수 = 동시 제출 팀 수
+  sleep(1);
+}

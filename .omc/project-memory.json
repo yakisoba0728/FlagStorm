@@ -246,302 +246,302 @@
   "hotPaths": [
     {
       "path": "web/src/i18n/ko.ts",
-      "accessCount": 10.816644441590675,
-      "lastAccessed": 1796911049966,
+      "accessCount": 12.703152439042023,
+      "lastAccessed": 1796912348178,
       "type": "file"
     },
     {
-      "path": "server/test/hills.test.ts",
-      "accessCount": 14.799549342427365,
-      "lastAccessed": 1796911210867,
+      "path": "docs/operations.md",
+      "accessCount": 7.995524802627532,
+      "lastAccessed": 1796912291102,
       "type": "file"
     },
     {
-      "path": "web/src/App.tsx",
-      "accessCount": 2.965197960550483,
-      "lastAccessed": 1796910928538,
+      "path": "deploy/Caddyfile",
+      "accessCount": 2.992934447356681,
+      "lastAccessed": 1796912626130,
       "type": "file"
     },
     {
-      "path": "web/src/pages/EventBoardPage.tsx",
-      "accessCount": 3.9808288752858214,
-      "lastAccessed": 1796911040096,
+      "path": "deploy/.env.example",
+      "accessCount": 2.9932146997598084,
+      "lastAccessed": 1796912625546,
       "type": "file"
     },
     {
-      "path": "web/src/App.test.tsx",
-      "accessCount": 2.9797386854900547,
-      "lastAccessed": 1796911171921,
+      "path": "README.md",
+      "accessCount": 2.9989472185641755,
+      "lastAccessed": 1796912296509,
       "type": "file"
     },
     {
-      "path": "server/test/m5-routes.test.ts",
-      "accessCount": 10.882500777069827,
-      "lastAccessed": 1796910991734,
+      "path": "server/test/engines/rules.test.ts",
+      "accessCount": 1.9999133362903359,
+      "lastAccessed": 1796912223014,
       "type": "file"
     },
     {
-      "path": "server/src/api/services.ts",
-      "accessCount": 3.9729495247645366,
-      "lastAccessed": 1796911057199,
-      "type": "file"
-    },
-    {
-      "path": "server/src/api/events.ts",
-      "accessCount": 12.925326558499014,
-      "lastAccessed": 1796911252918,
-      "type": "file"
-    },
-    {
-      "path": "server/src/index.ts",
-      "accessCount": 14.90329564863574,
-      "lastAccessed": 1796910944490,
-      "type": "file"
-    },
-    {
-      "path": "server/src/engines/rules.ts",
-      "accessCount": 4.9730469268908415,
-      "lastAccessed": 1796911688673,
-      "type": "file"
-    },
-    {
-      "path": "server/test/range-uptime.test.ts",
+      "path": "deploy/backup.sh",
       "accessCount": 1,
-      "lastAccessed": 1796910601749,
+      "lastAccessed": 1796912234101,
       "type": "file"
     },
     {
-      "path": "docs/decisions.md",
-      "accessCount": 1.9999360784697497,
-      "lastAccessed": 1796910842344,
-      "type": "file"
-    },
-    {
-      "path": ".gitignore",
+      "path": "deploy/offline-export.sh",
       "accessCount": 1,
-      "lastAccessed": 1796910859624,
+      "lastAccessed": 1796912235199,
       "type": "file"
     },
     {
-      "path": "server/src/realtime/leaderboard.ts",
-      "accessCount": 4.998420014236877,
-      "lastAccessed": 1796911093320,
-      "type": "file"
-    },
-    {
-      "path": "web/src/api/client.ts",
+      "path": "deploy/offline-import.sh",
       "accessCount": 1,
-      "lastAccessed": 1796910916438,
+      "lastAccessed": 1796912236645,
       "type": "file"
     },
     {
-      "path": "server/src/api/teams.ts",
+      "path": "server/src/api/metrics.ts",
+      "accessCount": 4.997431781444304,
+      "lastAccessed": 1796912390714,
+      "type": "file"
+    },
+    {
+      "path": "deploy/docker-compose.scaleout.yml",
       "accessCount": 1,
-      "lastAccessed": 1796910918670,
+      "lastAccessed": 1796912245999,
       "type": "file"
     },
     {
-      "path": "server/src/api/challenges.ts",
+      "path": "docs/challenge-creator-guide.md",
+      "accessCount": 2.9999697874675615,
+      "lastAccessed": 1796912250209,
+      "type": "file"
+    },
+    {
+      "path": "web/src/api/adminClient.ts",
+      "accessCount": 6.995085124798623,
+      "lastAccessed": 1796912799726,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/ScoreAdjuster.tsx",
       "accessCount": 1,
-      "lastAccessed": 1796910918740,
+      "lastAccessed": 1796912257522,
       "type": "file"
     },
     {
-      "path": "web/src/components/ChallengeForm.tsx",
-      "accessCount": 4.998993909299475,
-      "lastAccessed": 1796911045363,
+      "path": "server/src/api/admin.ts",
+      "accessCount": 9.964721805755984,
+      "lastAccessed": 1796912956882,
       "type": "file"
     },
     {
-      "path": "shared/src/types.ts",
-      "accessCount": 2.9980516308091643,
-      "lastAccessed": 1796911167608,
-      "type": "file"
-    },
-    {
-      "path": "web/src/i18n/index.tsx",
+      "path": "loadtest/k6-scaleout.js",
       "accessCount": 1,
-      "lastAccessed": 1796910930926,
+      "lastAccessed": 1796912259860,
       "type": "file"
     },
     {
-      "path": "web/src/components/AttackDefenseCreateForm.tsx",
-      "accessCount": 1,
-      "lastAccessed": 1796910933504,
+      "path": "web/src/components/AuditLogViewer.tsx",
+      "accessCount": 1.9998847388341634,
+      "lastAccessed": 1796912279532,
       "type": "file"
     },
     {
-      "path": "web/src/components/AttackDefenseCreateForm.test.tsx",
+      "path": "web/src/styles/global.css",
       "accessCount": 1,
-      "lastAccessed": 1796910933766,
+      "lastAccessed": 1796912272380,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/audit.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796912272512,
+      "type": "file"
+    },
+    {
+      "path": "docs/admin-guide.md",
+      "accessCount": 2.999975082241895,
+      "lastAccessed": 1796912280786,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/BackupRestorePanel.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796912287479,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/EventImportPanel.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796912296102,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/import.ts",
+      "accessCount": 13.953266705883113,
+      "lastAccessed": 1796912952486,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/UserRoleManager.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796912303375,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/StatsDashboard.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796912313373,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/backup.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796912318525,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/BulkChallengeImport.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796912324688,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/stats.ts",
+      "accessCount": 4.9967760125654355,
+      "lastAccessed": 1796912529289,
       "type": "file"
     },
     {
       "path": "web/src/pages/AdminPage.tsx",
+      "accessCount": 1.9999677017883932,
+      "lastAccessed": 1796912331969,
+      "type": "file"
+    },
+    {
+      "path": "server/src/app.ts",
+      "accessCount": 1.9999943842399999,
+      "lastAccessed": 1796912329096,
+      "type": "file"
+    },
+    {
+      "path": "server/src/config.ts",
       "accessCount": 1,
-      "lastAccessed": 1796910933832,
+      "lastAccessed": 1796912331906,
       "type": "file"
     },
     {
-      "path": "web/e2e/jeopardy-flow.spec.ts",
-      "accessCount": 2.998621679400298,
-      "lastAccessed": 1796911108391,
-      "type": "file"
-    },
-    {
-      "path": "web/src/i18n/i18n.test.tsx",
+      "path": "server/src/db/client.ts",
       "accessCount": 1,
-      "lastAccessed": 1796910940476,
+      "lastAccessed": 1796912332399,
       "type": "file"
     },
     {
-      "path": "web/playwright.config.ts",
+      "path": "server/src/index.ts",
       "accessCount": 1,
-      "lastAccessed": 1796910940774,
-      "type": "file"
-    },
-    {
-      "path": "web/vitest.config.ts",
-      "accessCount": 1,
-      "lastAccessed": 1796910940835,
-      "type": "file"
-    },
-    {
-      "path": "web/package.json",
-      "accessCount": 1,
-      "lastAccessed": 1796910940885,
-      "type": "file"
-    },
-    {
-      "path": "web/src/auth/AuthContext.tsx",
-      "accessCount": 1,
-      "lastAccessed": 1796910943716,
-      "type": "file"
-    },
-    {
-      "path": "web/src/components/CreateEventModal.tsx",
-      "accessCount": 1,
-      "lastAccessed": 1796910946931,
-      "type": "file"
-    },
-    {
-      "path": "web/src/components/Modal.tsx",
-      "accessCount": 1,
-      "lastAccessed": 1796910949160,
-      "type": "file"
-    },
-    {
-      "path": "server/test/helpers.ts",
-      "accessCount": 1.9997514044666498,
-      "lastAccessed": 1796910987672,
-      "type": "file"
-    },
-    {
-      "path": "server/test/events.test.ts",
-      "accessCount": 10.997058240736186,
-      "lastAccessed": 1796911148444,
-      "type": "file"
-    },
-    {
-      "path": "server/test/realtime/leaderboard.test.ts",
-      "accessCount": 1.9988151159948957,
-      "lastAccessed": 1796911108848,
-      "type": "file"
-    },
-    {
-      "path": "server/src/api/training.ts",
-      "accessCount": 8.98618648976203,
-      "lastAccessed": 1796911323471,
-      "type": "file"
-    },
-    {
-      "path": "server/src/engines/training.ts",
-      "accessCount": 1.999104564568672,
-      "lastAccessed": 1796911092354,
+      "lastAccessed": 1796912332865,
       "type": "file"
     },
     {
       "path": "server/src/api/submissions.ts",
-      "accessCount": 1,
-      "lastAccessed": 1796910987591,
-      "type": "file"
-    },
-    {
-      "path": "server/src/api/m5-types.ts",
-      "accessCount": 1,
-      "lastAccessed": 1796910989959,
-      "type": "file"
-    },
-    {
-      "path": "server/src/api/helpers.ts",
-      "accessCount": 1,
-      "lastAccessed": 1796910994465,
-      "type": "file"
-    },
-    {
-      "path": "server/test/engines/training.test.ts",
-      "accessCount": 5.996141136906689,
-      "lastAccessed": 1796911211150,
-      "type": "file"
-    },
-    {
-      "path": "server/test/realtime/infra.ts",
-      "accessCount": 1,
-      "lastAccessed": 1796911035056,
-      "type": "file"
-    },
-    {
-      "path": "web/src/components/TeamPanel.tsx",
-      "accessCount": 1,
-      "lastAccessed": 1796911035659,
+      "accessCount": 2.9999866505511363,
+      "lastAccessed": 1796912338048,
       "type": "file"
     },
     {
       "path": "web/src/i18n/en.ts",
-      "accessCount": 1.9999963577749202,
-      "lastAccessed": 1796911054133,
+      "accessCount": 1,
+      "lastAccessed": 1796912354258,
       "type": "file"
     },
     {
-      "path": "web/src/components/TeamPanel.test.tsx",
-      "accessCount": 5.997769922977475,
-      "lastAccessed": 1796911126087,
+      "path": "web/src/components/ScoreAdjuster.test.tsx",
+      "accessCount": 1.9992824731544818,
+      "lastAccessed": 1796912469720,
       "type": "file"
     },
     {
-      "path": "web/src/components/ChallengeForm.test.tsx",
-      "accessCount": 3.9995891387196516,
-      "lastAccessed": 1796911130311,
+      "path": "server/test/operator-tools.test.ts",
+      "accessCount": 6.994071357803495,
+      "lastAccessed": 1796913002102,
       "type": "file"
     },
     {
-      "path": "web/e2e/team-flow.spec.ts",
-      "accessCount": 1.999970902682318,
-      "lastAccessed": 1796911107362,
+      "path": "web/src/components/AuditLogViewer.test.tsx",
+      "accessCount": 2.9989352536175606,
+      "lastAccessed": 1796912513517,
       "type": "file"
     },
     {
-      "path": "server/test/security-hardening.test.ts",
-      "accessCount": 3.999680423392844,
-      "lastAccessed": 1796911150392,
+      "path": "web/src/components/BackupRestorePanel.test.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796912427121,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/EventImportPanel.test.tsx",
+      "accessCount": 3.9957133969170724,
+      "lastAccessed": 1796912862427,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/UserRoleManager.test.tsx",
+      "accessCount": 1.999358435036052,
+      "lastAccessed": 1796912513976,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/StatsDashboard.test.tsx",
+      "accessCount": 3.99823967537236,
+      "lastAccessed": 1796912517823,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/BulkChallengeImport.test.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796912442346,
+      "type": "file"
+    },
+    {
+      "path": "server/test/ws-submit.test.ts",
+      "accessCount": 2.9994443400362023,
+      "lastAccessed": 1796912499890,
+      "type": "file"
+    },
+    {
+      "path": "server/test/config.test.ts",
+      "accessCount": 1.9999751946238358,
+      "lastAccessed": 1796912494973,
+      "type": "file"
+    },
+    {
+      "path": "server/test/app-routes.test.ts",
+      "accessCount": 2.99266336185006,
+      "lastAccessed": 1796912970585,
+      "type": "file"
+    },
+    {
+      "path": "deploy/Dockerfile.web",
+      "accessCount": 2.961433612503246,
+      "lastAccessed": 1796917514446,
       "type": "file"
     },
     {
       "path": "web/src/api/contract.test.ts",
-      "accessCount": 1.9999763177517598,
-      "lastAccessed": 1796911198679,
+      "accessCount": 1.9999712717083413,
+      "lastAccessed": 1796912667799,
       "type": "file"
     },
     {
-      "path": "server/test/services.test.ts",
-      "accessCount": 1.9984701985510136,
-      "lastAccessed": 1796911409266,
+      "path": "deploy/nginx.conf",
+      "accessCount": 1,
+      "lastAccessed": 1796917496267,
       "type": "file"
     },
     {
-      "path": "server/test/submissions.test.ts",
-      "accessCount": 1.9999738468719919,
-      "lastAccessed": 1796911224637,
+      "path": "deploy/.env",
+      "accessCount": 1,
+      "lastAccessed": 1796917548737,
       "type": "file"
     }
   ],

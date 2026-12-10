@@ -113,6 +113,50 @@ describe('buildApp 라우트 등록 (M2/M3/M4/M5 통합)', () => {
       label: 'M5 training paths',
     },
     { method: 'GET', url: '/api/training/badges', label: 'M5 training badges' },
+    // 운영자 도구 + 관측성 (최종 제품 리뷰 MUST/SHOULD — server-ops-backend)
+    {
+      method: 'POST',
+      url: '/api/events/:slug/admin/adjust-score',
+      label: 'Ops score adjustment',
+    },
+    { method: 'GET', url: '/api/events/:slug/audit', label: 'Ops audit query' },
+    {
+      method: 'POST',
+      url: '/api/events/:slug/backup',
+      label: 'Ops backup create',
+    },
+    {
+      method: 'GET',
+      url: '/api/events/:slug/backups',
+      label: 'Ops backup list',
+    },
+    {
+      method: 'POST',
+      url: '/api/events/:slug/restore',
+      label: 'Ops backup restore',
+    },
+    {
+      method: 'POST',
+      url: '/api/events/:slug/import',
+      label: 'Ops event import',
+    },
+    {
+      method: 'POST',
+      url: '/api/events/:slug/challenges/import',
+      label: 'Ops bulk challenge import',
+    },
+    {
+      method: 'GET',
+      url: '/api/admin/users',
+      label: 'Ops users list',
+    },
+    { method: 'GET', url: '/api/events/:slug/stats', label: 'Ops stats dashboard' },
+    {
+      method: 'PATCH',
+      url: '/api/admin/users/:userId',
+      label: 'Ops role promotion',
+    },
+    { method: 'GET', url: '/metrics', label: 'Observability metrics' },
   ];
 
   it.each(expectedRoutes)('$label — $method $url 등록됨', ({ method, url }) => {

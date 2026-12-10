@@ -28,7 +28,7 @@ import {
   createFakeRulesEvaluator,
 } from './fakes.js';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from './infra.js';
-import { createLiveEvent, createTeam, registerUser } from './helpers.js';
+import { createLiveEvent, createTeam, promoteToOrganizer, registerUser } from './helpers.js';
 
 /**
  * 인메모리 RunnerProvider 더블 — 인스턴스 생성/재시작/폐기를 메모리 레지스트리로
@@ -162,6 +162,7 @@ describe('A&D 서비스 API', () => {
     team: Team;
   }> {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `ad-${randomUUID().slice(0, 8)}`;
     await createLiveEvent(ctx.app, user.headers, slug, {
       attackDefense: {
@@ -675,6 +676,7 @@ describe('A&D 서비스 API', () => {
 
     // draft 이벤트 — 공격 409 (서비스 생성은 허용)
     const draftUser = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, draftUser.id);
     const draftSlug = `ad-draft-${randomUUID().slice(0, 8)}`;
     const created = await ctx.app.inject({
       method: 'POST',

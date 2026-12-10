@@ -7,6 +7,13 @@ import { useI18n } from '../i18n';
 import { ChallengeForm } from '../components/ChallengeForm';
 import { PhaseEditor } from '../components/PhaseEditor';
 import { RulesEditor } from '../components/RulesEditor';
+import { ScoreAdjuster } from '../components/ScoreAdjuster';
+import { AuditLogViewer } from '../components/AuditLogViewer';
+import { BackupRestorePanel } from '../components/BackupRestorePanel';
+import { EventImportPanel } from '../components/EventImportPanel';
+import { UserRoleManager } from '../components/UserRoleManager';
+import { StatsDashboard } from '../components/StatsDashboard';
+import { BulkChallengeImport } from '../components/BulkChallengeImport';
 
 const PRIORITIES = ['info', 'important', 'urgent'] as const;
 
@@ -303,6 +310,39 @@ export default function AdminPage() {
           {t('rule.heading')}
         </h2>
         <RulesEditor slug={event.slug} />
+      </section>
+
+      {/* 운영자 도구 (FR-O1..O4, FR-U1..U3, FR-P3) — 최종 제품 리뷰 기반 */}
+      <section aria-labelledby="admin-ops-heading" style={{ marginTop: '1.5rem' }}>
+        <h2 id="admin-ops-heading" className="section-heading">
+          {t('ops.heading')}
+        </h2>
+
+        <div className="admin-grid">
+          {/* FR-O3: 통계 대시보드 */}
+          <StatsDashboard slug={event.slug} />
+          {/* 수동 점수 조정 */}
+          <ScoreAdjuster slug={event.slug} />
+          {/* FR-O5: 백업/복구 */}
+          <BackupRestorePanel slug={event.slug} />
+          {/* FR-U2: 사용자 역할 관리 (플랫폼 스코프) */}
+          <UserRoleManager />
+        </div>
+
+        {/* FR-P3: 이벤트 JSON 가져오기 */}
+        <div style={{ marginTop: '1rem' }}>
+          <EventImportPanel slug={event.slug} />
+        </div>
+
+        {/* 문제 대량 가져오기 (리뷰 §3) */}
+        <div style={{ marginTop: '1rem' }}>
+          <BulkChallengeImport slug={event.slug} />
+        </div>
+
+        {/* FR-O4: 감사 로그 뷰어 */}
+        <div style={{ marginTop: '1rem' }}>
+          <AuditLogViewer slug={event.slug} />
+        </div>
       </section>
     </div>
   );

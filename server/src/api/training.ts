@@ -371,6 +371,9 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
      *   남용은 위 서버측 검증(스코핑/게이팅/멤버십/레이트 리밋)으로 차단하며,
      *   멱등성은 복합 PK upsert가 확보한다 (ADR-004 — XP는 상태 전이 시에만
      *   지급되므로 재전송/replay에도 단조 증가가 유지된다).
+     *   전체 신뢰 결정 근거는 ADR-005(docs/decisions.md): 상태 머신이 문제당
+     *   XP를 1회씩만 지급(solve 전이 1회 + reveal 전이 1회, 재전송 무급)하여
+     *   사용자별 이벤트 XP 상한을 경로 구성 XP 합으로 한정한다.
      */
     app.post<{ Params: { pathSlug: string } }>(
       '/training/progress/:pathSlug/advance',

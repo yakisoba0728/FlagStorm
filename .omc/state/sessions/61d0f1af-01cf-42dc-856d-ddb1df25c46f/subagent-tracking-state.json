@@ -441,10 +441,99 @@
       "status": "completed",
       "completed_at": "2026-12-10T14:10:18.755Z",
       "duration_ms": 156813
+    },
+    {
+      "agent_id": "afinal-product-review-590e73ccca4ef226",
+      "agent_type": "final-product-review",
+      "started_at": "2026-12-10T14:14:52.404Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:15:03.968Z",
+      "duration_ms": 11564
+    },
+    {
+      "agent_id": "asecurity-fixes-r2-488eef3c512e7909",
+      "agent_type": "security-fixes-r2",
+      "started_at": "2026-12-10T14:12:06.077Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:23:51.714Z",
+      "duration_ms": 705637,
+      "output_summary": "Marked as stale during unmatched stop reconciliation - exceeded timeout"
+    },
+    {
+      "agent_id": "adeploy-scale-09b1829d7ded4d9f",
+      "agent_type": "deploy-scale",
+      "started_at": "2026-12-10T14:23:40.358Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:24:06.280Z",
+      "duration_ms": 25922
+    },
+    {
+      "agent_id": "aserver-ops-backend-ae10f99ac336dd83",
+      "agent_type": "server-ops-backend",
+      "started_at": "2026-12-10T14:28:39.578Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:31:52.452Z",
+      "duration_ms": 192874
+    },
+    {
+      "agent_id": "aadmin-ui-87a9dfde5b728e2a",
+      "agent_type": "admin-ui",
+      "started_at": "2026-12-10T14:15:57.883Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:28:30.619Z",
+      "duration_ms": 752736,
+      "output_summary": "Marked as stale during unmatched stop reconciliation - exceeded timeout"
+    },
+    {
+      "agent_id": "aproduct-docs-f921f5031aead335",
+      "agent_type": "product-docs",
+      "started_at": "2026-12-10T14:16:03.520Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:18:33.732Z",
+      "duration_ms": 150212
+    },
+    {
+      "agent_id": "ad4abd9a721d3f18f",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T14:21:46.479Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:21:46.479Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "a295550b8dec07a9e",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T14:27:16.510Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:27:16.510Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "ac0e597c7401219b1",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T14:33:13.483Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:33:13.483Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
     }
   ],
-  "total_spawned": 52,
-  "total_completed": 68,
-  "total_failed": 14,
-  "last_updated": "2026-12-10T14:10:18.762Z"
+  "total_spawned": 61,
+  "total_completed": 80,
+  "total_failed": 17,
+  "last_updated": "2026-12-10T14:33:13.490Z"
 }

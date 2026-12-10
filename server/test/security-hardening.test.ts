@@ -16,6 +16,12 @@
  * - F3 CSV 수식 주입(engines/training.ts)은 순수 단위 테스트로 분리 커버됨
  *   (test/engines/training.test.ts — serializeTrainingProgressCsv).
  *
+ * 보안 라운드2 추가 (commit 보안 리뷰 MEDIUM):
+ * - R2-F3 training XP 단정성: 상태 머신이 문제당 XP를 1회씩만 지급
+ *   (solve 전이 1회 + reveal 전이 1회) — outcome 재전송은 무급 (ADR-005).
+ * - R2-F2 CSV 선행 공백 수식 중화는 test/engines/training.test.ts에서 커버.
+ * - R2-F4 이벤트 생성 역할 게이트는 test/events.test.ts에서 커버.
+ *
  * 인프라: 실제 PG + 실제 Redis (m5-routes.test.ts와 동일 조립).
  */
 import { randomUUID } from 'node:crypto';
@@ -373,5 +379,61 @@ describe('보안 픽스 F2 — training scoping/authz (training.ts)', () => {
     // xpPolicy 미지정 → 문제 점수(FR-T5 감쇠 없음)
     expect(body.row.xpAwarded).toBe(100);
     expect(body.xpTotal).toBe(100);
+  });
+});
+
+describe('보안 라운드2 R2-F3 — training XP 단정성 (상태 머신 1회 지급, ADR-005)', () => {
+  it('동일 outcome 반복 — XP는 전이당 1회만 지급 (재전송/replay 무급)', async () => {
+    const slug = `sec-r2f3-xp-${SUFFIX}`;
+    await createLiveEvent(app, organizer.headers, slug);
+    const challengeId = await seedChallenge(slug, 'xp');
+    await seedTrainingPath(slug, `sec-path-xp-${SUFFIX}`, [challengeId]);
+
+    const advance = (outcome: 'attempt' | 'solve' | 'reveal') =>
+      app.inject({
+        method: 'POST',
+        url: `/api/training/progress/sec-path-xp-${SUFFIX}/advance`,
+        headers: organizer.headers,
+        payload: { challengeId, outcome, eventSlug: slug },
+      });
+
+    // attempt 2회 — XP 0 (시도 횟수만 누적)
+    const a1 = await advance('attempt');
+    expect(a1.statusCode).toBe(200);
+    const a1Body = a1.json() as { row: { attempts: number; xpAwarded: number } };
+    expect(a1Body.row.attempts).toBe(1);
+    expect(a1Body.row.xpAwarded).toBe(0);
+    const a2 = await advance('attempt');
+    const a2Body = a2.json() as { row: { attempts: number; xpAwarded: number } };
+    expect(a2Body.row.attempts).toBe(2);
+    expect(a2Body.row.xpAwarded).toBe(0);
+
+    // solve 1st — XP 1회 지급 (xpPolicy 미지정 → 문제 점수 100)
+    const s1 = await advance('solve');
+    expect(s1.statusCode).toBe(200);
+    const s1Body = s1.json() as { row: { status: string; xpAwarded: number } };
+    expect(s1Body.row.status).toBe('solved');
+    expect(s1Body.row.xpAwarded).toBe(100);
+
+    // solve 재전송 — 상태 유지, XP 추가 지급 없음 (1회 지급 불변식)
+    const s2 = await advance('solve');
+    expect(s2.statusCode).toBe(200);
+    const s2Body = s2.json() as { row: { status: string; xpAwarded: number } };
+    expect(s2Body.row.status).toBe('solved');
+    expect(s2Body.row.xpAwarded).toBe(100);
+
+    // reveal — after_solve 게이트 통과, XP 1회 지급 (+50 = 점수의 50%)
+    const r1 = await advance('reveal');
+    expect(r1.statusCode).toBe(200);
+    const r1Body = r1.json() as { row: { status: string; xpAwarded: number } };
+    expect(r1Body.row.status).toBe('revealed');
+    expect(r1Body.row.xpAwarded).toBe(150);
+
+    // reveal 재전송 — 상태 유지, XP 추가 지급 없음
+    const r2 = await advance('reveal');
+    expect(r2.statusCode).toBe(200);
+    const r2Body = r2.json() as { row: { status: string; xpAwarded: number } };
+    expect(r2Body.row.status).toBe('revealed');
+    expect(r2Body.row.xpAwarded).toBe(150);
   });
 });

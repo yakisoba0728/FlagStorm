@@ -323,6 +323,35 @@ describe('evaluateRules — 멱등 키 결정성', () => {
     // 최초 발동은 depth 0 — 재진입 키와 세대를 구분한다 (플레이크 픽스)
     expect(events[0]?.idempotencyKey).toBe(`rule:my-rule:${EVENT_ID}:ref-42:0:0`);
   });
+
+  it('키 스키마 v1 고정 — 리플레이 동일성 (재진입 세대 포함, 동일 입력 → 동일 키)', () => {
+    // 보안 라운드2 R2-F1: 현행 키 스키마 v1을 고정한다 — 원장 dedup은 이 키로
+    // 재시도/리플레이를 흡수한다 (ADR-004). 스키마를 바꾸려면 백필 또는
+    // 관대 dedup 중 하나를 택해야 하며, 이 테스트가 그 필요성을 알려준다.
+    const rules = [
+      makeRule({
+        id: 'schema-a',
+        effects: [
+          { type: 'add_points', points: 10 },
+          { type: 'emit_trigger', trigger: 'manual' },
+        ],
+      }),
+      makeRule({
+        id: 'schema-b',
+        trigger: 'manual',
+        effects: [{ type: 'add_points', points: 20 }],
+      }),
+    ];
+    const ctx = makeContext({ uniqueRef: 'replay-1' });
+    const first = evaluateRules(rules, ctx);
+    const replay = evaluateRules(rules, ctx);
+    // 리플레이 동일성 — 같은 입력 → 같은 이벤트/키 (전 세대)
+    expect(replay).toEqual(first);
+    expect(first.events.map((e) => e.idempotencyKey)).toEqual([
+      `rule:schema-a:${EVENT_ID}:replay-1:0:0`, // 원본 발동 (depth 0)
+      `rule:schema-b:${EVENT_ID}:replay-1:1:0`, // 재진입 발동 (depth 1)
+    ]);
+  });
 });
 
 // ── M4 §3.5.1: 우선순위 (priority) ───────────────────────────

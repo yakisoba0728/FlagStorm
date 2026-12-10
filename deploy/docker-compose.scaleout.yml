@@ -1,0 +1,30 @@
+# FlagStorm 스케일아웃 오버라이드 (M5 plan §3.3.4, operations.md §5).
+# 단일 호스트 docker-compose.yml 위에 겹쳐 레플리카 구성을 적용한다.
+#
+# 사용 (레플리카 3개):
+#   docker compose -f deploy/docker-compose.yml \
+#     -f deploy/docker-compose.scaleout.yml up -d --scale server=3
+#
+# 스케일아웃 경로 (m1-loadtest-evidence.md §7):
+#  1. 상태 없는 API — HMAC 세션 + Redis pub/sub WS fan-out이 레플리카 간
+#     상태를 공유한다. Caddy는 `server` 서비스 DNS가 반환하는 모든 IP로
+#     요청을 라운드신분 분배한다 (세션 스티키 불필요).
+#  2. DB 풀 — 레플리카당 DB_POOL_MAX (기본 10 → 스케일아웃 시 20-50 권장).
+#     합계(레플리카 수 × DB_POOL_MAX)가 postgres max_connections 안인지 확인.
+#  3. 마이그레이션 — 각 레플리카의 entrypoint가 멱등 migrate를 실행하며
+#     pg 어드바이저리 락으로 직렬화된다 (동시 기동 경합 없음).
+name: flagstorm
+
+services:
+  server:
+    environment:
+      # 레플리카당 DB 풀 최대 연결 (서버 config.ts가 읽음 — 미설정 시 기본 10)
+      DB_POOL_MAX: ${FLAGSTORM_DB_POOL_MAX:-30}
+    deploy:
+      resources:
+        limits:
+          # 단일 호스트 기본(1G/1.0)보다 상향 — 레플리카당 처리량 확보
+          memory: 2G
+          cpus: "1.5"
+        reservations:
+          memory: 512M

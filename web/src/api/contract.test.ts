@@ -107,6 +107,16 @@ beforeAll(async () => {
     locale: 'ko',
   });
   authToken = registered.token;
+
+  // POST /events는 organizer/admin 역할을 요구한다 (server/src/api/events.ts —
+  // 보안 라운드2 F4). 신규 등록 사용자의 기본 역할은 'player'(DB 기본값,
+  // db/schema.ts)이므로 테스트 사용자를 organizer로 승격한다. auth preHandler가
+  // 요청마다 DB에서 req.user를 조회하므로 DB 역할 변경은 후속 요청에 즉시
+  // 반영된다 (재로그인 불필요).
+  await db.$client.query(
+    "UPDATE users SET role = 'organizer' WHERE email = $1",
+    [primaryUserEmail],
+  );
 });
 
 afterAll(async () => {

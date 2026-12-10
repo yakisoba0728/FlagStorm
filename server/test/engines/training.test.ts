@@ -357,6 +357,24 @@ describe('serializeTrainingProgressCsv', () => {
     }
   });
 
+  it('수식 주입 중화 — 선행 공백 + 수식 시작 문자도 중화 (보안 라운드2 R2-F2)', () => {
+    // 선행 공백이 있는 수식 값(" =SUM(A1)" 등)도 스프레드시트에서 수식으로
+    // 해석될 수 있어 중화 대상 — \s* 확장으로 커버된다.
+    const cases: Array<[string, string]> = [
+      [' =cmd', "' =cmd"],
+      ['  +cmd', "'  +cmd"],
+      ['@summary', "'@summary"],
+      ['-=1', "'-=1"],
+      [' \t=CMD()', "' \t=CMD()"],
+    ];
+    for (const [user, expected] of cases) {
+      const rowCsv = serializeTrainingProgressCsv([
+        { user, path: 'p', challenge: 'c', status: 'solved', attempts: 1, xp: 10, revealedAt: null },
+      ]);
+      expect(rowCsv).toContain(expected);
+    }
+  });
+
   it('수식 시작 문자가 아닌 일반 필드는 중화되지 않는다 (과잉 중화 방지)', () => {
     const csv = serializeTrainingProgressCsv([
       { user: 'alice', path: 'web-basics', challenge: 'simple-xss', status: 'solved' as const, attempts: 2, xp: 100, revealedAt: null },

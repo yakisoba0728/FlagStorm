@@ -10,6 +10,7 @@ import type { Submission } from '@flagstorm/shared';
 import {
   buildTestApp,
   createLiveEvent,
+  promoteToOrganizer,
   registerUser,
   type TestContext,
 } from './helpers.js';
@@ -34,6 +35,7 @@ describe('WS submit 핸들러', () => {
   /** 이벤트 + 문제(static 플래그) + 팀 준비 후 핸들러 반환 */
   async function scenario(teamNames = ['WS Team']) {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `ws-${randomUUID().slice(0, 8)}`;
     await createLiveEvent(ctx.app, user.headers, slug);
     const challenge = await ctx.app.inject({
@@ -106,6 +108,7 @@ describe('WS submit 핸들러', () => {
   it('팀 없는 사용자는 forbidden — 팀을 생성하지 않은 사용자', async () => {
     // 이벤트는 존재하지만 사용자 본인에게 팀이 없는 상태 검증
     const owner = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, owner.id);
     const slug = `ws-nb-${randomUUID().slice(0, 8)}`;
     await createLiveEvent(ctx.app, owner.headers, slug);
     await ctx.app.inject({

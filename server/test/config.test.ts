@@ -71,6 +71,14 @@ describe('loadConfig', () => {
     ]);
   });
 
+  it('DB_POOL_MAX — 기본값 10, 문자열 강제 변환', () => {
+    expect(loadConfig({ ...BASE_ENV }).DB_POOL_MAX).toBe(10);
+    expect(loadConfig({ ...BASE_ENV, DB_POOL_MAX: '25' }).DB_POOL_MAX).toBe(25);
+    expect(() =>
+      loadConfig({ ...BASE_ENV, DB_POOL_MAX: '0' }),
+    ).toThrow();
+  });
+
   it('COOKIE_SECURE — NODE_ENV 기반 기본값 + 명시적 오버라이드', () => {
     // 개발 기본: false
     expect(loadConfig({ ...BASE_ENV }).cookieSecure).toBe(false);

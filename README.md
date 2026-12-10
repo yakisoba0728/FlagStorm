@@ -12,6 +12,9 @@ Jeopardy, Attack & Defense, King of the Hill, 하이브리드, 사이버 레인�
 - 제품 명세: [docs/02-spec.md](docs/02-spec.md)
 - 아키텍처 의사결정: [docs/decisions.md](docs/decisions.md) (ADR)
 - 데이터 모델: [docs/03-data-model.md](docs/03-data-model.md)
+- 운영 가이드: [docs/operations.md](docs/operations.md) (설치·백업/복구·스케일아웃·관측성)
+- 관리자/운영자 가이드: [docs/admin-guide.md](docs/admin-guide.md) (이벤트 개설·모드 설정·규칙·페이즈·운영 도구)
+- 문제 제작자 가이드: [docs/challenge-creator-guide.md](docs/challenge-creator-guide.md) (문제 저작·플래그·힌트·모드별 예제·일괄 가져오기)
 
 ## 핵심 설계
 
@@ -76,17 +79,17 @@ cp deploy/.env.example deploy/.env   # 시크릿 교체 필수
 FLAGSTORM_DOMAIN=ctf.example.com docker compose -f deploy/docker-compose.yml up -d
 ```
 
-자세한 운영 가이드는 M5에서 `docs/operations.md`로 제공 예정 (백업, 복구, 스케일아웃).
+자세한 운영 가이드는 [docs/operations.md](docs/operations.md) 참조 (백업, 복구, 스케일아웃, 관측성).
 
 ## 마일스톤
 
 | M | 내용 | 상태 |
 |---|---|---|
 | M0 | 헌장·스펙·아키텍처·ADR | ✅ 완료 |
-| M1 | 코어: 인증/팀/이벤트/Jeopardy/실시간 리더보드 | 🔄 진행 중 |
-| M2 | A&D 네이티브 모드 | ⏳ |
-| M3 | KoTH 네이티브 모드 | ⏳ |
-| M4 | 하이브리드 + 선언적 커스텀 채점 규칙 | ⏳ |
-| M5 | Cyber Range/교육 고도화, 배포 완성, 문서 | ⏳ |
+| M1 | 코어: 인증/팀/이벤트/Jeopardy/실시간 리더보드 | ✅ 완료 |
+| M2 | A&D 네이티브 모드 | ✅ 완료 |
+| M3 | KoTH 네이티브 모드 | ✅ 완료 |
+| M4 | 하이브리드 + 선언적 커스텀 채점 규칙 | ✅ 완료 |
+| M5 | Cyber Range/교육 고도화, 배포 완성, 문서 | ✅ 완료 |
 
 각 마일스톤의 완료 판정 기준(증거 요건)은 [docs/01-charter.md](docs/01-charter.md) §5 참조.

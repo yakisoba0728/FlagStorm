@@ -13,7 +13,13 @@ import {
 } from '../src/api/teams.js';
 import type { Db } from '../src/db/client.js';
 import { users } from '../src/db/schema.js';
-import { buildTestApp, createLiveEvent, registerUser, type TestContext } from './helpers.js';
+import {
+  buildTestApp,
+  createLiveEvent,
+  promoteToOrganizer,
+  registerUser,
+  type TestContext,
+} from './helpers.js';
 
 describe('팀 헬퍼 (단위)', () => {
   it('kebabCase — 이름 → 슬러그 기본값', () => {
@@ -88,6 +94,7 @@ describe('팀 API (통합)', () => {
     headers: Record<string, string>;
   }> {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `${prefix}-${randomUUID().slice(0, 8)}`;
     await createLiveEvent(ctx.app, user.headers, slug);
     return { slug, headers: user.headers };

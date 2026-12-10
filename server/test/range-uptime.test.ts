@@ -23,7 +23,7 @@ import {
   FakePublisher,
   createFakeRulesEvaluator,
 } from './fakes.js';
-import { registerUser, createLiveEvent, createTeam } from './helpers.js';
+import { registerUser, createLiveEvent, createTeam, promoteToOrganizer } from './helpers.js';
 import { TEST_DATABASE_URL, TEST_REDIS_URL } from './infra.js';
 
 describe('M5 레인지 업타임 보너스 accrual (accrueRangeUptimeBonus)', () => {
@@ -83,6 +83,7 @@ describe('M5 레인지 업타임 보너스 accrual (accrueRangeUptimeBonus)', ()
 
   it('직전 완료 1시간 창 — 팀당 RANGE_UPTIME_BONUS 1건 + 재실행 멱등', async () => {
     const user = await registerUser(app);
+    await promoteToOrganizer(db, user.id);
     const slug = `range-up-${randomUUID().slice(0, 8)}`;
     const event = await createLiveEvent(app, user.headers, slug, {
       cyberRange: {
@@ -142,6 +143,7 @@ describe('M5 레인지 업타임 보너스 accrual (accrueRangeUptimeBonus)', ()
 
   it('게이트 — scoring 비활성 / 이벤트 finished면 크레딧 없음', async () => {
     const user = await registerUser(app);
+    await promoteToOrganizer(db, user.id);
 
     // 이벤트 1 — scoring.enabled false → 실행 중 인스턴스가 있어도 크레딧 없음
     const slug1 = `range-off-${randomUUID().slice(0, 8)}`;

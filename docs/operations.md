@@ -1,7 +1,9 @@
 # FlagStorm 운영 가이드 (M5)
 
-> 버전: 1.0.0 · 2026-12-10 · 대상: 셀프호스팅 운영자
+> 버전: 1.1.0 · 2026-12-10 · 대상: 셀프호스팅 운영자
 > 근거: `docs/05-m5-plan.md` §3.3~§3.5 (FR-O1..O5, NFR-7/8), `docs/01-charter.md` §3~§4
+> 변경: 1.1.0 — 문서-코드 드리픽 해소 (`/metrics`·백업/복구 엔드포인트·스케일아웃 오버라이드를
+> 실제 제품 기능으로 기술). 관련: [관리자 가이드](admin-guide.md), [문제 제작자 가이드](challenge-creator-guide.md)
 
 이 문서는 FlagStorm CTF 플랫폼의 설치, 백업/복구, 스케일아웃, 관측성,
 에어갭(오프라인) 배포, 업그레이드/트러블슈팅을 다룬다.
@@ -117,6 +119,9 @@ NETWORKS,VOLUMES` 정도면 충분).
 
 ### 4.1 원클릭 스냅샷 (이벤트 스코프)
 
+이벤트 단위 복구 지점은 백업 API로 관리한다 (FR-O5). 관리 콘솔의
+백업/복구 탭에서도 동일한 기능을 제공한다.
+
 - `POST /api/events/:slug/backup` — 이벤트 데이터(FR-P3 export 확장:
   challenges/teams/scoring/submissions/services/hills + 레인지 템플릿
   참조)를 `backup_snapshots` 행으로 저장.
@@ -165,10 +170,11 @@ M1 부하 테스트 근거(`.omc/reviews/m1-loadtest-evidence.md` §7) 기반 �
 4. **teamTotal**: Redis sorted set 러닝 토탈 또는 복합 인덱스.
 5. **검증 런**: k6 분산, 1000팀 ≥1시간 (`loadtest/k6-scaleout.js`).
 
-스케일아웃 오버라이드 예시 (`docker compose -f` 중복 지정):
+스케일아웃 오버라이드는 `deploy/docker-compose.scaleout.yml`이 제공하며
+기본 compose 위에 중복 지정(`-f`)으로 중첩한다:
 
 ```yaml
-# deploy/docker-compose.scaleout.yml (프로퍼즈 — 팀 통합 시 추가)
+# deploy/docker-compose.scaleout.yml
 services:
   server:
     deploy:
@@ -177,6 +183,8 @@ services:
       DB_POOL_MAX: "30"
 ```
 
+검증 런은 `loadtest/k6-scaleout.js` (k6 분산, 1000팀 ≥1시간)로 수행한다.
+
 Caddy는 `server:3000`을 라운드로빈으로 프록시한다 (compose 서비스 이름
 해상 — 레플리카 간 자동 분산).
 
@@ -184,10 +192,10 @@ Caddy는 `server:3000`을 라운드로빈으로 프록시한다 (compose 서비�
 
 ### 6.1 엔드포인트
 
-- `GET /healthz` — 프로세스 생존 (기존).
+- `GET /healthz` — 프로세스 생존.
 - `GET /readyz` — 준비 상태: DB/Redis 도달 + **provider=docker일 때 Docker
-  데몬 도달성** (M5 확장).
-- `GET /metrics` — Prometheus 메트릭 (신규, prom-client):
+  데몬 도달성**.
+- `GET /metrics` — Prometheus 메트릭 (prom-client):
   - `http_requests_total{route,method,status}`
   - `http_request_duration_seconds` (histogram)
   - `submissions_total{result}`
@@ -218,8 +226,8 @@ docker compose -f deploy/docker-compose.yml --profile monitoring up -d
 
 ### 6.3 로그
 
-pino JSON 구조화 로그 (기존). M5 추가: 로그 마스킹 — 플래그/비밀이 로그에
-노출되지 않도록 redaction 설정 (`request.id`, `team.slug` 등 안전한 필드만).
+pino JSON 구조화 로그. 로그 마스킹 — 플래그/비밀이 로그에 노출되지 않도록
+redaction 설정 적용 (`request.id`, `team.slug` 등 안전한 필드만).
 
 ## 7. 에어갭 / 오프라인 배포 (NFR-8)
 

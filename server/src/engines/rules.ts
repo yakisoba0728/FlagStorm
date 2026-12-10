@@ -187,6 +187,14 @@ function ruleMatches(
  * 동일 id + 동일 트리거 중복 규칙은 구별 불가능한 발동으로 간주되어 키가
  * 공유된다 (의도된 dedup). 동일 id + 다른 트리거는 depth로 구별된다.
  *
+ * 키 스키마 버전 (v1 — 현재 안정 형식):
+ * `rule:{ruleId}:{eventId}:{uniqueRef}:{depth}:{effectIndex}` 가 현행 스키마이다
+ * (pre-launch — 레거시 형식 행은 없으므로 마이그레이션 불필요). 향후 키
+ * 스키마를 변경할 때는 두 접근 중 하나를 택한다:
+ * (a) 버전 프릭스를 키에 도입(예: `rule2:...`)하고 기존 행을 백필하거나,
+ * (b) dedup이 구/신 형식 키를 모두 인정하는 관대(tolerant) 매칭을 적용한다.
+ * 같은 입력 → 같은 키 (리플레이 동일성)은 어떤 스키마에서도 불변이다.
+ *
  * 효과별 시맨틱스:
  * - add_points: delta = effect.points (음수 허용 → penalty 버킷).
  * - multiply: delta = floor(base × (factor − 1)).

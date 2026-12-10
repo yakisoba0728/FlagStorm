@@ -40,6 +40,13 @@ import { phasesRoutes } from './api/phases.js';
 import { rulesRoutes } from './api/rules.js';
 import { rangesRoutes } from './api/ranges.js';
 import { trainingRoutes } from './api/training.js';
+// 운영자 도구 + 관측성 (최종 제품 리뷰 MUST/SHOULD — server-ops-backend)
+import { adminRoutes } from './api/admin.js';
+import { auditRoutes } from './api/audit.js';
+import { backupRoutes } from './api/backup.js';
+import { importRoutes } from './api/import.js';
+import { statsRoutes } from './api/stats.js';
+import { registerMetrics } from './api/metrics.js';
 import type { InstanceManager, RunnerProvider } from './providers/index.js';
 
 /**
@@ -221,6 +228,17 @@ export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
   // 라우트는 행만 관리하는 축소 모드로 동작한다.
   app.register(rangesRoutes(deps), { prefix: '/api' });
   app.register(trainingRoutes(deps), { prefix: '/api' });
+  // 운영자 도구 (MUST #3/#4, SHOULD #5/#7/#8/#11) — 역할 승격/수동 점수
+  // 조정, 감사 로그 조회, 백업/복구, JSON import, 통계 대시보드
+  app.register(adminRoutes(deps), { prefix: '/api' });
+  app.register(auditRoutes(deps), { prefix: '/api' });
+  app.register(backupRoutes(deps), { prefix: '/api' });
+  app.register(importRoutes(deps), { prefix: '/api' });
+  app.register(statsRoutes(deps), { prefix: '/api' });
+
+  // NFR-7 관측성 — Prometheus /metrics (비인증, 문서화된 결정 — metrics.ts)
+  // + HTTP 히스토그램/카운터 훅 (라우트 등록과 무관하게 전역 적용)
+  registerMetrics(app, deps.db);
 
   return app;
 }

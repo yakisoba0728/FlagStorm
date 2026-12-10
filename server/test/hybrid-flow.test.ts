@@ -22,6 +22,7 @@ import {
   buildTestApp,
   createChallenge,
   createTeam,
+  promoteToOrganizer,
   registerUser,
   type TestContext,
   type TestUser,
@@ -210,6 +211,7 @@ describe('T5 통합: 페이즈 API', () => {
 
   it('PUT 검증: 빈 배열/잘못된 mode/slug 중복 → 400', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = uniq('api-val');
     await ctx.app.inject({
       method: 'POST',
@@ -252,6 +254,7 @@ describe('T5 통합: 페이즈 API', () => {
 
   it('PUT→GET→전이 사이클: skip/start/complete + 멱등 409 + 감사 로그', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = uniq('api-flow');
     await ctx.app.inject({
       method: 'POST',
@@ -379,6 +382,7 @@ describe('T5 통합: 페이즈 API', () => {
 
   it('권한: 미인증 전이 401, 비작성자 403', async () => {
     const owner = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, owner.id);
     const slug = uniq('api-auth');
     await ctx.app.inject({
       method: 'POST',
@@ -417,6 +421,7 @@ describe('T5 통합: 페이즈 API', () => {
 
   it('PUT 게이트: 라이브 이벤트에서 교체 → 409', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = uniq('api-live');
     await ctx.app.inject({
       method: 'POST',
@@ -445,6 +450,7 @@ describe('T5 통합: 페이즈 API', () => {
 
   it('스냅샷: 미완료 페이즈는 빈 배열, 미존재 페이즈는 404', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = uniq('api-snap');
     await ctx.app.inject({
       method: 'POST',
@@ -492,6 +498,7 @@ describe('T5 통합: PhaseSchedulerWorker 자동 전이', () => {
 
   it('scheduledStartAt 도달 시 자동 start, scheduledEndAt 도달 시 자동 complete (시스템 액터)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = uniq('sched');
     const created = await ctx.app.inject({
       method: 'POST',
@@ -569,6 +576,7 @@ describe('T5 통합: PhaseSchedulerWorker 자동 전이', () => {
 
   it('만기 조회 후 상태가 바뀐 페이즈는 재조회로 건너뜀 (멱등)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = uniq('sched-idem');
     const created = await ctx.app.inject({
       method: 'POST',
@@ -703,6 +711,7 @@ describe('T7 통합: 헬스체크 규칙 트리거 (service_check_ok/fail)', () 
     ]);
     try {
       const user = await registerUser(hcCtx.app);
+      await promoteToOrganizer(hcCtx.db, user.id);
       const slug = uniq('hc-rule');
       const created = await hcCtx.app.inject({
         method: 'POST',
@@ -788,6 +797,7 @@ describe('T7 통합: 페이즈별 리더보드 + WS phaseId', () => {
     const ctx = await buildPhasesTestApp();
     try {
       const user = await registerUser(ctx.app);
+      await promoteToOrganizer(ctx.db, user.id);
       const slug = uniq('plb');
       const created = await ctx.app.inject({
         method: 'POST',
@@ -880,6 +890,7 @@ describe('T6 통합: POST /rules/simulate', () => {
   beforeAll(async () => {
     ctx = await buildPhasesTestApp();
     simUser = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, simUser.id);
     slug = uniq('sim');
     await ctx.app.inject({
       method: 'POST',
@@ -1086,6 +1097,7 @@ describe('T9 E2E: 하이브리드 대회 전체 흐름 (FR-H1..H6)', () => {
     ]);
 
     const organizer = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, organizer.id);
     organizerHeaders = organizer.headers;
     slug = uniq('hybrid-e2e');
     const create = await ctx.app.inject({

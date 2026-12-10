@@ -266,7 +266,7 @@ export async function start(): Promise<{
   redis: Redis;
 }> {
   const config = loadConfig();
-  const db = createDb(config.DATABASE_URL);
+  const db = createDb(config.DATABASE_URL, config.DB_POOL_MAX);
   const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 3 });
 
   const options: AppOptions = {

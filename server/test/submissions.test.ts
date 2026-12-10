@@ -7,7 +7,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { ScoringEvent, SubmitFlagResponse } from '@flagstorm/shared';
 import { auditLog, submissions } from '../src/db/schema.js';
-import { buildTestApp, createLiveEvent, registerUser, type TestContext } from './helpers.js';
+import {
+  buildTestApp,
+  createLiveEvent,
+  promoteToOrganizer,
+  registerUser,
+  type TestContext,
+} from './helpers.js';
 
 const FLAG = 'FLAGSTORM{test-flag-123}';
 
@@ -38,6 +44,7 @@ describe('제출 API', () => {
     eventStatus?: 'draft' | 'published' | 'live';
   } = {}) {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `sub-${randomUUID().slice(0, 8)}`;
     const config: Record<string, unknown> = {};
     if (options.rateLimit !== undefined) {
@@ -379,6 +386,7 @@ describe('제출 API', () => {
     });
     try {
       const user = await registerUser(ruleCtx.app);
+      await promoteToOrganizer(ruleCtx.db, user.id);
       const slug = `rule-${randomUUID().slice(0, 8)}`;
       await createLiveEvent(ruleCtx.app, user.headers, slug);
       await ruleCtx.app.inject({
@@ -442,6 +450,7 @@ describe('제출 API', () => {
     });
     try {
       const user = await registerUser(notifCtx.app);
+      await promoteToOrganizer(notifCtx.db, user.id);
       const slug = `notif-${randomUUID().slice(0, 8)}`;
       await createLiveEvent(notifCtx.app, user.headers, slug);
       await notifCtx.app.inject({

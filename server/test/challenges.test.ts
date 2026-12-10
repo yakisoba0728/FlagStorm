@@ -4,7 +4,13 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Challenge } from '@flagstorm/shared';
-import { buildTestApp, createLiveEvent, registerUser, type TestContext } from './helpers.js';
+import {
+  buildTestApp,
+  createLiveEvent,
+  promoteToOrganizer,
+  registerUser,
+  type TestContext,
+} from './helpers.js';
 
 describe('문제 API', () => {
   let ctx: TestContext;
@@ -22,6 +28,7 @@ describe('문제 API', () => {
     headers: Record<string, string>;
   }> {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `${prefix}-${randomUUID().slice(0, 8)}`;
     await createLiveEvent(ctx.app, user.headers, slug);
     return { slug, headers: user.headers };

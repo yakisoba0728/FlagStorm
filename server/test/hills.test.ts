@@ -32,6 +32,7 @@ import {
   createChallenge,
   createLiveEvent,
   createTeam,
+  promoteToOrganizer,
   registerUser,
   type TestContext,
 } from './helpers.js';
@@ -124,6 +125,7 @@ describe('KoTH 언덕 API', () => {
     headers: Record<string, string>;
   }> {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `${prefix}-${randomUUID().slice(0, 8)}`;
     const event = await createLiveEvent(ctx.app, user.headers, slug, {
       koth: { holdRatePerSec: 1 },
@@ -611,6 +613,7 @@ describe('KoTH 언덕 API', () => {
   it('캡처 게이트 — 이벤트가 live/published 아니면 409', async () => {
     // 초안(draft) 이벤트 — 언덕 생성 + 캡처 시도 (게이트 409 검증)
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `kothdraft-${randomUUID().slice(0, 8)}`;
     await ctx.app.inject({
       method: 'POST',
@@ -810,6 +813,7 @@ describe('KoTH 언덕 API', () => {
 
   it('로테이션 — 현재 창 활성 언덕만 홀딩 크레딧 (FR-K4)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = `kothrot-${randomUUID().slice(0, 8)}`;
     const event = await createLiveEvent(ctx.app, user.headers, slug, {
       koth: {
@@ -1030,6 +1034,7 @@ describe('KoTH 언덕 API', () => {
     });
     try {
       const user = await registerUser(ruleCtx.app);
+      await promoteToOrganizer(ruleCtx.db, user.id);
       const slug = `kothrule-${randomUUID().slice(0, 8)}`;
       await createLiveEvent(ruleCtx.app, user.headers, slug, {
         koth: { holdRatePerSec: 1 },
@@ -1128,6 +1133,7 @@ describe('KoTH 언덕 API', () => {
     });
     try {
       const user = await registerUser(ruleCtx.app);
+      await promoteToOrganizer(ruleCtx.db, user.id);
       const slug = `kothrule-rel-${randomUUID().slice(0, 8)}`;
       const event = await createLiveEvent(ruleCtx.app, user.headers, slug, {
         koth: { holdRatePerSec: 1 },

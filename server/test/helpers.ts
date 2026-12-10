@@ -3,8 +3,10 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import { eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import type { Event, RegisterRequest, Team } from '@flagstorm/shared';
+import { users } from '../src/db/schema.js';
 import {
   buildApp,
   type AppDeps,
@@ -143,6 +145,15 @@ export async function registerUser(
     token: body.token,
     headers: { authorization: `Bearer ${body.token}` },
   };
+}
+
+/**
+ * 사용자를 organizer로 승격한다 (보안 라운드2 F4 — 이벤트 생성은
+ * organizer/admin 전용). req.user는 매 요청 DB에서 재해석되므로 등록된
+ * 직후의 기존 토큰으로도 즉시 반영된다.
+ */
+export async function promoteToOrganizer(db: Db, userId: string): Promise<void> {
+  await db.update(users).set({ role: 'organizer' }).where(eq(users.id, userId));
 }
 
 /** 이벤트를 생성하고 상태 머신을 통해 live로 전이시킨다 (draft→published→live) */

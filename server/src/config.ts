@@ -9,6 +9,8 @@ const ConfigSchema = z.object({
   HOST: z.string().min(1).default('0.0.0.0'),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
+  /** PostgreSQL 커넥션 풀 최대 크기 (기본 10 — 부하 테스트/배포 튜닝용) */
+  DB_POOL_MAX: z.coerce.number().int().positive().default(10),
   /** 세션 토큰 HMAC 서명 키 */
   SESSION_SECRET: z.string().min(16),
   /** 이벤트별 플래그 HMAC 시크릿의 기본값 (dynamic_hmac 플래그 검증용) */

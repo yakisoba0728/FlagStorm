@@ -37,6 +37,7 @@ import type { AppDeps, AppOptions } from '../app.js';
 import { mapSubmission } from './mappers.js';
 import { badRequest, findEventBySlug, findUserTeamsInEvent } from './helpers.js';
 import { requireAuth } from './auth.js';
+import { scoringEventsTotal, submissionsTotal } from './metrics.js';
 
 const submitSchema = z.object({
   idempotencyKey: z.string().min(1).max(200),
@@ -110,6 +111,8 @@ export async function submitFlag(
       `Submissions are accepted only when the event is live or published (current: ${event.status})`,
     );
   }
+  // NFR-7 관측성: 게이트를 통과한 제출만 카운트한다 (거부는 미집계)
+  submissionsTotal.inc({ event: event.slug });
   const eventConfig = event.config as EventConfig;
 
   // c. 멱등성 INSERT — 충돌 시 기존 결과 반환 (재채점 없음)
@@ -248,6 +251,10 @@ export async function submitFlag(
   // e. 원장 append (멱등)
   const allDrafts: ScoringEventDraft[] = [...drafts, ...rulesResult.events];
   const persisted = await ledger.append(allDrafts);
+  // NFR-7 관측성: 원장에 append된 채점 이벤트 타입별 카운터
+  for (const se of persisted) {
+    scoringEventsTotal.inc({ type: se.type });
+  }
 
   // f. 제출 결과 갱신
   const pointsAwarded = allDrafts

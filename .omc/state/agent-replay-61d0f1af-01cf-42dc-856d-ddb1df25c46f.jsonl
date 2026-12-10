@@ -118,3 +118,24 @@
 {"t":0,"agent":"am2m5-s","agent_type":"m2m5-security-fixes","event":"agent_stop","success":true,"duration_ms":670084}
 {"t":0,"agent":"afinal-","agent_type":"final-verify-2","event":"agent_start","parent_mode":"autopilot"}
 {"t":0,"agent":"afinal-","agent_type":"final-verify-2","event":"agent_stop","success":true,"duration_ms":156813}
+{"t":0,"agent":"afinal-","agent_type":"final-product-review","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"asecuri","agent_type":"security-fixes-r2","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"afinal-","agent_type":"final-product-review","event":"agent_stop","success":true,"duration_ms":217141}
+{"t":0,"agent":"afinal-","agent_type":"final-product-review","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"afinal-","agent_type":"final-product-review","event":"agent_stop","success":true,"duration_ms":11564}
+{"t":0,"agent":"adeploy","agent_type":"deploy-scale","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"aserver","agent_type":"server-ops-backend","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"aadmin-","agent_type":"admin-ui","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"aproduc","agent_type":"product-docs","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"adeploy","agent_type":"deploy-scale","event":"agent_stop","success":true,"duration_ms":143882}
+{"t":0,"agent":"aproduc","agent_type":"product-docs","event":"agent_stop","success":true,"duration_ms":150212}
+{"t":0,"agent":"ad4abd9","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"aserver","agent_type":"server-ops-backend","event":"agent_stop","success":true,"duration_ms":452994}
+{"t":0,"agent":"adeploy","agent_type":"deploy-scale","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"asecuri","agent_type":"security-fixes-r2","event":"agent_stop","success":true,"duration_ms":705637}
+{"t":0,"agent":"adeploy","agent_type":"deploy-scale","event":"agent_stop","success":true,"duration_ms":25922}
+{"t":0,"agent":"a295550","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"aadmin-","agent_type":"admin-ui","event":"agent_stop","success":true,"duration_ms":752736}
+{"t":0,"agent":"aserver","agent_type":"server-ops-backend","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"aserver","agent_type":"server-ops-backend","event":"agent_stop","success":true,"duration_ms":192874}
+{"t":0,"agent":"ac0e597","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}

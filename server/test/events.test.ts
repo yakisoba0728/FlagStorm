@@ -6,7 +6,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { desc, eq } from 'drizzle-orm';
 import type { Event, EventStatus, LeaderboardResponse } from '@flagstorm/shared';
 import { auditLog, users } from '../src/db/schema.js';
-import { buildTestApp, registerUser, type TestContext } from './helpers.js';
+import {
+  buildTestApp,
+  promoteToOrganizer,
+  registerUser,
+  type TestContext,
+} from './helpers.js';
 
 describe('이벤트 API', () => {
   let ctx: TestContext;
@@ -25,6 +30,7 @@ describe('이벤트 API', () => {
 
   it('공개 읽기 — 비로그인 목록/상세/리더보드/공지, 쓰기는 인증 필요', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('public');
     const created = await ctx.app.inject({
       method: 'POST',
@@ -91,6 +97,7 @@ describe('이벤트 API', () => {
 
   it('비로그인 목록 — 공개 상태만 노출(draft/archived 숨김) + 축소된 공개 형태', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const draftSlug = eventSlug('pub-draft');
     const liveSlug = eventSlug('pub-live');
     for (const s of [draftSlug, liveSlug]) {
@@ -150,6 +157,7 @@ describe('이벤트 API', () => {
 
   it('이벤트 상세 — 비라이터 축소 공개 형태, 작성자(생성자)는 전체 형태', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('detail');
     const created = await ctx.app.inject({
       method: 'POST',
@@ -225,6 +233,7 @@ describe('이벤트 API', () => {
 
   it('organizer는 비생성자 이벤트도 전체 형태로 조회한다', async () => {
     const creator = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, creator.id);
     const slug = eventSlug('org');
     await ctx.app.inject({
       method: 'POST',
@@ -263,6 +272,7 @@ describe('이벤트 API', () => {
 
   it('이벤트 생성 — 기본 설정 병합(mergeEventConfig) + 상태 published (M1 gap)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug();
     const res = await ctx.app.inject({
       method: 'POST',
@@ -294,6 +304,7 @@ describe('이벤트 API', () => {
 
   it('M1 gap: 새 이벤트는 참가자에게 즉시 노출 — 목록/상세/문제/리더보드 (게이트 없이)', async () => {
     const organizer = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, organizer.id);
     const slug = eventSlug('m1vis');
     const created = await ctx.app.inject({
       method: 'POST',
@@ -366,6 +377,7 @@ describe('이벤트 API', () => {
 
   it('이벤트 생성 — 부분 설정은 기본값과 병합된다', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const res = await ctx.app.inject({
       method: 'POST',
       url: '/api/events',
@@ -394,6 +406,7 @@ describe('이벤트 API', () => {
 
   it('이벤트 생성 검증 — 슬러그 정규식/모드/중복', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
 
     for (const badSlug of ['ab', 'Has_Underscore', 'x'.repeat(41), '', 'dash-es-too-long-' + 'x'.repeat(40)]) {
       const res = await ctx.app.inject({
@@ -430,8 +443,40 @@ describe('이벤트 API', () => {
     expect(dupe.statusCode).toBe(409);
   });
 
+  it('이벤트 생성 권한 — organizer/admin 전용, 미인증 401 (보안 라운드2 F4)', async () => {
+    // player — 403 (역할 게이트)
+    const player = await registerUser(ctx.app);
+    const forbidden = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: player.headers,
+      payload: { slug: eventSlug('gate'), name: 'Gated', modes: ['jeopardy'] },
+    });
+    expect(forbidden.statusCode).toBe(403);
+
+    // 미인증 — 401
+    const unauth = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      payload: { slug: eventSlug('gate-anon'), name: 'Anon', modes: ['jeopardy'] },
+    });
+    expect(unauth.statusCode).toBe(401);
+
+    // organizer 승격 후 — 201 + 기본 published
+    await promoteToOrganizer(ctx.db, player.id);
+    const ok = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: player.headers,
+      payload: { slug: eventSlug('gate'), name: 'Gated', modes: ['jeopardy'] },
+    });
+    expect(ok.statusCode).toBe(201);
+    expect((ok.json() as Event).status).toBe('published');
+  });
+
   it('목록 조회 — 상태 필터', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slugA = eventSlug('list-a');
     const slugB = eventSlug('list-b');
     await ctx.app.inject({
@@ -475,6 +520,7 @@ describe('이벤트 API', () => {
 
   it('상태 머신 — 유효 전이는 200, 무효 전이는 409 + 감사 로그', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('sm');
     await ctx.app.inject({
       method: 'POST',
@@ -548,6 +594,7 @@ describe('이벤트 API', () => {
 
   it('PATCH config — 중첩 부분 병합 (기존 값 보존)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('merge');
     await ctx.app.inject({
       method: 'POST',
@@ -596,6 +643,7 @@ describe('이벤트 API', () => {
     });
     try {
       const user = await registerUser(hookCtx.app);
+      await promoteToOrganizer(hookCtx.db, user.id);
       const slug = eventSlug('hook');
       const created = await hookCtx.app.inject({
         method: 'POST',
@@ -640,6 +688,7 @@ describe('이벤트 API', () => {
 
   it('수정 권한 — 생성자 외 일반 사용자(player)는 403', async () => {
     const creator = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, creator.id);
     const slug = eventSlug('perm');
     await ctx.app.inject({
       method: 'POST',
@@ -675,6 +724,7 @@ describe('이벤트 API', () => {
 
   it('수정 — 필드 업데이트 + 감사 로그(event.updated)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('upd');
     await ctx.app.inject({
       method: 'POST',
@@ -712,6 +762,7 @@ describe('이벤트 API', () => {
 
   it('조회 — 상세 200, 미존재 404', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('get');
     await ctx.app.inject({
       method: 'POST',
@@ -737,6 +788,7 @@ describe('이벤트 API', () => {
 
   it('리더보드 — Stream C 서비스에 위임 (myTeam 포함)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('lb');
     await ctx.app.inject({
       method: 'POST',
@@ -779,6 +831,7 @@ describe('이벤트 API', () => {
 
   it('PATCH /events/:slug/status — 전용 상태 전이 라우트 (Stream D 계약)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('status');
     await ctx.app.inject({
       method: 'POST',
@@ -843,6 +896,7 @@ describe('이벤트 API', () => {
 
   it('scoringRules DSL 검증 — 유효 규칙 200, 잘못된 규칙 400', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('rules');
     await ctx.app.inject({
       method: 'POST',
@@ -905,6 +959,7 @@ describe('이벤트 API', () => {
 
   it('export — organizer/admin 전용 (PII), 전체 이벤트 JSON (FR-P3)', async () => {
     const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
     const slug = eventSlug('exp');
     await ctx.app.inject({
       method: 'POST',
@@ -932,18 +987,15 @@ describe('이벤트 API', () => {
     });
 
     // 일반 참가자(player) — PII(이메일) 포함 export → 403
+    const player = await registerUser(ctx.app);
     const forbidden = await ctx.app.inject({
       method: 'GET',
       url: `/api/events/${slug}/export`,
-      headers: user.headers,
+      headers: player.headers,
     });
     expect(forbidden.statusCode).toBe(403);
 
-    // organizer 승격 후 — 200
-    await ctx.db
-      .update(users)
-      .set({ role: 'organizer' })
-      .where(eq(users.id, user.id));
+    // organizer(승격된 user) — 200
     const res = await ctx.app.inject({
       method: 'GET',
       url: `/api/events/${slug}/export`,

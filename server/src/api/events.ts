@@ -319,10 +319,15 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
       };
     });
 
-    // POST /api/events — 인증된 모든 역할 (생성자가 createdBy가 됨)
+    // POST /api/events — 이벤트 생성은 organizer/admin 전용 (보안 라운드2 F4).
+    // 새 이벤트는 기본 published로 참가자에게 즉시 노출되므로, 임의 인증
+    // 사용자가 검토 없이 이벤트를 생성/게시할 수 없도록 역할 게이트를 둔다.
+    // 생성자는 createdBy가 되고, 생성은 감사 로그(event.created)에 기록된다.
+    // 하위 리소스(팀/문제/공지 등) 쓰기는 각 라우트의 기존 게이트
+    // (requireAuth + assertEventWriter)가 그대로 적용된다.
     app.post(
       '/events',
-      { preHandler: requireAuth(app) },
+      { preHandler: requireRole(app, ['organizer', 'admin']) },
       async (req, reply) => {
         const parsed = createEventSchema.safeParse(req.body);
         if (!parsed.success) throw badRequest(app, parsed.error);

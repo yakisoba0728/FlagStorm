@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T14:10:18.755Z",
+  "updatedAt": "2026-12-10T14:33:13.483Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,15 +125,15 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T14:10:18.755Z",
+      "updatedAt": "2026-12-10T14:33:13.483Z",
       "status": "done",
-      "workerCount": 31,
+      "workerCount": 37,
       "taskCounts": {
-        "total": 31,
+        "total": 37,
         "pending": 0,
         "blocked": 0,
         "inProgress": 0,
-        "completed": 31,
+        "completed": 37,
         "failed": 0
       },
       "agents": [
@@ -145,7 +145,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T13:59:36.707Z"
+          "updatedAt": "2026-12-10T14:33:13.483Z"
         },
         {
           "name": "stream-b-scoring:astream",
@@ -446,40 +446,108 @@
           "latestUpdate": "completed",
           "completedSummary": null,
           "updatedAt": "2026-12-10T14:10:18.755Z"
+        },
+        {
+          "name": "final-product-review:afinal-",
+          "role": "final-product-review",
+          "ownership": "afinal-product-review-590e73ccca4ef226",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:15:03.968Z"
+        },
+        {
+          "name": "security-fixes-r2:asecuri",
+          "role": "security-fixes-r2",
+          "ownership": "asecurity-fixes-r2-488eef3c512e7909",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "completedSummary": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "updatedAt": "2026-12-10T14:23:51.714Z"
+        },
+        {
+          "name": "deploy-scale:adeploy",
+          "role": "deploy-scale",
+          "ownership": "adeploy-scale-09b1829d7ded4d9f",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:24:06.280Z"
+        },
+        {
+          "name": "server-ops-backend:aserver",
+          "role": "server-ops-backend",
+          "ownership": "aserver-ops-backend-ae10f99ac336dd83",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:31:52.452Z"
+        },
+        {
+          "name": "admin-ui:aadmin-",
+          "role": "admin-ui",
+          "ownership": "aadmin-ui-87a9dfde5b728e2a",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "completedSummary": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "updatedAt": "2026-12-10T14:28:30.619Z"
+        },
+        {
+          "name": "product-docs:aproduc",
+          "role": "product-docs",
+          "ownership": "aproduct-docs-f921f5031aead335",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:18:33.732Z"
         }
       ],
       "timeline": [
         {
-          "id": "session-stop:am4-continuation-a9d664523093e9a8:2026-12-10T14:04:56.425Z",
-          "at": "2026-12-10T14:04:56.425Z",
+          "id": "session-stop:a295550b8dec07a9e:2026-12-10T14:27:16.510Z",
+          "at": "2026-12-10T14:27:16.510Z",
           "kind": "completion",
-          "agent": "m4-continuation:am4-con",
+          "agent": "stream-a-server-core:astream",
           "detail": "completed",
-          "sourceKey": "session-stop:am4-continuation-a9d664523093e9a8"
+          "sourceKey": "session-stop:a295550b8dec07a9e"
         },
         {
-          "id": "session-stop:am2m5-security-fixes-8215b31c71bd6416:2026-12-10T14:07:27.774Z",
-          "at": "2026-12-10T14:07:27.774Z",
+          "id": "session-stop:aadmin-ui-87a9dfde5b728e2a:2026-12-10T14:28:30.619Z",
+          "at": "2026-12-10T14:28:30.619Z",
           "kind": "completion",
-          "agent": "m2m5-security-fixes:am2m5-s",
-          "detail": "completed",
-          "sourceKey": "session-stop:am2m5-security-fixes-8215b31c71bd6416"
+          "agent": "admin-ui:aadmin-",
+          "detail": "Marked as stale during unmatched stop reconciliation - exceeded timeout",
+          "sourceKey": "session-stop:aadmin-ui-87a9dfde5b728e2a"
         },
         {
-          "id": "session-start:afinal-verify-2-29565e0fe046e90c:2026-12-10T14:07:41.942Z",
-          "at": "2026-12-10T14:07:41.942Z",
+          "id": "session-start:aserver-ops-backend-ae10f99ac336dd83:2026-12-10T14:28:39.578Z",
+          "at": "2026-12-10T14:28:39.578Z",
           "kind": "update",
-          "agent": "final-verify-2:afinal-",
-          "detail": "started final-verify-2:afinal-",
-          "sourceKey": "session-start:afinal-verify-2-29565e0fe046e90c"
+          "agent": "server-ops-backend:aserver",
+          "detail": "started server-ops-backend:aserver",
+          "sourceKey": "session-start:aserver-ops-backend-ae10f99ac336dd83"
         },
         {
-          "id": "session-stop:afinal-verify-2-29565e0fe046e90c:2026-12-10T14:10:18.755Z",
-          "at": "2026-12-10T14:10:18.755Z",
+          "id": "session-stop:aserver-ops-backend-ae10f99ac336dd83:2026-12-10T14:31:52.452Z",
+          "at": "2026-12-10T14:31:52.452Z",
           "kind": "completion",
-          "agent": "final-verify-2:afinal-",
+          "agent": "server-ops-backend:aserver",
           "detail": "completed",
-          "sourceKey": "session-stop:afinal-verify-2-29565e0fe046e90c"
+          "sourceKey": "session-stop:aserver-ops-backend-ae10f99ac336dd83"
+        },
+        {
+          "id": "session-stop:ac0e597c7401219b1:2026-12-10T14:33:13.483Z",
+          "at": "2026-12-10T14:33:13.483Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:ac0e597c7401219b1"
         }
       ]
     }
