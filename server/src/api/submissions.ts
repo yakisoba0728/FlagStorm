@@ -261,7 +261,9 @@ async function scoreSubmission(
     eventSecret: options.eventFlagSecret,
   });
 
-  // d. 퍼스트 블러드 / 팀 첫 풀이 판정 (직전 정답 제출 기준)
+  // d. 퍼스트 블러드 / 팀 첫 풀이 판정 (직전 정답 제출 기준). 존재 검사만
+  // 사용하므로 LIMIT 1 — 매 제출 전체 정답 행 스캔을 제거한다 (스케일 부하에서
+  // 문제당 제출이 늘수록 스캔 비용 증가 → 존재 검사로 O(1) 수렴).
   const [priorCorrect, priorTeamCorrect] = await Promise.all([
     db
       .select({ id: submissions.id })
@@ -272,7 +274,8 @@ async function scoreSubmission(
           eq(submissions.kind, 'flag'),
           eq(submissions.result, 'correct'),
         ),
-      ),
+      )
+      .limit(1),
     db
       .select({ id: submissions.id })
       .from(submissions)
@@ -283,7 +286,8 @@ async function scoreSubmission(
           eq(submissions.kind, 'flag'),
           eq(submissions.result, 'correct'),
         ),
-      ),
+      )
+      .limit(1),
   ]);
   const firstBlood = validation.correct && priorCorrect.length === 0;
   const isFirstSolveForTeam = validation.correct && priorTeamCorrect.length === 0;

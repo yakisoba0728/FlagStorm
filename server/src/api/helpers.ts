@@ -169,8 +169,18 @@ export async function persistAndPublishScoringEvents(
       id: se.id,
     });
   }
-  const lb = await deps.leaderboard.getLeaderboard(eventSlug);
-  await deps.publisher.publishLeaderboard(eventSlug, lb.entries);
+  // 리더보드 발행은 제출 응답을 블로킹하지 않는다 (최종 일관성). applyScoringEvent가
+  // Redis sorted set을 이미 동기 갱신하므로 발행은 WS 브로드캐스트뿐 — 비동기화해도
+  // NFR "제출→리더보드 반영 < 2초"는 충족 (발행은 수 ms~수 초 내). 실패는 제출에
+  // 영향 없음 — 다음 발행/주기 스냅샷이 보상한다.
+  void (async () => {
+    try {
+      const lb = await deps.leaderboard.getLeaderboard(eventSlug);
+      await deps.publisher.publishLeaderboard(eventSlug, lb.entries);
+    } catch (err) {
+      console.error('[submit] leaderboard publish failed', err);
+    }
+  })();
   return persisted;
 }
 
