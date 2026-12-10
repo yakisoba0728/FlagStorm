@@ -104,6 +104,45 @@ export interface SubmitFlagInput {
   payload: string;
   kind?: SubmissionKind;
   meta?: Record<string, unknown>;
+  /**
+   * FR-J6 공개 게이트 면제 여부 (보안 리뷰 지적 #1). submitFlag가 REST/WS
+   * 채널 간 패리티를 구조적으로 보장하기 위해 게이트를 코어가 강제한다 —
+   * 라이터(organizer/admin/이벤트 생성자)는 게이트를 면제하고, 비라이터는
+   * isChallengeUnlocked 판정을 통과해야 제출이 허용된다. 미지정(false)이면
+   * 게이트가 적용된다 (fail-closed).
+   */
+  isWriter?: boolean;
+}
+
+/**
+ * FR-J6 공개 게이트 — 비라이터는 미해제 문제의 제출/구매가 차단된다.
+ * submitFlag(REST/WS 공유 코어)와 힌트 구매 라우트가 공유해 채널 간 패리티를
+ * 보장한다 (보안 리뷰 지적 #1·#2). isWriter(organizer/admin/이벤트 생성자)는
+ * 게이트를 면제한다. 게이트 판정/의미는 challenges.ts isChallengeUnlocked —
+ * 목록 비공개 필터링과 제출/구매 차단이 일관된다.
+ */
+async function assertChallengeUnlocked(
+  db: Db,
+  event: EventRow,
+  challenge: ChallengeRow,
+  team: { id: string },
+  isWriter: boolean,
+): Promise<void> {
+  if (isWriter) return;
+  const { solvedIds, countByCategory } = await teamSolveStats(db, team.id);
+  const previousId = await findPreviousPublishedChallenge(db, event.id, challenge);
+  const unlocked = isChallengeUnlocked(
+    (challenge.config as ChallengeConfig).unlock,
+    {
+      now: new Date(),
+      solvedChallengeIds: solvedIds,
+      solvedCountByCategory: countByCategory,
+      previousChallengeId: previousId,
+    },
+  );
+  if (!unlocked) {
+    throw httpError(409, `Challenge is not yet unlocked: ${challenge.slug}`);
+  }
 }
 
 /**
@@ -129,6 +168,11 @@ export async function submitFlag(
   }
   // NFR-7 관측성: 게이트를 통과한 제출만 카운트한다 (거부는 미집계)
   submissionsTotal.inc({ event: event.slug });
+
+  // FR-J6 공개 게이트 — 비라이터는 미해제 문제의 제출이 차단된다. 게이트를
+  // 공유 코어(submitFlag)에 두어 REST 라우트와 WS onSubmit 양 채널이 동일
+  // 판정으로 차단된다 (보안 리뷰 지적 #1 — 채널 간 게이트 패리티).
+  await assertChallengeUnlocked(db, event, challenge, team, input.isWriter ?? false);
 
   // c. 멱등성 INSERT — 충돌 시 기존 결과 반환 (재채점 없음)
   const inserted = await db
@@ -470,35 +514,6 @@ export function submissionRoutes(
         }
         const team = userTeams[0].team;
 
-        // FR-J6 — 비라이터는 공개 게이트 미통과 문제의 제출이 차단된다
-        // (라이터는 테스트 제출 가능). 게이트 판정/의미는 challenges.ts
-        // isChallengeUnlocked — 목록 비공개 필터링과 제출 차단이 일관된다.
-        if (!isEventWriter(user, event)) {
-          const { solvedIds, countByCategory } = await teamSolveStats(
-            db,
-            team.id,
-          );
-          const previousId = await findPreviousPublishedChallenge(
-            db,
-            event.id,
-            challenge,
-          );
-          const unlocked = isChallengeUnlocked(
-            (challenge.config as ChallengeConfig).unlock,
-            {
-              now: new Date(),
-              solvedChallengeIds: solvedIds,
-              solvedCountByCategory: countByCategory,
-              previousChallengeId: previousId,
-            },
-          );
-          if (!unlocked) {
-            throw app.httpErrors.conflict(
-              `Challenge is not yet unlocked: ${challenge.slug}`,
-            );
-          }
-        }
-
         // b. 레이트 리밋 (H2 공통 헬퍼 rateLimitHit — Redis INCR + EXPIRE 60s,
         //    초과 시 429 + Retry-After + 감사 기록)
         const eventConfig = event.config as EventConfig;
@@ -516,7 +531,9 @@ export function submissionRoutes(
           throw app.httpErrors.tooManyRequests('Submission rate limit exceeded');
         }
 
-        // c~h. 채점 코어
+        // c~h. 채점 코어 — FR-J6 공개 게이트는 submitFlag 코어가 REST/WS 양
+        // 채널에 강제한다 (보안 리뷰 지적 #1). 라이터(organizer/admin/생성자)는
+        // isWriter로 면제, 비라이터는 미해제 문제 제출이 409로 차단된다.
         return submitFlag(deps, options, {
           event,
           challenge,
@@ -525,6 +542,7 @@ export function submissionRoutes(
           payload: body.payload,
           kind: body.kind,
           meta: body.meta,
+          isWriter: isEventWriter(user, event),
         });
       },
     );
@@ -550,6 +568,17 @@ export function submissionRoutes(
           );
         }
         const team = userTeams[0].team;
+
+        // FR-J6 공개 게이트 — 비라이터는 미해제 문제의 힌트를 살 수 없다
+        // (보안 리뷰 지적 #2 — 제출 경로(submitFlag)와 동일한 게이트를 힌트
+        // 구매에 적용해 채널/액션 간 패리티를 보장한다).
+        await assertChallengeUnlocked(
+          db,
+          event,
+          challenge,
+          team,
+          isEventWriter(user, event),
+        );
 
         const hintId = req.params.hintId;
         const challengeConfig = challenge.config as ChallengeConfig;

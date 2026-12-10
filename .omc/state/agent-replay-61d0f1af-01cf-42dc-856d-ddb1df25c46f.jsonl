@@ -221,3 +221,4 @@
 {"t":0,"agent":"adb4980","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
 {"t":0,"agent":"adeploy","agent_type":"deploy-scale","event":"agent_start","parent_mode":"autopilot"}
 {"t":0,"agent":"adeploy","agent_type":"deploy-scale","event":"agent_stop","success":true,"duration_ms":25767}
+{"t":0,"agent":"a9d6f58","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}

@@ -189,6 +189,14 @@ export function createWsSubmitHandler(
         payload: submission.payload,
         kind: submission.kind,
         meta: submission.meta,
+        // FR-J6 공개 게이트 면제 판정 — submitFlag 코어의 게이트가 비라이터의
+        // 미해제 문제 제출을 409로 차단한다 (보안 리뷰 지적 #1, WS 채널 패리티).
+        // 라이터 = organizer/admin 또는 이벤트 생성자 (helpers.isEventWriter와
+        // 동일 술어). auth.role은 보안 M-3에 의해 DB 사용자 행에서 재확인된다.
+        isWriter:
+          auth.role === 'organizer' ||
+          auth.role === 'admin' ||
+          event.createdBy === auth.userId,
       });
       // WsAckMessage 계약: submission?: Submission
       return { ok: true, submission: result.submission };

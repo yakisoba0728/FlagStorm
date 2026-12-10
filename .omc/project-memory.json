@@ -258,8 +258,8 @@
     },
     {
       "path": "server/src/api/helpers.ts",
-      "accessCount": 8.913874666441146,
-      "lastAccessed": 1796921299927,
+      "accessCount": 9.80746553208493,
+      "lastAccessed": 1796922796872,
       "type": "file"
     },
     {
@@ -288,14 +288,8 @@
     },
     {
       "path": "server/src/api/submissions.ts",
-      "accessCount": 14.791753998235235,
-      "lastAccessed": 1796921309487,
-      "type": "file"
-    },
-    {
-      "path": "server/src/db/schema.ts",
-      "accessCount": 14.99701656164029,
-      "lastAccessed": 1796919278222,
+      "accessCount": 19.607801821974903,
+      "lastAccessed": 1796922854407,
       "type": "file"
     },
     {
@@ -306,20 +300,14 @@
     },
     {
       "path": "server/src/index.ts",
-      "accessCount": 19.718436568752978,
-      "lastAccessed": 1796921220984,
-      "type": "file"
-    },
-    {
-      "path": "web/src/components/Modal.test.tsx",
-      "accessCount": 3.999600156199231,
-      "lastAccessed": 1796919356090,
+      "accessCount": 21.459622101395947,
+      "lastAccessed": 1796922863839,
       "type": "file"
     },
     {
       "path": "server/src/api/teams.ts",
-      "accessCount": 5.9996736896397325,
-      "lastAccessed": 1796919353757,
+      "accessCount": 8.828705470195782,
+      "lastAccessed": 1796922916330,
       "type": "file"
     },
     {
@@ -522,8 +510,8 @@
     },
     {
       "path": "server/src/api/auth.ts",
-      "accessCount": 2.999887711761816,
-      "lastAccessed": 1796921246359,
+      "accessCount": 3.9636918609787886,
+      "lastAccessed": 1796922759486,
       "type": "file"
     },
     {
@@ -542,6 +530,18 @@
       "path": "server/test/challenges.test.ts",
       "accessCount": 2.999187771655136,
       "lastAccessed": 1796921428898,
+      "type": "file"
+    },
+    {
+      "path": "loadtest/k6-scaleout.js",
+      "accessCount": 4.994407844342917,
+      "lastAccessed": 1796923054616,
+      "type": "file"
+    },
+    {
+      "path": "server/src/db/client.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796922898111,
       "type": "file"
     }
   ],

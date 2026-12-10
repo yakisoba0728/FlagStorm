@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T17:06:50.045Z",
+  "updatedAt": "2026-12-10T17:10:43.131Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,7 +125,7 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T17:06:50.045Z",
+      "updatedAt": "2026-12-10T17:10:43.131Z",
       "status": "done",
       "workerCount": 59,
       "taskCounts": {
@@ -145,7 +145,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T16:56:12.585Z"
+          "updatedAt": "2026-12-10T17:10:43.131Z"
         },
         {
           "name": "stream-b-scoring:astream",
@@ -760,6 +760,14 @@
           "agent": "deploy-scale:adeploy",
           "detail": "completed",
           "sourceKey": "session-stop:adeploy-scale-09b1829d7ded4d9f"
+        },
+        {
+          "id": "session-stop:a9d6f586b6178f27e:2026-12-10T17:10:43.131Z",
+          "at": "2026-12-10T17:10:43.131Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a9d6f586b6178f27e"
         }
       ]
     }

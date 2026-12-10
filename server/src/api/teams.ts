@@ -106,19 +106,6 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
         if (!parsed.success) throw badRequest(app, parsed.error);
         const name = parsed.data.name;
 
-        // M5 — 사용자당 이벤트별 팀 생성 수 상한 (리더보드 그라인딩 방지)
-        const [{ createdCount }] = await db
-          .select({ createdCount: sql<number>`COUNT(*)::int` })
-          .from(teams)
-          .where(
-            and(eq(teams.eventId, event.id), eq(teams.createdBy, user.id)),
-          );
-        if (createdCount >= MAX_CREATED_TEAMS_PER_USER_PER_EVENT) {
-          throw app.httpErrors.conflict(
-            `You have already created ${MAX_CREATED_TEAMS_PER_USER_PER_EVENT} teams in this event (join an existing team instead)`,
-          );
-        }
-
         const existing = await db
           .select({ slug: teams.slug })
           .from(teams)
@@ -130,6 +117,20 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
         let team;
         try {
           team = await db.transaction(async (tx) => {
+            // M5 — 사용자당 이벤트별 팀 생성 수 상한 (리더보드 그라인딩 방지).
+            // COUNT-then-INSERT 경합 방지 (보안 리뷰 지적 #3): 카운트와 INSERT를
+            // 같은 트랜잭션에서 수행해 동시 생성이 상시를 초과하는 것을 좁힌다.
+            const [{ createdCount }] = await tx
+              .select({ createdCount: sql<number>`COUNT(*)::int` })
+              .from(teams)
+              .where(
+                and(eq(teams.eventId, event.id), eq(teams.createdBy, user.id)),
+              );
+            if (createdCount >= MAX_CREATED_TEAMS_PER_USER_PER_EVENT) {
+              throw app.httpErrors.conflict(
+                `You have already created ${MAX_CREATED_TEAMS_PER_USER_PER_EVENT} teams in this event (join an existing team instead)`,
+              );
+            }
             const [t] = await tx
               .insert(teams)
               .values({
@@ -190,20 +191,25 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
         if (existingMember) {
           throw app.httpErrors.conflict('Already a member of this team');
         }
-        // M5 — 팀 정원 확인 (초과 시 조인 거부 409)
-        const [{ memberCount }] = await db
-          .select({ memberCount: sql<number>`COUNT(*)::int` })
-          .from(teamMembers)
-          .where(eq(teamMembers.teamId, team.id));
-        if (memberCount >= MAX_TEAM_MEMBERS) {
-          throw app.httpErrors.conflict(
-            `Team is full (max ${MAX_TEAM_MEMBERS} members)`,
-          );
-        }
-        const [member] = await db
-          .insert(teamMembers)
-          .values({ teamId: team.id, userId: user.id, role: 'member' })
-          .returning();
+        // M5 — 팀 정원 확인 (초과 시 조인 거부 409). COUNT-then-INSERT 경합
+        // 방지 (보안 리뷰 지적 #3): 카운트와 INSERT를 같은 트랜잭션에서 수행해
+        // 동시 조인이 정원을 초과하는 것을 좁힌다.
+        const member = await db.transaction(async (tx) => {
+          const [{ memberCount }] = await tx
+            .select({ memberCount: sql<number>`COUNT(*)::int` })
+            .from(teamMembers)
+            .where(eq(teamMembers.teamId, team.id));
+          if (memberCount >= MAX_TEAM_MEMBERS) {
+            throw app.httpErrors.conflict(
+              `Team is full (max ${MAX_TEAM_MEMBERS} members)`,
+            );
+          }
+          const [m] = await tx
+            .insert(teamMembers)
+            .values({ teamId: team.id, userId: user.id, role: 'member' })
+            .returning();
+          return m;
+        });
 
         await db.insert(auditLog).values({
           eventId: event.id,

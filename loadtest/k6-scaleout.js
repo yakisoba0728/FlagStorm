@@ -166,7 +166,13 @@ export function setup() {
       params: JSON_HEADERS,
     });
   }
-  const regRes = http.batch(regRequests);
+  // 등록 청킹 — 1000 동시 argon2 해시가 서버를 과부하해 등록이 통째로 실패하는
+  // 것을 완화한다 (runF2 teams=0의 추정 원인). 250개 배치로 나눠 전송한다.
+  const regRes = [];
+  const REG_CHUNK = 250;
+  for (let i = 0; i < regRequests.length; i += REG_CHUNK) {
+    regRes.push(...http.batch(regRequests.slice(i, i + REG_CHUNK)));
+  }
   const registered = regRes.filter((r) => r.status === 201);
   check(
     { registered: registered.length },
@@ -180,7 +186,12 @@ export function setup() {
     body: JSON.stringify({ name: `Scaleout Team ${i}` }),
     params: authHeaders(r.json('token')),
   }));
-  const teamRes = http.batch(teamRequests);
+  // 팀 생성도 청킹 (동시 트랜잭션 과부하 완화 — 등록 청킹과 동일 패턴)
+  const teamRes = [];
+  const TEAM_CHUNK = 250;
+  for (let i = 0; i < teamRequests.length; i += TEAM_CHUNK) {
+    teamRes.push(...http.batch(teamRequests.slice(i, i + TEAM_CHUNK)));
+  }
   const created = teamRes.filter((r) => r.status === 201);
   check(
     { created: created.length },
@@ -241,8 +252,9 @@ function scenarios() {
 export const options = {
   // 1000팀 시드(등록 argon2 해시 × 1000 + 팀 생성)는 k6 기본 setupTimeout
   // 60s를 크게 초과한다 — runF에서 "setup() execution timed out after
-  // 60 seconds"로 VU 기동 없이 종료된 사례의 직접 수정.
-  setupTimeout: '15m',
+  // 60 seconds"로 VU 기동 없이 종료된 사례의 직접 수정. 등록 레이트리밋
+  // (60/분)으로 1000팀 등록이 수 분 걸릴 수 있어 30m로 여유를 둔다.
+  setupTimeout: '30m',
   scenarios: scenarios(),
   thresholds: {
     // NFR-1: p95 제출 응답 < 150ms (스케일아웃 구성에서도 유지 목표)
@@ -258,6 +270,19 @@ const conflictCounter = new Counter('submit_status_409');
 const errorCounter = new Counter('submit_status_other');
 
 export default function (data) {
+  // setup 산출물 결손 시 명확한 오류로 종료한다 (무음 크래시 방지). runF2에서
+  // teams=0으로 `Cannot read property 'slug' of undefined`가 수백만 회 발생한
+  // 사례의 직접 수정 — 원인이 setup 산출물 결손임을 즉시 드러낸다.
+  if (!data || !Array.isArray(data.teams) || data.teams.length === 0) {
+    throw new Error(
+      'k6 setup produced 0 teams — check setup checks (player registration / team creation)',
+    );
+  }
+  if (!Array.isArray(data.challenges) || data.challenges.length === 0) {
+    throw new Error(
+      'k6 setup produced 0 challenges — check setup checks (challenge creation)',
+    );
+  }
   // ramp: VU별 고정 팀 (N VU = N 동시 팀). soak/sustained: 반복마다 무작위 팀.
   const team =
     SCENARIO === 'ramp'
