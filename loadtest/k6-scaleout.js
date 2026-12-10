@@ -170,6 +170,9 @@ export function setup() {
         description: `Scaleout challenge: ${c.title}`,
         category: c.category,
         points: c.points,
+        // FR-J6 게이트: 비라이터는 게시된 문제만 제출 가능 (미게시는 404).
+        // 미지정 시 기본 'draft' → 전 제출 404 (final5 런에서 관측).
+        status: 'published',
         config: {
           flag: { type: 'static', value: `FLAGSTORM{${eventSlug}_${c.slug}_flag}` },
         },
