@@ -1,0 +1,291 @@
+import { useState, type FormEvent } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { EVENT_STATUS_TRANSITIONS, type Challenge, type EventStatus } from '@flagstorm/shared';
+import { api, ApiError } from '../api/client';
+import { useI18n } from '../i18n';
+import { ChallengeForm } from '../components/ChallengeForm';
+
+const PRIORITIES = ['info', 'important', 'urgent'] as const;
+
+/** 운영자 화면: 문제 CRUD, 공지 발행, 이벤트 상태 전이 (FR-O1/O2) */
+export default function AdminPage() {
+  const { slug = '' } = useParams<{ slug: string }>();
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+
+  const [editing, setEditing] = useState<Challenge | null | 'new'>(null);
+  const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [announcementTitle, setAnnouncementTitle] = useState('');
+  const [announcementBody, setAnnouncementBody] = useState('');
+  const [announcementPriority, setAnnouncementPriority] = useState<(typeof PRIORITIES)[number]>('info');
+  const [announcementSubmitting, setAnnouncementSubmitting] = useState(false);
+  const [announcementMessage, setAnnouncementMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  const eventQuery = useQuery({
+    queryKey: ['event', slug],
+    queryFn: () => api.getEvent(slug),
+    enabled: slug.length > 0,
+  });
+
+  const challengesQuery = useQuery({
+    queryKey: ['challenges', slug],
+    queryFn: () => api.listChallenges(slug),
+    enabled: slug.length > 0,
+  });
+
+  const announcementsQuery = useQuery({
+    queryKey: ['announcements', slug],
+    queryFn: () => api.listAnnouncements(slug),
+    enabled: slug.length > 0,
+  });
+
+  const event = eventQuery.data;
+
+  function invalidateAll() {
+    void queryClient.invalidateQueries({ queryKey: ['challenges', slug] });
+    void queryClient.invalidateQueries({ queryKey: ['event', slug] });
+  }
+
+  async function handleStatusChange(next: EventStatus) {
+    setStatusMessage(null);
+    try {
+      await api.updateEventStatus(slug, next);
+      setStatusMessage({ kind: 'ok', text: t('admin.statusChanged') });
+      void queryClient.invalidateQueries({ queryKey: ['event', slug] });
+    } catch (err) {
+      setStatusMessage({
+        kind: 'error',
+        text: err instanceof ApiError && err.message ? err.message : t('admin.statusChangeError'),
+      });
+    }
+  }
+
+  async function handleAnnouncementSubmit(formEvent: FormEvent) {
+    formEvent.preventDefault();
+    if (announcementSubmitting || !announcementTitle.trim()) return;
+    setAnnouncementSubmitting(true);
+    setAnnouncementMessage(null);
+    try {
+      await api.createAnnouncement(slug, {
+        title: announcementTitle.trim(),
+        body: announcementBody,
+        priority: announcementPriority,
+      });
+      setAnnouncementTitle('');
+      setAnnouncementBody('');
+      setAnnouncementPriority('info');
+      setAnnouncementMessage({ kind: 'ok', text: t('admin.announcementSent') });
+      void queryClient.invalidateQueries({ queryKey: ['announcements', slug] });
+    } catch (err) {
+      setAnnouncementMessage({
+        kind: 'error',
+        text: err instanceof ApiError && err.message ? err.message : t('admin.saveError'),
+      });
+    } finally {
+      setAnnouncementSubmitting(false);
+    }
+  }
+
+  if (eventQuery.isError) {
+    return (
+      <div>
+        <h1 className="page-heading">{t('board.notFound')}</h1>
+        <Link to="/" className="btn">
+          {t('board.backToHome')}
+        </Link>
+      </div>
+    );
+  }
+
+  if (eventQuery.isPending || !event) {
+    return <p>{t('common.loading')}</p>;
+  }
+
+  const statusOptions: EventStatus[] = [
+    event.status,
+    ...EVENT_STATUS_TRANSITIONS[event.status],
+  ];
+
+  const challenges = challengesQuery.data ?? [];
+  const showForm = editing !== null;
+  const formInitial = editing === 'new' ? null : editing;
+
+  return (
+    <div>
+      <div className="modal-header" style={{ marginBottom: '0.5rem' }}>
+        <h1 className="page-heading" style={{ marginBottom: 0 }}>
+          {t('admin.heading')} — {event.name}
+        </h1>
+        <Link to={`/events/${event.slug}`} className="btn btn-small">
+          {t('board.heading')}
+        </Link>
+      </div>
+
+      <div className="admin-grid">
+        {/* 이벤트 상태 제어 */}
+        <section className="card" aria-labelledby="admin-status-heading">
+          <h2 id="admin-status-heading" className="section-heading" style={{ marginTop: 0 }}>
+            {t('admin.eventStatus')}
+          </h2>
+          <div className="field">
+            <label htmlFor="event-status-select">{t('admin.eventStatus')}</label>
+            <select
+              id="event-status-select"
+              value={event.status}
+              onChange={(e) => void handleStatusChange(e.target.value as EventStatus)}
+            >
+              {statusOptions.map((status) => (
+                <option key={status} value={status}>
+                  {t(
+                    `home.status${status.charAt(0).toUpperCase()}${status.slice(1)}`,
+                  )}
+                </option>
+              ))}
+            </select>
+          </div>
+          {statusMessage && (
+            <p
+              className="field-error"
+              role="status"
+              style={statusMessage.kind === 'ok' ? { color: 'var(--success)' } : undefined}
+            >
+              {statusMessage.text}
+            </p>
+          )}
+        </section>
+
+        {/* 공지 발행 */}
+        <section className="card" aria-labelledby="admin-announcements-heading">
+          <h2 id="admin-announcements-heading" className="section-heading" style={{ marginTop: 0 }}>
+            {t('admin.announcements')}
+          </h2>
+          <form onSubmit={handleAnnouncementSubmit}>
+            <div className="field">
+              <label htmlFor="announcement-title">{t('admin.announcementTitle')}</label>
+              <input
+                id="announcement-title"
+                type="text"
+                value={announcementTitle}
+                onChange={(e) => setAnnouncementTitle(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="announcement-body">{t('admin.announcementBody')}</label>
+              <textarea
+                id="announcement-body"
+                value={announcementBody}
+                onChange={(e) => setAnnouncementBody(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="announcement-priority">{t('admin.announcementPriority')}</label>
+              <select
+                id="announcement-priority"
+                value={announcementPriority}
+                onChange={(e) =>
+                  setAnnouncementPriority(e.target.value as (typeof PRIORITIES)[number])
+                }
+              >
+                {PRIORITIES.map((priority) => (
+                  <option key={priority} value={priority}>
+                    {t(`admin.priority${priority.charAt(0).toUpperCase()}${priority.slice(1)}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {announcementMessage && (
+              <p className="form-error" role="status" style={announcementMessage.kind === 'ok' ? { color: 'var(--success)' } : undefined}>
+                {announcementMessage.text}
+              </p>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={announcementSubmitting}>
+              {t('admin.publishAnnouncement')}
+            </button>
+          </form>
+
+          {announcementsQuery.data && announcementsQuery.data.length > 0 && (
+            <ul className="hint-list" style={{ marginTop: '1rem' }}>
+              {announcementsQuery.data.slice(0, 5).map((announcement) => (
+                <li key={announcement.id} className="hint-item">
+                  <strong>{announcement.title}</strong>
+                  <span className="hint-cost" style={{ marginLeft: '0.5rem' }}>
+                    {t(
+                      `admin.priority${announcement.priority.charAt(0).toUpperCase()}${announcement.priority.slice(1)}`,
+                    )}
+                  </span>
+                  <p style={{ margin: '0.3rem 0 0' }}>{announcement.body}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* 문제 관리 */}
+      <section aria-labelledby="admin-challenges-heading">
+        <h2 id="admin-challenges-heading" className="section-heading">
+          {t('admin.challenges')}
+        </h2>
+
+        {challengesQuery.isPending && <p>{t('common.loading')}</p>}
+
+        {challenges.length === 0 && !showForm && (
+          <div className="card">
+            <p style={{ margin: '0 0 0.75rem' }}>{t('admin.noChallenges')}</p>
+            <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
+              + {t('admin.newChallenge')}
+            </button>
+          </div>
+        )}
+
+        {challenges.length > 0 && (
+          <ul className="card-grid" style={{ marginBottom: '1rem' }}>
+            {challenges.map((challenge) => (
+              <li key={challenge.id} className="card">
+                <div className="challenge-head">
+                  <strong>{challenge.title}</strong>
+                  <span className="chip">{t('board.points', { points: challenge.points })}</span>
+                </div>
+                <p className="challenge-meta" style={{ margin: '0.4rem 0 0.6rem' }}>
+                  <span>{challenge.category}</span>
+                  <span className={`badge${challenge.status === 'published' ? ' badge-live' : ''}`}>
+                    {challenge.status}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  onClick={() => setEditing(challenge)}
+                  aria-label={`${t('admin.edit')} ${challenge.title}`}
+                >
+                  {t('admin.edit')}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {!showForm && challenges.length > 0 && (
+          <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
+            + {t('admin.newChallenge')}
+          </button>
+        )}
+
+        {showForm && (
+          <ChallengeForm
+            key={formInitial?.id ?? 'new'}
+            eventSlug={event.slug}
+            initial={formInitial}
+            onSaved={() => {
+              setEditing(null);
+              invalidateAll();
+            }}
+            onCancel={() => setEditing(null)}
+          />
+        )}
+      </section>
+    </div>
+  );
+}

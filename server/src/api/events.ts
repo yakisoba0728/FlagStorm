@@ -153,7 +153,7 @@ const createEventSchema = z.object({
 const patchEventSchema = z.object({
   name: z.string().min(1).max(200).optional(),
   description: z.string().max(20000).nullable().optional(),
-  modes: z.array(z.enum(MODES as [CompetitionMode, ...CompetitionMode[]])).min(1).optional(),
+  modes: z.array(z.enum(MODES)).min(1).optional(),
   config: eventConfigSchema.optional(),
   scoringRules: z.array(scoringRuleSchema).optional(),
   defaultLocale: z.enum(['ko', 'en']).optional(),

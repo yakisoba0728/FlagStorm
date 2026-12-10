@@ -206,5 +206,7 @@ export const en: Ko = {
     skipToContent: 'Skip to content',
     footer: 'FlagStorm — CTF & cyber competition platform',
     notAuthenticated: 'Log in to solve challenges and track your rank',
+    notFound: 'Page not found',
+    notFoundMessage: "The page you requested doesn't exist or has moved",
   },
 };

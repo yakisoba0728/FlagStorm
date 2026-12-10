@@ -204,6 +204,8 @@ export const ko = {
     skipToContent: '본문으로 건너뛰기',
     footer: 'FlagStorm — CTF & 사이버 대회 플랫폼',
     notAuthenticated: '로그인하면 문제를 풀고 순위를 확인할 수 있습니다',
+    notFound: '페이지를 찾을 수 없습니다',
+    notFoundMessage: '요청하신 페이지가 존재하지 않거나 이동되었습니다',
   },
 };
 
