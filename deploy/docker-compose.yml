@@ -102,6 +102,10 @@ services:
       REGISTER_RATE_LIMIT: ${FLAGSTORM_REGISTER_RATE_LIMIT:-60}
       # DockerProvider가 데몬에 도달하기 위한 소켓 경로 (기본값 — 오버라이드 가능)
       DOCKER_HOST: ${FLAGSTORM_DOCKER_HOST:-unix:///var/run/docker.sock}
+      # 이미지 레지스트리 allowlist (쉼표 구분, 선택). 미지정 = 구문 검증만
+      # (Docker Hub 암시적 허용) — SSRF 강화는 운영 정책 선택지 (operations.md §2.2).
+      # 예: FLAGSTORM_ALLOWED_REGISTRIES=ghcr.io,registry.internal:5000
+      FLAGSTORM_ALLOWED_REGISTRIES: ${FLAGSTORM_ALLOWED_REGISTRIES:-}
     volumes:
       # M5 배포 강화 (FR-O/NFR-8): DockerProvider가 호스트 Docker 데몬에
       # 도달해야 한다 (plan §3.4 — 기존 compose에는 볼륨이 없어 갭이었음).

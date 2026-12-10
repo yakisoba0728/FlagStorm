@@ -355,6 +355,15 @@ export async function start(): Promise<{
   // 가능한 호스트를 지정해야 한다 (기본 'localhost'는 서버 자기 루프백).
   const instanceProvider = new DockerProvider({
     host: config.INSTANCE_PROBE_HOST,
+    // SSRF 강화 배선 (보안 리뷰): FLAGSTORM_ALLOWED_REGISTRIES(쉼표 구분)가
+    // 지정되면 이미지 레지스트리 호스트를 목록으로 제한한다. 미지정 = 구문
+    // 검증만 (Docker Hub 암시적 허용) — 강제 수준은 운영 정책 선택지
+    // (operations.md §2.2). 빈 토큰은 무시, 빈 배열은 미지정으로 취급된다.
+    allowedRegistries: config.FLAGSTORM_ALLOWED_REGISTRIES
+      ? config.FLAGSTORM_ALLOWED_REGISTRIES.split(',')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      : undefined,
   });
   const instanceManager = new InstanceManager(
     instanceProvider,

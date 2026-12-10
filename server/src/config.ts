@@ -43,6 +43,13 @@ const ConfigSchema = z.object({
    */
   INSTANCE_PROBE_HOST: z.string().min(1).default('localhost'),
   /**
+   * 이미지 레지스트리 allowlist (FLAGSTORM_ALLOWED_REGISTRIES, 쉼표 구분).
+   * 미지정 = 구문 검증(IMAGE_REF_PATTERN)만 + Docker Hub 암시적 허용 —
+   * 레지스트리 호스트 제한은 운영 정책으로 강제하는 옵션 (SSRF 강화,
+   * operations.md §2.2). 예: 'ghcr.io,registry.internal:5000'
+   */
+  FLAGSTORM_ALLOWED_REGISTRIES: z.string().optional(),
+  /**
    * 신뢰할 프록시 hop (TRUST_PROXY) — 쉼표 구분 목록 ('loopback',
    * 'linklocal', 'uniquelocal' 등 이름 루프백 또는 CIDR) 또는 'true'
    * (모든 hop 신뢰). 기본값은 로컬/사설 범위만 신뢰 — Caddy 등 로컬

@@ -58,6 +58,7 @@
 | `FLAGSTORM_TRUST_PROXY` | 아니오 | 신뢰할 프록시 hop — 쉼표 구분 이름 루프백/CIDR 또는 `true` (기본 `loopback,linklocal,uniquelocal`: 로컬/사설 프록시 뒤 XFF 신뢰, 직접 노출 시 XFF 위조로 per-IP 레이트 리밋 우회 차단) |
 | `FLAGSTORM_WEBHOOK_SECRET_KEY` | 아니오 | 웹훅 서명 키 (전달 파이프라인 구현 시 사용 — 백로그) |
 | `DOCKER_GID` | 아니오 | 호스트 docker.sock 그룹 GID (기본 999) |
+| `FLAGSTORM_ALLOWED_REGISTRIES` | 아니오 | 이미지 레지스트리 allowlist (쉼표 구분, 예 `ghcr.io,registry.internal:5000`). 미지정 = 구문 검증만 + Docker Hub 암시적 허용 — SSRF 강화는 운영 정책 선택지 |
 | `FLAGSTORM_DOCKER_HOST` | 아니오 | DockerProvider 연결 (기본 `unix:///var/run/docker.sock`) |
 | `FLAGSTORM_AUTO_HTTPS` | 아니오 | Caddy 자동 HTTPS (기본 `off` — 프로덕션 HTTPS 시 `disable_redirects` 등) |
 | `FLAGSTORM_SITE_SCHEME` | 아니오 | Caddy 사이트 스킴 (기본 `http://` — 자동 HTTPS 사용 시 빈 값) |

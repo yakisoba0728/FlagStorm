@@ -265,27 +265,55 @@ export class DockerProvider implements RunnerProvider {
       // 보안 리뷰 대응: 풀에 타임아웃 (가용성 — 풀 행시가 인스턴스 생성을
       // 막지 않음); 실패는 warn 로그 (best-effort — 이미지 부재는
       // createContainer가 명확히 보고, 인스턴스 실패로 전파하지 않음).
+      // 리소스 회수 (보안 리뷰): 타임아웃/실패 시 진행 중 풀 스트림을
+      // destroy한다 — 미회수 시 버퍼/소켓이 누적된다. 동시 풀 수는 인스턴스
+      // 생성 요청(레이트 리밋 적용)에 1:1로 묶이므로 별도 cap은 두지 않는다.
+      let pullStream: { destroy?: () => void } | undefined;
+      let settled = false;
+      const destroyPullStream = () => {
+        if (pullStream && typeof pullStream.destroy === 'function') {
+          try {
+            pullStream.destroy();
+          } catch {
+            // best-effort — 정리 실패가 원본 오류를 가리지 않는다
+          }
+        }
+      };
       await Promise.race([
         new Promise<void>((resolve, reject) => {
           docker
             .pull(image)
             .then((stream: unknown) => {
-              docker.followProgress(stream, (err: unknown) =>
-                err ? reject(err) : resolve(),
-              );
+              pullStream = stream as { destroy?: () => void };
+              if (settled) {
+                // 타임아웃으로 이미 종료된 후 도착한 스트림 — 폐기해 회수
+                destroyPullStream();
+                return;
+              }
+              docker.followProgress(stream, (err: unknown) => {
+                settled = true;
+                if (err) reject(err);
+                else resolve();
+              });
             })
-            .catch(reject);
+            .catch((err: unknown) => {
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+            });
         }),
         new Promise((_, reject) =>
-          setTimeout(
-            () =>
-              reject(
-                new Error(`image pull timeout after ${IMAGE_PULL_TIMEOUT_MS}ms`),
-              ),
-            IMAGE_PULL_TIMEOUT_MS,
-          ).unref(),
+          setTimeout(() => {
+            settled = true;
+            reject(
+              new Error(`image pull timeout after ${IMAGE_PULL_TIMEOUT_MS}ms`),
+            );
+          }, IMAGE_PULL_TIMEOUT_MS).unref(),
         ),
       ]).catch((err: unknown) => {
+        // 타임아웃/풀 실패: 진행 중 스트림을 폐기해 메모리/소켓을 회수한다
+        destroyPullStream();
         // 로그 인젝션 대응: 원시 데몬 메시지의 제어문자를 압축 + 절단
         const msg = (err instanceof Error ? err.message : String(err))
           .replace(/[\x00-\x1f]+/g, ' ')

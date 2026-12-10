@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   DockerProvider,
+  IMAGE_PULL_TIMEOUT_MS,
   IMAGE_REF_PATTERN,
   LABEL_EVENT,
   LABEL_INSTANCE,
@@ -268,6 +269,59 @@ describe('DockerProvider allowedRegistries (SSRF 강화)', () => {
     expect(handle.error).toMatch(/Invalid Docker image reference/);
     // 줄바꿈 등 제어문자가 메시지에 그대로 흐르지 않는다
     expect(handle.error).not.toMatch(/[\r\n]/);
+  });
+});
+
+describe('DockerProvider 이미지 풀 리소스 회수 (보안 리뷰: 리소스 고갈)', () => {
+  it('풀 타임아웃 — 진행 중 스트림을 destroy하고 인스턴스 생성은 계속된다', async () => {
+    vi.useFakeTimers();
+    try {
+      const destroy = vi.fn();
+      // pull은 스트림을 반환하지만 followProgress가 영구히 콜백하지 않는
+      // 행(hang)을 시뮬레이션 — 타임아웃 경로와 스트림 회수를 검증한다.
+      const client: DockerClientLike = {
+        async createContainer() {
+          return {
+            id: 'cid-timeout',
+            start: async () => ({}),
+            inspect: async () => ({
+              Id: 'cid-timeout',
+              State: { Status: 'running' },
+              NetworkSettings: { Ports: {} },
+            }),
+            remove: async () => ({}),
+          };
+        },
+        getContainer() {
+          return {} as never;
+        },
+        async listContainers() {
+          return [];
+        },
+        async createNetwork() {
+          return { id: 'net-timeout' };
+        },
+        async removeNetwork() {
+          return {};
+        },
+        async pull() {
+          return { destroy };
+        },
+        followProgress() {
+          // 의도적으로 아무것도 하지 않음 — 행 시뮬레이션
+        },
+      };
+      const provider = new DockerProvider({ docker: client });
+      const pending = provider.createInstance({ ...SPEC, image: 'nginx:1.25' });
+      await vi.advanceTimersByTimeAsync(IMAGE_PULL_TIMEOUT_MS + 1_000);
+      const handle = await pending;
+      // 풀 타임아웃은 인스턴스 생성을 실패시키지 않는다 (best-effort)
+      expect(handle.status).toBe('running');
+      // 타임아웃 시 진행 중 스트림이 폐기되어 버퍼/소켓이 회수된다
+      expect(destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
