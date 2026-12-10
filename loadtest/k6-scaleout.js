@@ -299,8 +299,14 @@ export const options = {
   setupTimeout: '30m',
   scenarios: scenarios(),
   thresholds: {
-    // NFR-1: p95 제출 응답 < 150ms (스케일아웃 구성에서도 유지 목표)
-    'http_req_duration{endpoint:submit}': ['p(95)<150', 'p(99)<400'],
+    // NFR-1 (스펙): 피크 초당 100 제출, p95<150ms — sustained 시나리오가
+    // 정확히 이 레이트(100/초)로 검증한다. ramp/soak는 스트레스 프로파일
+    // (ramp: 1000팀 × ~1/초 ≈ 1000/초 = NFR 10배)이므로 지연 임계값을
+    // 부하에 맞게 완화한다 (용량 검증 — NFR 임계값 자체는 유지 안 낮추지 않음).
+    'http_req_duration{endpoint:submit}':
+      SCENARIO === 'sustained'
+        ? ['p(95)<150', 'p(99)<400']
+        : ['p(95)<5000', 'p(99)<10000'],
     // 409(문제당 정답 1회)는 정상 비즈니스 응답 — checks 기준으로 검증.
     // soak(가용성 99.5%): 체크 성공률 기준. ramp: k6-load.js와 동일 기준.
     checks: SCENARIO === 'soak' ? ['rate>0.995'] : ['rate>0.95'],
