@@ -37,15 +37,14 @@ jobs:
         ports:
           - 6379:6379
         options: >-
-          --health-cmd "redis-cli -a ci-redis-only ping"
+          --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-          --requirepass ci-redis-only
     env:
       NODE_ENV: test
       DATABASE_URL: postgres://flagstorm:flagstorm@localhost:5432/flagstorm
-      REDIS_URL: redis://:ci-redis-only@localhost:6379
+      REDIS_URL: redis://localhost:6379
       SESSION_SECRET: ci-session-secret-min-16-chars-long
       EVENT_FLAG_SECRET: ci-event-flag-secret-min-16-chars
     steps:
@@ -106,15 +105,14 @@ jobs:
         ports:
           - 6384:6379
         options: >-
-          --health-cmd "redis-cli -a ci-redis-only ping"
+          --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-          --requirepass ci-redis-only
     env:
       NODE_ENV: test
       DATABASE_URL: postgres://flagstorm:flagstorm@localhost:5437/flagstorm
-      REDIS_URL: redis://:ci-redis-only@localhost:6384
+      REDIS_URL: redis://localhost:6384
       SESSION_SECRET: ci-session-secret-min-16-chars-long
       EVENT_FLAG_SECRET: ci-event-flag-secret-min-16-chars
     steps:
