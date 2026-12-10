@@ -144,6 +144,23 @@ curl -fsS http://localhost/readyz     # 준비 상태 (DB/Redis 검사 — §6.1
 프록시로 노출할 API는 최소화된 상태로 유지한다 (예: `CONTAINERS,IMAGES,
 NETWORKS,VOLUMES` 정도면 충분).
 
+### 3.1 이미지 소스 정책 (SSRF)
+
+DockerProvider는 이벤트 운영자(organizer)가 지정한 레지스트리에서
+챌린지/레인지 이미지를 풀한다. 기본 정책과 잔여 노출:
+
+- **구문 검증** (`IMAGE_REF_PATTERN`): 셸 메문자/공백/쿼트 등을 거부 —
+  주입형 이미지 참조를 차단한다.
+- **Docker Hub 암시적 허용**: 레지스트리 호스트 없는 참조(`nginx`,
+  `alpine:3.20`)는 항상 허용 — 기본 레지스트리라 구문 검증면 충분.
+- **잔여 노출 (수용된 트레이드오프)**: 구문상 유효한 임의 레지스트리
+  호스트(예 `evil.io/img`)가 허용된다. 이미지 소스는 organizer 입력이라
+  비신뢰 사용자 입력이 아니며, 풀 실패는 인스턴스 생성을 실패시키지
+  않는다(best-effort — 데몬이 명확히 보고).
+- **강제 옵션**: `FLAGSTORM_ALLOWED_REGISTRIES`(쉼표 구분) 지정 시 목록
+  내 레지스트리로 제한된다 (예 `ghcr.io,registry.internal:5000`). 엄격한
+  소스 통제가 필요한 배포(에어갭, 사내 레지스트리 강제)에서 설정한다.
+
 ## 4. 백업 / 복구 (FR-O5)
 
 ### 4.1 원클릭 스냅샷 (이벤트 스코프)
