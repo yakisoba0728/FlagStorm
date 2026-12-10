@@ -96,18 +96,40 @@ export function setup() {
     .slice(0, 12);
   const eventSlug = `so-${RUN_TAG}-${stamp}`.slice(0, 40);
 
-  // 1) organizer 등록
+  // 1) organizer — login 우선 (기존 계정 재사용), 없으면 register.
+  //    H3 first-user-admin: 신규 DB의 첫 등록자만 admin이 되고 이후 등록은
+  //    'player'다 (이벤트 생성 403). 기존 DB 재실행 시 ORGANIZER_EMAIL env로
+  //    기존 admin 계정을 지정한다 (미지정 시 안정적 시드 이메일 사용).
+  const ORG_EMAIL = __ENV.ORGANIZER_EMAIL || 'scaleout-organizer@loadtest.local';
+  const ORG_PASS = __ENV.ORGANIZER_PASSWORD || 'LoadTestPass123';
   let res = http.post(
-    `${BASE}/api/auth/register`,
-    JSON.stringify({
-      email: `organizer-${stamp}@loadtest.local`,
-      password: 'LoadTestPass123',
-      displayName: 'Scaleout Organizer',
-    }),
+    `${BASE}/api/auth/login`,
+    JSON.stringify({ email: ORG_EMAIL, password: ORG_PASS }),
     JSON_HEADERS,
   );
-  check(res, { 'setup: register organizer 201': (r) => r.status === 201 });
-  const organizer = authHeaders(res.json('token'));
+  let orgToken = res.status === 200 ? res.json('token') : null;
+  if (!orgToken) {
+    res = http.post(
+      `${BASE}/api/auth/register`,
+      JSON.stringify({
+        email: ORG_EMAIL,
+        password: ORG_PASS,
+        displayName: 'Scaleout Organizer',
+      }),
+      JSON_HEADERS,
+    );
+    check(res, { 'setup: register organizer 201': (r) => r.status === 201 });
+    orgToken = res.json('token');
+    if (res.json('user.role') === 'player') {
+      console.warn(
+        "organizer registered as 'player' — 이벤트 생성이 403일 수 있다. ORGANIZER_EMAIL env로 기존 admin 계정을 지정할 것.",
+      );
+    }
+  }
+  if (!orgToken) {
+    throw new Error('organizer login+register 모두 실패 — /api/auth 응답 확인 필요');
+  }
+  const organizer = authHeaders(orgToken);
 
   // 2) 이벤트 생성 (팀당 제출 한도 상향 — 스케일 부하 테스트용)
   res = http.post(
