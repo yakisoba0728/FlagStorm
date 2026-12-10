@@ -55,6 +55,7 @@
 | `FLAGSTORM_COOKIE_SECURE` | 아니오 | 세션 쿠키 Secure 플래그 (기본 `true` — HTTP 비-localhost 도메인은 `false` 권장) |
 | `FLAGSTORM_CORS_ORIGINS` | 아니오 | CORS 허용 출처 쉼표 목록 (기본 `http://localhost:5173` — 프로덕션 도메인 설정) |
 | `FLAGSTORM_RATE_LIMIT_MAX` / `FLAGSTORM_RATE_LIMIT_WINDOW_SEC` | 아니오 | 전역 IP 레이트 리밋 (기본 300/60s — 부하 측정 시 `RATE_LIMIT_MAX=30000` 오버라이드 사례, M1 근거) |
+| `FLAGSTORM_TRUST_PROXY` | 아니오 | 신뢰할 프록시 hop — 쉼표 구분 이름 루프백/CIDR 또는 `true` (기본 `loopback,linklocal,uniquelocal`: 로컬/사설 프록시 뒤 XFF 신뢰, 직접 노출 시 XFF 위조로 per-IP 레이트 리밋 우회 차단) |
 | `FLAGSTORM_WEBHOOK_SECRET_KEY` | 아니오 | 웹훅 서명 키 (전달 파이프라인 구현 시 사용 — 백로그) |
 | `DOCKER_GID` | 아니오 | 호스트 docker.sock 그룹 GID (기본 999) |
 | `FLAGSTORM_DOCKER_HOST` | 아니오 | DockerProvider 연결 (기본 `unix:///var/run/docker.sock`) |
@@ -73,6 +74,7 @@
 | `COOKIE_SECURE` | `FLAGSTORM_COOKIE_SECURE` | `true` |
 | `CORS_ORIGINS` | `FLAGSTORM_CORS_ORIGINS` | `http://localhost:5173` |
 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_SEC` | `FLAGSTORM_RATE_LIMIT_MAX` / `..._WINDOW_SEC` | 300 / 60 |
+| `TRUST_PROXY` | `FLAGSTORM_TRUST_PROXY` | `loopback,linklocal,uniquelocal` |
 | `WEBHOOK_SECRET_KEY` | `FLAGSTORM_WEBHOOK_SECRET_KEY` | 빈 값 |
 | `DB_POOL_MAX` | 스케일아웃 오버라이드에서만 (`FLAGSTORM_DB_POOL_MAX`) | 서버 기본 10, 오버라이드 기본 20 |
 | `NODE_ENV` / `PORT` / `HOST` | compose 고정 (`production`/3000) — `.env`로 변경 불필요 | — |
