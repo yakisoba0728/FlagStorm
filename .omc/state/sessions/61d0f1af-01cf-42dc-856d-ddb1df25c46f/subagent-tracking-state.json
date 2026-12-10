@@ -260,11 +260,11 @@
     {
       "agent_id": "am4-continuation-a9d664523093e9a8",
       "agent_type": "m4-continuation",
-      "started_at": "2026-12-10T13:15:23.500Z",
+      "started_at": "2026-12-10T13:55:54.257Z",
       "parent_mode": "autopilot",
       "status": "completed",
-      "completed_at": "2026-12-10T13:16:49.236Z",
-      "duration_ms": 85736
+      "completed_at": "2026-12-10T14:04:56.425Z",
+      "duration_ms": 542168
     },
     {
       "agent_id": "am2m3-architect-review-2b379ef108f2c59d",
@@ -298,7 +298,9 @@
       "agent_type": "m2m3-server-fixes",
       "started_at": "2026-12-10T13:46:50.545Z",
       "parent_mode": "autopilot",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T13:54:45.851Z",
+      "duration_ms": 475306
     },
     {
       "agent_id": "am2m3-web-fixes-02b6d0ee77080e72",
@@ -392,10 +394,57 @@
       "synthetic": true,
       "telemetry_status": "unmatched_stop",
       "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "am1-gap-frontend-472f809b80f51e49",
+      "agent_type": "m1-gap-frontend",
+      "started_at": "2026-12-10T13:55:11.102Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:01:45.401Z",
+      "duration_ms": 394299
+    },
+    {
+      "agent_id": "am1-gap-backend-45d36161c0791893",
+      "agent_type": "m1-gap-backend",
+      "started_at": "2026-12-10T13:55:13.312Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:04:05.070Z",
+      "duration_ms": 531758
+    },
+    {
+      "agent_id": "am2m5-security-fixes-8215b31c71bd6416",
+      "agent_type": "m2m5-security-fixes",
+      "started_at": "2026-12-10T13:56:17.690Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:07:27.774Z",
+      "duration_ms": 670084
+    },
+    {
+      "agent_id": "a0c397142734e5e05",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T13:59:36.707Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T13:59:36.707Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "afinal-verify-2-29565e0fe046e90c",
+      "agent_type": "final-verify-2",
+      "started_at": "2026-12-10T14:07:41.942Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T14:10:18.755Z",
+      "duration_ms": 156813
     }
   ],
-  "total_spawned": 47,
-  "total_completed": 61,
+  "total_spawned": 52,
+  "total_completed": 68,
   "total_failed": 14,
-  "last_updated": "2026-12-10T13:53:23.933Z"
+  "last_updated": "2026-12-10T14:10:18.762Z"
 }

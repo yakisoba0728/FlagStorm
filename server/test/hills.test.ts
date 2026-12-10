@@ -609,7 +609,7 @@ describe('KoTH 언덕 API', () => {
   });
 
   it('캡처 게이트 — 이벤트가 live/published 아니면 409', async () => {
-    // 초안(draft) 이벤트 — 상태 전이 없이 언덕 생성 + 캡처 시도
+    // 초안(draft) 이벤트 — 언덕 생성 + 캡처 시도 (게이트 409 검증)
     const user = await registerUser(ctx.app);
     const slug = `kothdraft-${randomUUID().slice(0, 8)}`;
     await ctx.app.inject({
@@ -618,6 +618,14 @@ describe('KoTH 언덕 API', () => {
       headers: user.headers,
       payload: { slug, name: 'Draft Event', modes: ['koth'] },
     });
+    // M1 gap 이후 생성 기본값은 published — draft 게이트 검증을 위해 명시적 전이
+    const toDraft = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}`,
+      headers: user.headers,
+      payload: { status: 'draft' },
+    });
+    expect(toDraft.statusCode).toBe(200);
     const challenge = await createChallenge(ctx.app, user.headers, slug, {
       slug: 'c',
       title: 'C',

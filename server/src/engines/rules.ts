@@ -169,12 +169,23 @@ function ruleMatches(
 /**
  * 규칙 효과 → 채점 이벤트 초안.
  *
- * 멱등 키: `rule:{ruleId}:{subject.eventId}:{subject.uniqueRef}:{effectIndex}`
- * — 규칙 id, 트리거 인스턴스 식별자, 효과 인덱스에서 결정적으로 파생된다.
- * 같은 트리거를 두 번 평가해도 같은 키 (원장 dedup). 효과 인덱스는 정렬 전
- * 원본 effects[] 순서 기준(결정적)이므로 채점 효과가 2개 이상인 규칙도
- * 효과별로 고유한 키를 가진다 (M4 §3.5.4 결함 수정 — 이전 형식은 복수 효과
- * 시 키가 공유되어 원장에 첫 효과만 기록됐다).
+ * 멱등 키: `rule:{ruleId}:{subject.eventId}:{subject.uniqueRef}:{depth}:{effectIndex}`
+ * — 규칙 id, 트리거 인스턴스 식별자, 재진입 깊이, 효과 인덱스에서 결정적으로
+ * 파생된다. 같은 트리거를 두 번 평가해도 같은 키 (원장 dedup). 효과 인덱스는
+ * 정렬 전 원본 effects[] 순서 기준(결정적)이므로 채점 효과가 2개 이상인
+ * 규칙도 효과별로 고유한 키를 가진다 (M4 §3.5.4 결함 수정 — 이전 형식은 복수
+ * 효과 시 키가 공유되어 원장에 첫 효과만 기록됐다).
+ *
+ * 재진입 깊이(depth) 포함 이유 (플레이크 진단 픽스): emit_trigger 재진입 시
+ * effectIndex가 0부터 다시 시작하는데 eventId/uniqueRef는 동일하다. 규칙 id가
+ * 중복된 입력에서 원본 발동(depth 0)과 재진입 발동(depth 1+)의 효과가 같은 키
+ * (`...:{uniqueRef}:0`)를 공유하면 원장 dedup이 재진입 효과를 유실한다 —
+ * depth를 키에 포함하면 재진입 세대가 결정적으로 구분된다 (같은 입력 →
+ * 같은 깊이 → 같은 키: ADR-004 리플레이 동일성/멱등성 보존).
+ *
+ * 입력 계약: 이벤트 내 규칙 id는 유니크해야 한다 (ScoringRule.id는 식별자).
+ * 동일 id + 동일 트리거 중복 규칙은 구별 불가능한 발동으로 간주되어 키가
+ * 공유된다 (의도된 dedup). 동일 id + 다른 트리거는 depth로 구별된다.
  *
  * 효과별 시맨틱스:
  * - add_points: delta = effect.points (음수 허용 → penalty 버킷).
@@ -193,6 +204,7 @@ function ruleMatches(
  * 에서 온다 — 호출자(트리거 발생 계층)가 채워야 하는 계약 필드.
  *
  * @param effectIndex 원본 effects[] 배열에서의 인덱스 (멱등 키 접미사 — 결정적)
+ * @param depth emit_trigger 재진입 깊이 (최초 호출 = 0, 재진입마다 +1 — 멱등 키 성분)
  */
 function effectToDraft(
   rule: ScoringRule,
@@ -200,10 +212,11 @@ function effectToDraft(
   subject: Record<string, unknown>,
   triggerName: RuleTriggerContext['trigger'],
   effectIndex: number,
+  depth: number,
 ): ScoringEventDraft | null {
   const eventId = asString(subject.eventId) ?? '';
   const teamId = asString(subject.teamId) ?? null;
-  const idempotencyKey = `rule:${rule.id}:${eventId}:${asString(subject.uniqueRef) ?? ''}:${effectIndex}`;
+  const idempotencyKey = `rule:${rule.id}:${eventId}:${asString(subject.uniqueRef) ?? ''}:${depth}:${effectIndex}`;
 
   const baseSubject: Record<string, unknown> = {
     ruleId: rule.id,
@@ -434,6 +447,7 @@ function evalChain(
         trigger.subject,
         trigger.trigger,
         effectIndex,
+        chain.depth,
       );
       if (draft) ctx.events.push(draft);
     });

@@ -48,7 +48,7 @@ describe('제출 API', () => {
     }
     let eventId: string;
     if (options.eventStatus && options.eventStatus !== 'live') {
-      // 상태 전이 없이 생성만 (draft/published 유지)
+      // 생성(기본 published) 후 시나리오 상태에 맞는 전이만 수행
       const created = await ctx.app.inject({
         method: 'POST',
         url: '/api/events',
@@ -57,6 +57,16 @@ describe('제출 API', () => {
       });
       expect(created.statusCode).toBe(201);
       eventId = (created.json() as { id: string }).id;
+      if (options.eventStatus === 'draft') {
+        // M1 gap 이후 생성 기본값은 published — draft 시나리오는 명시적 전이 필요
+        const patch = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/events/${slug}`,
+          headers: user.headers,
+          payload: { status: 'draft' },
+        });
+        expect(patch.statusCode).toBe(200);
+      }
       if (options.eventStatus === 'published') {
         const patch = await ctx.app.inject({
           method: 'PATCH',

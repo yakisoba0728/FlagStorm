@@ -139,7 +139,25 @@ export const eventConfigSchema = z.object({
       // M2 공격 채점 확장 (H-1/Finding 4) — 요청 스키마에서 제거된 basePoints를
       // 이벤트 설정에서 파생 + 증거 자동 검증 (공격 제출 핸들러 소비)
       basePointsPerAttack: z.number().int().positive().max(100000).optional(),
-      attackEvidenceRegex: z.string().min(1).max(500).optional(),
+      // 보안 리뷰 M-2(fail-open 수정): 설정 시점 정규식 검증 — 잘못된 패턴은
+      // 400으로 거부되어 유효하지 않은 정규식이 이벤트 설정에 영속되지 않는다.
+      // (공격 제출 시점의 fail-closed 처리는 services.ts 공격 핸들러가 담당)
+      attackEvidenceRegex: z
+        .string()
+        .min(1)
+        .max(500)
+        .refine(
+          (value) => {
+            try {
+              new RegExp(value);
+              return true;
+            } catch {
+              return false;
+            }
+          },
+          'attackEvidenceRegex must be a valid regular expression',
+        )
+        .optional(),
       // M-2: 공격/재시작 팀당 레이트 리밋 (미지정 시 라우트 기본값)
       rateLimits: z
         .object({
@@ -212,6 +230,13 @@ export const eventConfigSchema = z.object({
         })
         .optional(),
       excludeFromAggregate: z.boolean().optional(),
+      // 보안 리뷰 M-2(training scoping): 진행 advance 엔드포인트의 사용자당
+      // 분당 레이트 리밋 오버라이드 (미지정 시 라우트 기본값 60)
+      rateLimits: z
+        .object({
+          advancesPerMinPerUser: z.number().int().positive().max(10000).optional(),
+        })
+        .optional(),
     })
     .optional(),
   rateLimits: z
@@ -319,6 +344,10 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
               eventDomain: body.eventDomain ?? null,
               startsAt: body.startsAt ? new Date(body.startsAt) : null,
               endsAt: body.endsAt ? new Date(body.endsAt) : null,
+              // M1 gap: 새 이벤트는 참가자에게 즉시 노출 — 생성 기본값은 공개
+              // 상태 'published' (FR-O1 라이프사이클 draft→published→live→...
+              // 에서 draft는 작성 준비 단계; 운영자는 PATCH로 언제든 조정 가능).
+              status: 'published',
               createdBy: user.id,
             })
             .returning();

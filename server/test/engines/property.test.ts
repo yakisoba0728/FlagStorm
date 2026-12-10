@@ -127,6 +127,18 @@ const ruleArb: fc.Arbitrary<ScoringRule> = fc.record({
   ),
 });
 
+/**
+ * 프로퍼티 테스트 입력 계약: 규칙 id는 이벤트 내 유니크 (ScoringRule.id는 식별자).
+ * ruleArb의 id 알파벳이 작아(5개 규칙 기준) 동일 id 충돌이 가능하고, 충돌 시
+ * 같은 id의 복수 규칙이 멱등 키를 공유한다 (모호한 발동). 인덱스 접미사를
+ * 결정적으로 부여해 유니크를 보장한다 — 엔진의 재진입 깊이 키(`...:{depth}:{effectIndex}`)와
+ * 합쳐 발동 세대가 키에서 구분된다.
+ */
+const uniqueRulesArb = (maxLen: number): fc.Arbitrary<ScoringRule[]> =>
+  fc
+    .array(ruleArb, { maxLength: maxLen })
+    .map((rules) => rules.map((r, i) => ({ ...r, id: `${r.id}-${i}` })));
+
 const contextArb: fc.Arbitrary<RuleTriggerContext> = fc.record({
   trigger: fc.constant('flag_submitted' as const),
   subject: fc.record({
@@ -149,7 +161,7 @@ const contextArb: fc.Arbitrary<RuleTriggerContext> = fc.record({
 describe('P3: evaluateRules 멱등 키 결정성', () => {
   it('same input evaluated twice → identical events (keys + deltas) and notifications', () => {
     fc.assert(
-      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+      fc.property(uniqueRulesArb(5), contextArb, (rules, trigger) => {
         const first = evaluateRules(rules, trigger);
         const second = evaluateRules(rules, trigger);
         expect(second).toEqual(first);
@@ -164,7 +176,7 @@ describe('P3: evaluateRules 멱등 키 결정성', () => {
 
   it('all emitted scoring events are RULE_EFFECT from source rule with deterministic key shape', () => {
     fc.assert(
-      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+      fc.property(uniqueRulesArb(5), contextArb, (rules, trigger) => {
         const { events } = evaluateRules(rules, trigger);
         for (const event of events) {
           expect(event.type).toBe('RULE_EFFECT');
@@ -179,7 +191,7 @@ describe('P3: evaluateRules 멱등 키 결정성', () => {
 
   it('M4: 다중 효과 규칙의 멱등 키가 효과 인덱스로 고유 (§3.5.4)', () => {
     fc.assert(
-      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+      fc.property(uniqueRulesArb(5), contextArb, (rules, trigger) => {
         const { events } = evaluateRules(rules, trigger);
         // 같은 규칙 내 채점 이벤트 키는 서로 달라야 한다 (결함 수정 불변식)
         const byRule = new Map<string, string[]>();
@@ -213,7 +225,7 @@ describe('P3b: evaluateRules + RuleUsageState 결정성/순수성', () => {
   it('같은 입력 + 같은 usage → 동일 출력, usage 불변 (한계 검사 순수성)', () => {
     fc.assert(
       fc.property(
-        fc.array(ruleArb, { maxLength: 4 }),
+        uniqueRulesArb(4),
         contextArb,
         usageArb,
         (rules, trigger, usage) => {
@@ -231,7 +243,7 @@ describe('P3b: evaluateRules + RuleUsageState 결정성/순수성', () => {
 
   it('재진입(emit_trigger) 포함 평가도 깊이 상한 내 종료 — throw 없음', () => {
     fc.assert(
-      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+      fc.property(uniqueRulesArb(5), contextArb, (rules, trigger) => {
         // throw하면 fast-check가 실패로 보고 — 여기 도달하면 "미예외" 입증
         const result = evaluateRules(rules, trigger);
         expect(Array.isArray(result.events)).toBe(true);
@@ -324,7 +336,7 @@ describe('P5: validateFlag regex 분사 — 절대 throw하지 않고 시간 제
 describe('P6: evaluateRules 입력 순서 무관성 (결정적 정렬)', () => {
   it('rules 배열을 뒤집어도/회전시켜도 동일한 평가 결과', () => {
     fc.assert(
-      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+      fc.property(uniqueRulesArb(5), contextArb, (rules, trigger) => {
         const base = evaluateRules(rules, trigger);
         const reversed = evaluateRules([...rules].reverse(), trigger);
         const rotated =

@@ -165,6 +165,22 @@ export function createLeaderboardService<
     await redis.hincrbyfloat(bdKey(eventId, ev.teamId), bucket, delta);
   }
 
+  /**
+   * 이벤트의 전 팀을 ZSET에 0점으로 시드한다 (M1 gap — 채점 이벤트가 없는
+   * 팀도 리더보드에 노출). ZADD NX는 멱등이라 기존 점수를 덮어쓰지 않으며,
+   * 재호출·원장 리플레이에도 안전하다 (ADR-004 리플레이 동일성).
+   */
+  async function seedZeroScoreTeams(eventId: string): Promise<void> {
+    const rows = await db
+      .select({ id: teams.id })
+      .from(teams)
+      .where(eq(teams.eventId, eventId));
+    if (rows.length === 0) return;
+    const args: Array<string | number> = ['NX'];
+    for (const row of rows) args.push(0, row.id);
+    await redis.zadd(scoresKey(eventId), ...args);
+  }
+
   async function buildEntry(
     eventId: string,
     teamId: string,
@@ -204,6 +220,10 @@ export function createLeaderboardService<
         return { updatedAt: new Date().toISOString(), entries: [], myTeam: null };
       }
       const eventId = ev.id;
+
+      // M1 gap: 점수 없는 팀도 리더보드에 노출 — 읽기 시점에 전 팀을 0점으로
+      // 시드(자가 치유). ZADD NX 멱등: 기존 점수 보존, 매 읽기 재실행 안전.
+      await seedZeroScoreTeams(eventId);
 
       const raw = await redis.zrevrange(scoresKey(eventId), 0, LEADERBOARD_LIMIT - 1, 'WITHSCORES');
       const pairs = parseScorePairs(raw);
@@ -292,6 +312,9 @@ export function createLeaderboardService<
           id: row.id,
         });
       }
+      // M1 gap: 원장에 이벤트가 없는 팀도 0점으로 시드 — 리플레이 후에도
+      // 전 팀이 노출된다. ZADD NX 멱등이라 재복원(리플레이)에도 안전 (ADR-004).
+      await seedZeroScoreTeams(eventId);
     },
 
     async resolveEvent(eventSlug) {
@@ -409,6 +432,14 @@ export function createLeaderboardService<
         .from(teams)
         .where(eq(teams.eventId, ev.id));
       const metaById = new Map(teamRows.map((t) => [t.id, t]));
+
+      // M1 gap: 시간 창 내 채점 이벤트가 없는 팀도 0점으로 노출 — 메인
+      // 리더보드와 동일한 불변식(전 팀 표시)을 페이즈 뷰에 반영한다.
+      for (const team of metaById.values()) {
+        if (!byTeam.has(team.id)) {
+          byTeam.set(team.id, { total: 0, breakdown: { ...EMPTY_BREAKDOWN } });
+        }
+      }
 
       const pairs = [...byTeam.entries()].map(([teamId, acc]) => ({
         teamId,

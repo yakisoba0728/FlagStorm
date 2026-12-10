@@ -1,5 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import type { Challenge, ChallengeConfig, DecayType, FlagType } from '@flagstorm/shared';
+import type {
+  Challenge,
+  ChallengeConfig,
+  ChallengeStatus,
+  DecayType,
+  FlagType,
+} from '@flagstorm/shared';
 import { api, ApiError, newIdempotencyKey } from '../api/client';
 import { useI18n } from '../i18n';
 
@@ -26,6 +32,9 @@ export function ChallengeForm({ eventSlug, initial, onSaved, onCancel }: Challen
   const [slug, setSlug] = useState(initial?.slug ?? '');
   const [category, setCategory] = useState(initial?.category ?? 'misc');
   const [points, setPoints] = useState(initial?.points ?? 100);
+  // 서버 기본값은 'draft' — 비-작성자에게는 'published' 문제만 노출되므로
+  // UI에서는 기본 공개(published)로 두어 생성 즉시 참가자에게 보이게 한다.
+  const [status, setStatus] = useState<ChallengeStatus>(initial?.status ?? 'published');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [flagType, setFlagType] = useState<FlagType>(initial?.config?.flag?.type ?? 'static');
   const [flagValue, setFlagValue] = useState(initial?.config?.flag?.value ?? '');
@@ -100,6 +109,7 @@ export function ChallengeForm({ eventSlug, initial, onSaved, onCancel }: Challen
           slug: slug.trim(),
           category: category.trim(),
           points,
+          status,
           description,
           config: buildConfig(),
         });
@@ -110,6 +120,7 @@ export function ChallengeForm({ eventSlug, initial, onSaved, onCancel }: Challen
           description,
           category: category.trim(),
           points,
+          status,
           config: buildConfig(),
         });
       }
@@ -173,6 +184,20 @@ export function ChallengeForm({ eventSlug, initial, onSaved, onCancel }: Challen
           onChange={(e) => setPoints(Number(e.target.value))}
           required
         />
+      </div>
+
+      <div className="field">
+        <label htmlFor="challenge-status">{t('admin.challengeStatus')}</label>
+        <select
+          id="challenge-status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value as ChallengeStatus)}
+        >
+          <option value="draft">{t('admin.challengeStatusDraft')}</option>
+          <option value="published">{t('admin.challengeStatusPublished')}</option>
+          <option value="hidden">{t('admin.challengeStatusHidden')}</option>
+          <option value="archived">{t('admin.challengeStatusArchived')}</option>
+        </select>
       </div>
 
       <div className="field">

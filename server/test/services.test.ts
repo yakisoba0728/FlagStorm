@@ -12,11 +12,10 @@ import type {
   InstanceFilter,
   InstanceHandle,
   InstanceSpec,
-  ProviderKind,
   RunnerProvider,
 } from '../src/providers/index.js';
 import { InstanceManager, drizzleInstanceStore } from '../src/providers/index.js';
-import type { ScoringEvent, Service, Team } from '@flagstorm/shared';
+import type { ProviderKind, ScoringEvent, Service, Team } from '@flagstorm/shared';
 import { buildApp, type AppDeps, type LedgerStoreLike } from '../src/app.js';
 import { createDb, type Db } from '../src/db/client.js';
 import { LedgerStore } from '../src/ledger/store.js';
@@ -684,6 +683,14 @@ describe('A&D 서비스 API', () => {
       payload: { slug: draftSlug, name: 'Draft AD', modes: ['attack_defense'] },
     });
     expect(created.statusCode).toBe(201);
+    // M1 gap 이후 생성 기본값은 published — draft 게이트 검증을 위해 명시적 전이
+    const toDraft = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${draftSlug}`,
+      headers: draftUser.headers,
+      payload: { status: 'draft' },
+    });
+    expect(toDraft.statusCode).toBe(200);
     await createTeam(ctx.app, draftUser.headers, draftSlug, 'draft-team');
     const drafted = await createService(draftSlug, draftUser.headers, {
       name: 'draft-svc',

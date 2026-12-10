@@ -426,9 +426,26 @@ export interface TrainingExportRow {
   revealedAt: string | null;
 }
 
-/** CSV 필드 이스케이프 (쉼표/따옴표/개행 포함 시 따옴표로 감쌈) */
+/**
+ * 수식(formula) 시작 문자 — 스프레드시트에서 수식으로 해석될 수 있어
+ * CSV 필드 중화 대상 (보안 리뷰 M-3 / OWASP CSV injection 권고):
+ * `=`(수식), `+`(양음수), `-`(음수), `@`(함수 참조) 및 선행 제어문자
+ * 탭(\t)/CR(\r)/LF(\n).
+ */
+const CSV_FORMULA_LEADING = /^[=+\-@\t\r\n]/;
+
+/**
+ * CSV 필드 이스케이프 (쉼표/따옴표/개행 포함 시 따옴표로 감쌈).
+ * 보안 리뷰 M-3: 수식 시작 문자로 시작하는 값은 선행작음표(')로 중화한다
+ * — 스프레드시트가 `=1+1`, `+CMD|...`, `-2+3`, `@SUM(...)` 같은 값을 수식이
+ * 아닌 텍스트로 취급하게 한다. 중화 후 기존 따옴표-이스케이프 로직을 적용한다
+ * (순수 함수 — ADR-004, 상태 없음).
+ */
 function csvField(value: string | number | null): string {
-  const s = value === null ? '' : String(value);
+  let s = value === null ? '' : String(value);
+  if (CSV_FORMULA_LEADING.test(s)) {
+    s = `'${s}`;
+  }
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }

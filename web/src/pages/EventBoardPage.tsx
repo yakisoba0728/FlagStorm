@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { ChallengeCard } from '../components/ChallengeCard';
 import { ChallengeModal } from '../components/ChallengeModal';
+import { TeamPanel } from '../components/TeamPanel';
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
   draft: 'badge badge-draft',
@@ -138,6 +139,11 @@ export default function EventBoardPage() {
       </div>
 
       {event.description && <p className="page-subheading">{event.description}</p>}
+
+      {/* FR-CU3: 팀 생성/참가 패널 — 문제 목록 위에 배치 */}
+      <div style={{ marginBottom: '1rem' }}>
+        <TeamPanel slug={event.slug} />
+      </div>
 
       {challengesQuery.isPending && <p>{t('common.loading')}</p>}
       {challengesQuery.isError && <p className="form-error">{t('common.error')}</p>}

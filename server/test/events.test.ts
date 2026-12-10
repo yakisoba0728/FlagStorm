@@ -35,14 +35,14 @@ describe('이벤트 API', () => {
     expect(created.statusCode).toBe(201);
     const createdEvent = created.json() as Event;
 
-    // 비라이터(비로그인)에게 draft 이벤트는 숨겨진다 — 상세 404
-    const draftDetail = await ctx.app.inject({
+    // M1 gap: 새 이벤트는 기본 published — 비라이터(비로그인)에게 즉시 노출
+    const anonDetail = await ctx.app.inject({
       method: 'GET',
       url: `/api/events/${slug}`,
     });
-    expect(draftDetail.statusCode).toBe(404);
+    expect(anonDetail.statusCode).toBe(200);
 
-    // 작성자가 publish → 비로그인 관전 모드에서 조회 가능
+    // 상태 전이 유지 — published→published는 no-op 200 (작성자는 그대로 관전 가능)
     const publish = await ctx.app.inject({
       method: 'PATCH',
       url: `/api/events/${slug}`,
@@ -102,13 +102,15 @@ describe('이벤트 API', () => {
       });
       expect(res.statusCode).toBe(201);
     }
-    const publish = await ctx.app.inject({
+    // 생성 기본값은 published — draft 숨김 검증을 위해 하나를 명시적으로 draft로
+    const toDraft = await ctx.app.inject({
       method: 'PATCH',
-      url: `/api/events/${liveSlug}`,
+      url: `/api/events/${draftSlug}`,
       headers: user.headers,
-      payload: { status: 'published' },
+      payload: { status: 'draft' },
     });
-    expect(publish.statusCode).toBe(200);
+    expect(toDraft.statusCode).toBe(200);
+    expect((toDraft.json() as Event).status).toBe('draft');
 
     // 비로그인 목록 — published만 노출, draft는 숨김
     const anon = await ctx.app.inject({ method: 'GET', url: '/api/events' });
@@ -184,21 +186,7 @@ describe('이벤트 API', () => {
     expect(writerBody.createdBy).toBe(user.id);
     expect(writerBody.eventDomain).toBe('ctf.example.com');
 
-    // 비로그인 — 아직 draft이므로 404 (존재 미노출)
-    const anonDraft = await ctx.app.inject({
-      method: 'GET',
-      url: `/api/events/${slug}`,
-    });
-    expect(anonDraft.statusCode).toBe(404);
-
-    // publish 후 비로그인 — 축소된 공개 형태
-    const publish = await ctx.app.inject({
-      method: 'PATCH',
-      url: `/api/events/${slug}`,
-      headers: user.headers,
-      payload: { status: 'published' },
-    });
-    expect(publish.statusCode).toBe(200);
+    // 비로그인 — M1 gap: 새 이벤트는 기본 published이므로 즉시 200 (공개 형태)
     const anon = await ctx.app.inject({
       method: 'GET',
       url: `/api/events/${slug}`,
@@ -265,15 +253,15 @@ describe('이벤트 API', () => {
     }
     expect(body.createdBy).toBe(creator.id);
 
-    // 비로그인 — 같은 draft 이벤트는 404 (비라이터 숨김)
+    // 비로그인 — M1 gap: 기본 published 이벤트는 200 (관전 모드, 축소 공개 형태)
     const anon = await ctx.app.inject({
       method: 'GET',
       url: `/api/events/${slug}`,
     });
-    expect(anon.statusCode).toBe(404);
+    expect(anon.statusCode).toBe(200);
   });
 
-  it('이벤트 생성 — 기본 설정 병합(mergeEventConfig) + 상태 draft', async () => {
+  it('이벤트 생성 — 기본 설정 병합(mergeEventConfig) + 상태 published (M1 gap)', async () => {
     const user = await registerUser(ctx.app);
     const slug = eventSlug();
     const res = await ctx.app.inject({
@@ -290,7 +278,8 @@ describe('이벤트 API', () => {
     expect(res.statusCode).toBe(201);
     const event = res.json() as Event;
     expect(event.slug).toBe(slug);
-    expect(event.status).toBe('draft');
+    // M1 gap: 생성 기본 상태는 published — 참가자에게 즉시 노출
+    expect(event.status).toBe('published');
     expect(event.modes).toEqual(['jeopardy']);
     expect(event.createdBy).toBe(user.id);
     // mergeEventConfig 기본값 적용 확인
@@ -301,6 +290,78 @@ describe('이벤트 API', () => {
     });
     expect(event.config.teamPlay).toBe('team');
     expect(event.defaultLocale).toBe('ko');
+  });
+
+  it('M1 gap: 새 이벤트는 참가자에게 즉시 노출 — 목록/상세/문제/리더보드 (게이트 없이)', async () => {
+    const organizer = await registerUser(ctx.app);
+    const slug = eventSlug('m1vis');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: organizer.headers,
+      payload: { slug, name: 'M1 Visibility', modes: ['jeopardy'] },
+    });
+    expect(created.statusCode).toBe(201);
+    const createdEvent = created.json() as Event;
+    expect(createdEvent.status).toBe('published');
+
+    // 참가자(비생성자 일반 사용자) — publish 게이트 없이 즉시 조회 가능
+    const participant = await registerUser(ctx.app);
+    const list = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/events',
+      headers: participant.headers,
+    });
+    expect(list.statusCode).toBe(200);
+    expect(
+      (list.json() as { events: Array<{ slug: string }> }).events.map((e) => e.slug),
+    ).toContain(slug);
+
+    const detail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+      headers: participant.headers,
+    });
+    expect(detail.statusCode).toBe(200);
+    expect((detail.json() as Event).status).toBe('published');
+
+    // 문제 — organizer가 published 문제를 생성하면 참가자 목록에 즉시 노출
+    const ch = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges`,
+      headers: organizer.headers,
+      payload: {
+        slug: 'm1-challenge',
+        title: 'M1 Challenge',
+        description: 'd',
+        category: 'web',
+        points: 100,
+        status: 'published',
+      },
+    });
+    expect(ch.statusCode).toBe(201);
+    const chList = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/challenges`,
+      headers: participant.headers,
+    });
+    expect(chList.statusCode).toBe(200);
+    expect(
+      (chList.json() as { challenges: Array<{ slug: string }> }).challenges.map(
+        (c) => c.slug,
+      ),
+    ).toContain('m1-challenge');
+
+    // 리더보드 — 빈 404가 아니라 200 (팀 없으면 빈 entries, M1 gap 수정으로
+    // 팀 생성 시 0점 항목 노출 — 리더보드 서비스 테스트 참조)
+    const lb = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/leaderboard`,
+      headers: participant.headers,
+    });
+    expect(lb.statusCode).toBe(200);
+    const lbBody = lb.json() as LeaderboardResponse;
+    expect(lbBody.eventId).toBe(createdEvent.id);
   });
 
   it('이벤트 생성 — 부분 설정은 기본값과 병합된다', async () => {
@@ -422,7 +483,8 @@ describe('이벤트 API', () => {
       payload: { slug, name: 'State Machine', modes: ['jeopardy'] },
     });
 
-    // 유효 전이 체인: draft → published → live → scoring → finished → archived
+    // 유효 전이 체인: (기본 published) → live → scoring → finished → archived
+    // — 첫 'published'는 동일 상태 no-op 200, 이후 전이는 실제 전이
     const chain: EventStatus[] = ['published', 'live', 'scoring', 'finished', 'archived'];
     for (const status of chain) {
       const res = await ctx.app.inject({
@@ -444,7 +506,7 @@ describe('이벤트 API', () => {
     });
     expect(fromArchived.statusCode).toBe(409);
 
-    // 무효 전이: draft → finished (건너뛰기)
+    // 무효 전이: draft → finished (건너뛰기) — 기본 published에서 먼저 draft로
     const slug2 = eventSlug('sm2');
     await ctx.app.inject({
       method: 'POST',
@@ -452,6 +514,13 @@ describe('이벤트 API', () => {
       headers: user.headers,
       payload: { slug: slug2, name: 'Invalid Transition', modes: ['jeopardy'] },
     });
+    const toDraft2 = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug2}`,
+      headers: user.headers,
+      payload: { status: 'draft' },
+    });
+    expect(toDraft2.statusCode).toBe(200);
     const invalid = await ctx.app.inject({
       method: 'PATCH',
       url: `/api/events/${slug2}`,
@@ -717,6 +786,15 @@ describe('이벤트 API', () => {
       headers: user.headers,
       payload: { slug, name: 'Status Route', modes: ['jeopardy'] },
     });
+
+    // 생성 기본값은 published — 실제 전이 검증을 위해 먼저 draft로 내린다
+    const toDraft = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}/status`,
+      headers: user.headers,
+      payload: { status: 'draft' },
+    });
+    expect(toDraft.statusCode).toBe(200);
 
     // 유효 전이: draft → published
     const ok = await ctx.app.inject({

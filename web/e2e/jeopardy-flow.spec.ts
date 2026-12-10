@@ -10,7 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
  *  2. 이벤트 생성 (Jeopardy 모드, UI 모달)
  *  3. 문제 추가 (관리자 UI — static flag)
  *  4. 이벤트 상태를 published로 전이 (관리자 UI — 제출 게이트)
- *  5. 팀 생성 (API — UI에 팀 생성/조인 화면이 없음, 증거 문서에 갭 기록)
+ *  5. 팀 생성 (API — 팀 생성/조인 UI는 team-flow.spec.ts가 커버)
  *  6. 오답 제출 → 오류 피드백 / 정답 제출 → 성공 피드백 + 점수 (UI 모달)
  *  7. 리더보드에 팀 점수 반영 (UI)
  *  8. 두 번째 사용자가 조인 코드로 기존 팀 Join (API join + UI 리더보드 확인)
@@ -112,7 +112,7 @@ test('core Jeopardy flow: register → login → event → challenge → team �
   await page.locator('#event-status-select').selectOption('published');
   await expect(page.getByRole('status')).toContainText('Status changed');
 
-  // ── 6. 팀 생성 (API — UI에 팀 생성 화면이 없음) ──
+  // ── 6. 팀 생성 (API — UI 팀 생성/조인 커버리지는 team-flow.spec.ts) ──
   const teamRes = await page.request.post(
     `/api/events/${EVENT_SLUG}/teams`,
     { data: { name: TEAM_NAME } },

@@ -135,7 +135,9 @@ describe('REST 계약 — 실제 buildApp 응답 ↔ 웹 클라이언트 언랩'
       description: '계약 테스트용 대회',
     });
     expect(createdEvent.slug).toBe(eventSlug);
-    expect(createdEvent.status).toBe('draft');
+    // M1 백엔드 갭 픽스: 새 이벤트 생성 기본 상태는 'published' (참가자 즉시
+    // 노출 — server/src/api/events.ts POST /events). 운영자는 PATCH로 전이 조정.
+    expect(createdEvent.status).toBe('published');
     // mergeEventConfig 기본값 병합 확인
     expect(createdEvent.config.rateLimits.submissionsPerMinPerTeam).toBe(60);
     expect(createdEvent.config.teamPlay).toBe('team');

@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T13:53:23.927Z",
+  "updatedAt": "2026-12-10T14:10:18.755Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,15 +125,15 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T13:53:23.927Z",
-      "status": "running",
-      "workerCount": 27,
+      "updatedAt": "2026-12-10T14:10:18.755Z",
+      "status": "done",
+      "workerCount": 31,
       "taskCounts": {
-        "total": 27,
+        "total": 31,
         "pending": 0,
         "blocked": 0,
-        "inProgress": 1,
-        "completed": 26,
+        "inProgress": 0,
+        "completed": 31,
         "failed": 0
       },
       "agents": [
@@ -145,7 +145,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T13:50:29.213Z"
+          "updatedAt": "2026-12-10T13:59:36.707Z"
         },
         {
           "name": "stream-b-scoring:astream",
@@ -335,7 +335,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T13:16:49.236Z"
+          "updatedAt": "2026-12-10T14:04:56.425Z"
         },
         {
           "name": "m2m3-architect-review:am2m3-a",
@@ -371,11 +371,11 @@
           "name": "m2m3-server-fixes:am2m3-s",
           "role": "m2m3-server-fixes",
           "ownership": "am2m3-server-fixes-c86c0c60814fbcef",
-          "status": "running",
+          "status": "done",
           "currentStep": null,
-          "latestUpdate": null,
+          "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T13:46:50.545Z"
+          "updatedAt": "2026-12-10T13:54:45.851Z"
         },
         {
           "name": "m2m3-web-fixes:am2m3-w",
@@ -406,48 +406,80 @@
           "latestUpdate": "completed",
           "completedSummary": null,
           "updatedAt": "2026-12-10T13:53:23.927Z"
+        },
+        {
+          "name": "m1-gap-frontend:am1-gap",
+          "role": "m1-gap-frontend",
+          "ownership": "am1-gap-frontend-472f809b80f51e49",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:01:45.401Z"
+        },
+        {
+          "name": "m1-gap-backend:am1-gap",
+          "role": "m1-gap-backend",
+          "ownership": "am1-gap-backend-45d36161c0791893",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:04:05.070Z"
+        },
+        {
+          "name": "m2m5-security-fixes:am2m5-s",
+          "role": "m2m5-security-fixes",
+          "ownership": "am2m5-security-fixes-8215b31c71bd6416",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:07:27.774Z"
+        },
+        {
+          "name": "final-verify-2:afinal-",
+          "role": "final-verify-2",
+          "ownership": "afinal-verify-2-29565e0fe046e90c",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T14:10:18.755Z"
         }
       ],
       "timeline": [
         {
-          "id": "session-stop:am2m3-server-fixes-c86c0c60814fbcef:2026-12-10T13:46:50.325Z",
-          "at": "2026-12-10T13:46:50.325Z",
+          "id": "session-stop:am4-continuation-a9d664523093e9a8:2026-12-10T14:04:56.425Z",
+          "at": "2026-12-10T14:04:56.425Z",
           "kind": "completion",
-          "agent": "m2m3-server-fixes:am2m3-s",
+          "agent": "m4-continuation:am4-con",
           "detail": "completed",
-          "sourceKey": "session-stop:am2m3-server-fixes-c86c0c60814fbcef"
+          "sourceKey": "session-stop:am4-continuation-a9d664523093e9a8"
         },
         {
-          "id": "session-start:am2m3-server-fixes-c86c0c60814fbcef:2026-12-10T13:46:50.545Z",
-          "at": "2026-12-10T13:46:50.545Z",
+          "id": "session-stop:am2m5-security-fixes-8215b31c71bd6416:2026-12-10T14:07:27.774Z",
+          "at": "2026-12-10T14:07:27.774Z",
+          "kind": "completion",
+          "agent": "m2m5-security-fixes:am2m5-s",
+          "detail": "completed",
+          "sourceKey": "session-stop:am2m5-security-fixes-8215b31c71bd6416"
+        },
+        {
+          "id": "session-start:afinal-verify-2-29565e0fe046e90c:2026-12-10T14:07:41.942Z",
+          "at": "2026-12-10T14:07:41.942Z",
           "kind": "update",
-          "agent": "m2m3-server-fixes:am2m3-s",
-          "detail": "started m2m3-server-fixes:am2m3-s",
-          "sourceKey": "session-start:am2m3-server-fixes-c86c0c60814fbcef"
+          "agent": "final-verify-2:afinal-",
+          "detail": "started final-verify-2:afinal-",
+          "sourceKey": "session-start:afinal-verify-2-29565e0fe046e90c"
         },
         {
-          "id": "session-start:afinal-verify-d08f27caeff0827d:2026-12-10T13:47:13.943Z",
-          "at": "2026-12-10T13:47:13.943Z",
-          "kind": "update",
-          "agent": "final-verify:afinal-",
-          "detail": "started final-verify:afinal-",
-          "sourceKey": "session-start:afinal-verify-d08f27caeff0827d"
-        },
-        {
-          "id": "session-stop:a049d040fa9206083:2026-12-10T13:50:29.213Z",
-          "at": "2026-12-10T13:50:29.213Z",
+          "id": "session-stop:afinal-verify-2-29565e0fe046e90c:2026-12-10T14:10:18.755Z",
+          "at": "2026-12-10T14:10:18.755Z",
           "kind": "completion",
-          "agent": "stream-a-server-core:astream",
+          "agent": "final-verify-2:afinal-",
           "detail": "completed",
-          "sourceKey": "session-stop:a049d040fa9206083"
-        },
-        {
-          "id": "session-stop:afinal-verify-d08f27caeff0827d:2026-12-10T13:53:23.927Z",
-          "at": "2026-12-10T13:53:23.927Z",
-          "kind": "completion",
-          "agent": "final-verify:afinal-",
-          "detail": "completed",
-          "sourceKey": "session-stop:afinal-verify-d08f27caeff0827d"
+          "sourceKey": "session-stop:afinal-verify-2-29565e0fe046e90c"
         }
       ]
     }

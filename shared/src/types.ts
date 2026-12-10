@@ -391,6 +391,10 @@ export interface TrainingEventConfig {
   hintPolicy: 'free' | 'cost_xp';
   xpCurve?: { levelThresholds: number[] };
   excludeFromAggregate: boolean;
+  /** 보안 리뷰 M-2: 진행 advance 사용자당 분당 레이트 리밋 (미지정 시 라우트 기본값) */
+  rateLimits?: {
+    advancesPerMinPerUser?: number;
+  };
 }
 
 /** 진행률 상태 (FR-T1) */
@@ -1362,6 +1366,12 @@ export const eventConfigInputSchema = z.object({
         })
         .optional(),
       excludeFromAggregate: z.boolean().optional(),
+      // 보안 리뷰 M-2: 진행 advance 사용자당 분당 레이트 리밋 오버라이드
+      rateLimits: z
+        .object({
+          advancesPerMinPerUser: z.number().int().positive().max(10000).optional(),
+        })
+        .optional(),
     })
     .optional(),
   rateLimits: z

@@ -176,17 +176,74 @@ describe.skipIf(!infraUp)('leaderboard service (integration)', () => {
     expect(lb.updatedAt).toBeTruthy();
   });
 
-  it('getLeaderboard: 점수 없는 팀은 myTeam null, 점수 부여 후 반환', async () => {
+  it('getLeaderboard: 점수 없는 팀도 0점으로 노출, 점수 부여 후 갱신 (M1 gap)', async () => {
     const fx = await seedFixture('myteam');
     const svc = createLeaderboardService(redis, db);
     await svc.applyScoringEvent(fx.eventId, { id: 30, teamId: fx.teamA.id, type: 'FLAG_SOLVED', pointsDelta: 100 });
     await svc.applyScoringEvent(fx.eventId, { id: 31, teamId: fx.teamB.id, type: 'FLAG_SOLVED', pointsDelta: 50 });
+    // M1 gap: teamC는 아직 채점 이벤트가 없음 — 0점으로 리더보드에 노출되고
+    // myTeam도 즉시 반환되어야 한다 (읽기 시점 ZADD NX 시드).
     const lb1 = await svc.getLeaderboard(fx.eventSlug, fx.teamC.id);
-    expect(lb1.myTeam).toBeNull();
+    expect(lb1.entries).toHaveLength(3);
+    expect(lb1.myTeam?.teamId).toBe(fx.teamC.id);
+    expect(lb1.myTeam?.total).toBe(0);
     await svc.applyScoringEvent(fx.eventId, { id: 32, teamId: fx.teamC.id, type: 'FLAG_SOLVED', pointsDelta: 10 });
     const lb2 = await svc.getLeaderboard(fx.eventSlug, fx.teamC.id);
     expect(lb2.myTeam?.teamId).toBe(fx.teamC.id);
     expect(lb2.myTeam?.total).toBe(10);
+    await cleanupEventRedis(redis, fx.eventId, fx.eventSlug);
+  });
+
+  it('getLeaderboard: 채점 이벤트가 없어도 전 팀 0점으로 노출 (M1 gap)', async () => {
+    const fx = await seedFixture('zero');
+    const svc = createLeaderboardService(redis, db);
+    // 아무 채점 이벤트도 없이 바로 조회 — 읽기 시점 시드로 전 팀 노출
+    const lb = await svc.getLeaderboard(fx.eventSlug);
+    expect(lb.entries).toHaveLength(3);
+    expect(lb.entries.every((e) => e.total === 0)).toBe(true);
+    expect(lb.entries.map((e) => e.rank)).toEqual([1, 2, 3]);
+    // 전 팀 동점(0) → teamId 오름차순 결정적 tiebreak
+    const expectedOrder = [fx.teamA.id, fx.teamB.id, fx.teamC.id].sort();
+    expect(lb.entries.map((e) => e.teamId)).toEqual(expectedOrder);
+    // 팀 메타(slug/name) 해석 — ZSET 시드와 무관하게 DB 메타 사용
+    const c = lb.entries.find((e) => e.teamId === fx.teamC.id);
+    expect(c?.teamSlug).toBe('zero-c');
+    expect(c?.teamName).toBe('Charlie Team');
+    // 시드 후 ZSET에 전 팀 존재 (0점)
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamC.id))).toBe(0);
+    await cleanupEventRedis(redis, fx.eventId, fx.eventSlug);
+  });
+
+  it('restoreFromLedger: 원장 이벤트 없는 팀도 0점 시드 (멱등 리플레이, M1 gap)', async () => {
+    const fx = await seedFixture('zrest');
+    const svc = createLeaderboardService(redis, db);
+    // teamA에만 원장 이벤트 1건 적재
+    await db.insert(scoringEvents).values({
+      eventId: fx.eventId,
+      teamId: fx.teamA.id,
+      type: 'FLAG_SOLVED',
+      source: 'native',
+      pointsDelta: 100,
+      idempotencyKey: `${fx.eventId}:zrest-1`,
+      subject: {},
+    });
+
+    await svc.restoreFromLedger(fx.eventId);
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamA.id))).toBe(100);
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamB.id))).toBe(0);
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamC.id))).toBe(0);
+
+    // 재복원 멱등 (ADR-004 리플레이 동일성) — 점수 보존 + 전 팀 유지
+    await svc.restoreFromLedger(fx.eventId);
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamA.id))).toBe(100);
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamB.id))).toBe(0);
+
+    // 리더보드 뷰에도 전 팀 포함
+    const lb = await svc.getLeaderboard(fx.eventSlug);
+    const byId = new Map(lb.entries.map((e) => [e.teamId, e.total]));
+    expect(byId.get(fx.teamA.id)).toBe(100);
+    expect(byId.get(fx.teamB.id)).toBe(0);
+    expect(byId.get(fx.teamC.id)).toBe(0);
     await cleanupEventRedis(redis, fx.eventId, fx.eventSlug);
   });
 

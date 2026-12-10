@@ -889,15 +889,31 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
         }
 
         // c2. 공격 증거 자동 검증 (FR-A3) — 이벤트 설정 정규식이 있으면
-        //     payload가 일치해야 채점된다. 미설정/잘못된 정규식은 통과 (기본).
+        //     payload가 일치해야 채점된다. 미설정이면 검증 없이 통과 (기본).
+        //     보안 리뷰 M-2(fail-open 수정): 잘못된 정규식은 검증 생략(통과)이
+        //     아니라 제출 거부(fail-closed)한다 — 설정 오류가 조용한 검증
+        //     우회로 이어지면 안 된다. 감사 로그로 관리자가 인지 가능하게 한다.
+        //     (설정 시점 400 검증은 events.ts eventConfigSchema의 refine이 담당)
         if (adConfig?.attackEvidenceRegex) {
-          let evidenceRe: RegExp | null = null;
+          let evidenceRe: RegExp;
           try {
             evidenceRe = new RegExp(adConfig.attackEvidenceRegex);
           } catch {
-            // 잘못된 정규식 — 자동 검증 생략
+            await db.insert(auditLog).values({
+              eventId: event.id,
+              actor: { type: 'user', id: user.id, name: user.displayName },
+              action: 'attack.evidence_regex_invalid',
+              after: {
+                serviceId: row.id,
+                teamId: team.id,
+                attackEvidenceRegex: adConfig.attackEvidenceRegex,
+              },
+            });
+            throw app.httpErrors.unprocessableEntity(
+              'Attack evidence validation failed: event attackEvidenceRegex is not a valid regular expression',
+            );
           }
-          if (evidenceRe && !evidenceRe.test(body.payload)) {
+          if (!evidenceRe.test(body.payload)) {
             throw app.httpErrors.unprocessableEntity(
               'Attack evidence does not match the event validation rule',
             );

@@ -59,6 +59,13 @@ import { badges as badgesTable, trainingProgress, userBadges } from './m5-types.
 /** training 라우트가 소비하는 의존성 — AppDeps 그대로 */
 export type TrainingDeps = AppDeps;
 
+/**
+ * training advance 사용자당 분당 레이트 리밋 기본값 (보안 리뷰 M-2 —
+ * submissions/services의 기본 60/분 패턴 준용). 이벤트 설정
+ * training.rateLimits.advancesPerMinPerUser로 오버라이드 가능.
+ */
+const DEFAULT_TRAINING_ADVANCES_PER_MIN = 60;
+
 // ─────────────────────────────────────────────
 // Zod 스키마 (요청 본문)
 // ─────────────────────────────────────────────
@@ -68,8 +75,11 @@ const advanceSchema = z.object({
   challengeId: z.string().uuid(),
   /** 시도/솔브/정답 공개 — 진행률 상태 머신 이벤트 */
   outcome: z.enum(['attempt', 'solve', 'reveal']),
-  /** 경로 XP 정책을 읽을 이벤트 슬러그 (선택 — 미지정 시 문제 점수 기본값) */
-  eventSlug: z.string().min(1).max(100).optional(),
+  /**
+   * 이벤트 슬러그 — 필수 (보안 리뷰 M-2: 이벤트 스코핑 앵커).
+   * 문제 조회/상태 게이트/학습 경로 해석이 모두 이 이벤트로 스코프된다.
+   */
+  eventSlug: z.string().min(1).max(100),
 });
 
 /** GET /training/export 쿼리 */
@@ -345,11 +355,27 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
      * - reveal: 문제 점수의 50% 또는 경로 xpPolicy.revealXp —
      *   evaluateSolutionReveal 게이트 통과 시에만 지급
      * 배지는 부여 후 신규 획득 배지를 반환한다 (멱등).
+     *
+     * 보안 리뷰 M-2 (scoping/authz) — 서버측 검증:
+     * - 이벤트 스코핑: eventSlug 필수, challengeId는 이벤트 스코프 쿼리로
+     *   조회 (크로스 이벤트 문제 주입 차단).
+     * - 상태 게이트: published/live에서만 진행 기록 허용 (다른 채점 엔드포인트와 동일).
+     * - 경로 멤버십: challengeId가 해결된 학습 경로의 challenges에 있을 때만
+     *   XP 지급 (임의 문제에 대한 XP 그라인딩 차단).
+     * - 레이트 리밋: 사용자당 분당 N회 (submissions.ts Redis 패턴 —
+     *   이벤트 설정 training.rateLimits.advancesPerMinPerUser로 오버라이드).
+     * - 솔브 증거(evidence of solve) 결정: FR-T1은 "순위/랭킹 없이" 진행 추적을,
+     *   FR-T2는 "점수 영향 없음" 연습 시도를 규정한다 — XP는 경쟁 리더보드에
+     *   공급되지 않는 게이미피케이션 계층이므로 검증된 제출 행(verified
+     *   submission)을 요구하지 않고 클라이언트 선언 outcome을 신뢰한다.
+     *   남용은 위 서버측 검증(스코핑/게이팅/멤버십/레이트 리밋)으로 차단하며,
+     *   멱등성은 복합 PK upsert가 확보한다 (ADR-004 — XP는 상태 전이 시에만
+     *   지급되므로 재전송/replay에도 단조 증가가 유지된다).
      */
     app.post<{ Params: { pathSlug: string } }>(
       '/training/progress/:pathSlug/advance',
       { preHandler: requireAuth(app) },
-      async (req) => {
+      async (req, reply) => {
         const user = req.user!;
         const pathSlug = req.params.pathSlug;
         if (!/^[a-z0-9][a-z0-9-]*$/.test(pathSlug)) {
@@ -361,33 +387,81 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
         if (!parsed.success) throw badRequest(app, parsed.error);
         const body = parsed.data;
 
-        // 문제 확인 (XP 기본값 = 문제 점수)
+        // 이벤트 조회 (스코핑/게이팅의 앵커) — 없으면 404
+        const event = await findEventBySlug(db, body.eventSlug, app);
+
+        // 상태 게이트 — 다른 채점 엔드포인트와 동일 규칙 (published/live)
+        if (event.status !== 'published' && event.status !== 'live') {
+          throw app.httpErrors.conflict(
+            `Training progress can only be recorded when the event is published or live (current: ${event.status})`,
+          );
+        }
+
+        // 사용자당 레이트 리밋 (M-2 — submissions.ts Redis 패턴: INCR + EXPIRE
+        // 60s, 초과 시 429 + Retry-After + 감사). XP가 사용자 단위이므로
+        // 팀이 아닌 사용자 스코프 키를 사용한다.
+        const trainingSection = getTrainingSection(event.config);
+        const rlLimit =
+          trainingSection.rateLimits?.advancesPerMinPerUser ??
+          DEFAULT_TRAINING_ADVANCES_PER_MIN;
+        const rlKey = `rl:${event.id}:user:${user.id}:training`;
+        const rlCount = await deps.redis.incr(rlKey);
+        if (rlCount === 1) await deps.redis.expire(rlKey, 60);
+        if (rlCount > rlLimit) {
+          const ttl = await deps.redis.ttl(rlKey);
+          await db.insert(auditLog).values({
+            eventId: event.id,
+            actor: { type: 'user', id: user.id, name: user.displayName },
+            action: 'training.rate_limited',
+            after: { userId: user.id, pathSlug, count: rlCount, limit: rlLimit },
+          });
+          reply.header('Retry-After', String(ttl > 0 ? ttl : 60));
+          throw app.httpErrors.tooManyRequests(
+            'Training progress rate limit exceeded',
+          );
+        }
+
+        // 문제 확인 — 이벤트 스코프 (XP 기본값 = 문제 점수)
         const [challenge] = await db
           .select()
           .from(challenges)
-          .where(eq(challenges.id, body.challengeId));
+          .where(
+            and(
+              eq(challenges.id, body.challengeId),
+              eq(challenges.eventId, event.id),
+            ),
+          );
         if (!challenge) {
-          throw app.httpErrors.notFound(`Challenge not found: ${body.challengeId}`);
+          throw app.httpErrors.notFound(
+            `Challenge not found in event ${body.eventSlug}: ${body.challengeId}`,
+          );
         }
 
-        // 경로 설정 (eventSlug 있으면 xpPolicy/게이팅 정책 조회)
-        let path: TrainingPath | null = null;
-        if (body.eventSlug) {
-          const [event] = await db
-            .select()
-            .from(events)
-            .where(eq(events.slug, body.eventSlug));
-          if (event) {
-            const section = getTrainingSection(event.config);
-            const raw = Array.isArray(section.paths) ? section.paths : [];
-            const found = raw.find(
-              (p: TrainingPath) => p && typeof p === 'object' && p.slug === pathSlug,
-            );
-            if (found) {
-              const validated = trainingPathSchema.safeParse(found);
-              path = validated.success ? validated.data : null;
-            }
-          }
+        // 경로 설정 해석 (필수 — xpPolicy/게이팅 정책/멤버십 검증의 근거)
+        const rawPaths = Array.isArray(trainingSection.paths)
+          ? trainingSection.paths
+          : [];
+        const foundPath = rawPaths.find(
+          (p: TrainingPath) => p && typeof p === 'object' && p.slug === pathSlug,
+        );
+        if (!foundPath) {
+          throw app.httpErrors.notFound(
+            `Training path not found in event ${body.eventSlug}: ${pathSlug}`,
+          );
+        }
+        const validatedPath = trainingPathSchema.safeParse(foundPath);
+        if (!validatedPath.success) {
+          throw app.httpErrors.unprocessableEntity(
+            `Training path config is invalid: ${pathSlug}`,
+          );
+        }
+        const path = validatedPath.data;
+
+        // 경로 멤버십 — 문제가 학습 경로에 속할 때만 진행/XP 인정
+        if (!path.challenges.some((c) => c.challengeId === body.challengeId)) {
+          throw app.httpErrors.unprocessableEntity(
+            `Challenge ${body.challengeId} is not part of training path ${pathSlug}`,
+          );
         }
 
         // 현재 행 (없으면 not_started로 생성 가정)
@@ -420,12 +494,12 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
             currentStatus !== 'revealed' &&
             nextStatus === 'solved'
           ) {
-            xpAwarded += solveXpForPath(challenge.points, path ?? undefined);
+            xpAwarded += solveXpForPath(challenge.points, path);
           }
           attempts = Math.max(currentAttempts, 1);
         } else {
           // reveal — 게이팅 정책 평가 (경로 config의 solutionReveal 또는 기본)
-          const item = path?.challenges.find((c) => c.challengeId === body.challengeId);
+          const item = path.challenges.find((c) => c.challengeId === body.challengeId);
           const policy = item?.solutionReveal ?? { type: 'after_solve' as const };
           const gate = evaluateSolutionReveal({
             policy,
@@ -439,7 +513,7 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
           }
           nextStatus = 'revealed';
           if (currentStatus !== 'revealed') {
-            xpAwarded += revealXpForPath(challenge.points, path ?? undefined);
+            xpAwarded += revealXpForPath(challenge.points, path);
             revealedAt = new Date();
           }
         }

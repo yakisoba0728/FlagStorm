@@ -203,8 +203,8 @@ describe('evaluateRules — 규칙 선택', () => {
     ];
     const result = evaluateRules(rules, makeContext());
     expect(result.events.map((e) => e.idempotencyKey)).toEqual([
-      'rule:r1:11111111-1111-1111-1111-111111111111:sub-001:0',
-      'rule:r2:11111111-1111-1111-1111-111111111111:sub-001:0',
+      'rule:r1:11111111-1111-1111-1111-111111111111:sub-001:0:0',
+      'rule:r2:11111111-1111-1111-1111-111111111111:sub-001:0:0',
     ]);
   });
 });
@@ -316,11 +316,12 @@ describe('evaluateRules — 멱등 키 결정성', () => {
     expect(first).toEqual(second);
   });
 
-  it('key format: rule:{ruleId}:{eventId}:{uniqueRef}:{effectIndex}', () => {
+  it('key format: rule:{ruleId}:{eventId}:{uniqueRef}:{depth}:{effectIndex}', () => {
     const rule = makeRule({ id: 'my-rule' });
     const ctx = makeContext({ uniqueRef: 'ref-42' });
     const { events } = evaluateRules([rule], ctx);
-    expect(events[0]?.idempotencyKey).toBe(`rule:my-rule:${EVENT_ID}:ref-42:0`);
+    // 최초 발동은 depth 0 — 재진입 키와 세대를 구분한다 (플레이크 픽스)
+    expect(events[0]?.idempotencyKey).toBe(`rule:my-rule:${EVENT_ID}:ref-42:0:0`);
   });
 });
 
@@ -380,14 +381,14 @@ describe('evaluateRules M4 — 다중 효과 멱등 키', () => {
       id: 'multi',
       effects: [
         { type: 'notify', channel: 'feed', message: 'n' }, // 인덱스 0 — 채점 이벤트 없음
-        { type: 'add_points', points: 10 }, // :1
-        { type: 'add_points', points: 20 }, // :2
+        { type: 'add_points', points: 10 }, // :0:1
+        { type: 'add_points', points: 20 }, // :0:2
       ],
     });
     const { events } = evaluateRules([rule], makeContext());
     expect(events.map((e) => e.idempotencyKey)).toEqual([
-      `rule:multi:${EVENT_ID}:sub-001:1`,
-      `rule:multi:${EVENT_ID}:sub-001:2`,
+      `rule:multi:${EVENT_ID}:sub-001:0:1`,
+      `rule:multi:${EVENT_ID}:sub-001:0:2`,
     ]);
   });
 
@@ -437,7 +438,8 @@ describe('evaluateRules M4 — emit_trigger', () => {
     // 재진입 효과의 키는 재진입 규칙 id 기준 — 부모 키와 충돌 없음
     expect(result.events.map((e) => e.subject.ruleId)).toEqual(['chain-a', 'chain-b']);
     expect(result.events.map((e) => e.pointsDelta)).toEqual([500, 250]);
-    expect(result.events[1]?.idempotencyKey).toBe(`rule:chain-b:${EVENT_ID}:sub-001:0`);
+    // 재진입 발동은 depth 1 — 부모(chain-a, depth 0)와 세대가 구분된다
+    expect(result.events[1]?.idempotencyKey).toBe(`rule:chain-b:${EVENT_ID}:sub-001:1:0`);
     expect(result.suppressed).toEqual([]);
   });
 
