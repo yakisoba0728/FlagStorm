@@ -14,7 +14,9 @@
       "agent_type": "mode-requirements",
       "started_at": "2026-12-10T10:25:38.467Z",
       "parent_mode": "none",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T10:30:14.810Z",
+      "duration_ms": 276343
     },
     {
       "agent_id": "aarch-research-8bd9b2baabd64301",
@@ -36,7 +38,7 @@
     }
   ],
   "total_spawned": 4,
-  "total_completed": 3,
+  "total_completed": 4,
   "total_failed": 0,
-  "last_updated": "2026-12-10T10:28:04.781Z"
+  "last_updated": "2026-12-10T10:30:14.816Z"
 }
