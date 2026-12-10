@@ -1,16 +1,13 @@
 import { defineConfig } from 'vitest/config';
 
-/**
- * FlagStorm server 테스트 설정.
- * - 순수 단위 테스트: test/**/*.test.ts (DB 불필요)
- * - 통합 테스트: test/**/*.integration.test.ts (로컬 Docker postgres: flagstorm-b-pg, 호스트 5434)
- */
 export default defineConfig({
   test: {
-    environment: 'node',
-    include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
-    // 통합 테스트는 컨테이너 기동 대기 시간을 고려한 여유 타임아웃
-    testTimeout: 15_000,
-    hookTimeout: 20_000,
+    include: ['test/**/*.test.ts'],
+    globalSetup: ['test/global-setup.ts'],
+    // 통합 테스트는 하나의 Docker Postgres/Redis를 공유한다 — 파일 간
+    // 공유 상태(유니크 슬러그/이메일/조인 코드) 경합을 피려고 직렬 실행.
+    fileParallelism: false,
+    testTimeout: 30_000,
+    hookTimeout: 180_000,
   },
 });

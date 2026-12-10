@@ -33,73 +33,248 @@ export function normalizeFlag(
 }
 
 /**
- * 정규화된 ReDoS 가드 휴리스틱 (문서화된 단순 규칙):
+ * 정규화된 ReDoS 가드 휴리스틱 (문서화된 보수적 규칙):
  *
  * 1. 패턴 길이 ≤ 200 (초과면 거부 — 복잡잡성 상한, FR-J2).
  * 2. 중첩 수량사 거부: 수량사(`*`, `+`, `?`, `{n,m}`)가 **자체 본문에 수량사를
  *    포함한 그룹**에 바로 적용된 경우 (예: `(a+)+`, `(a*)+b`, `(ab+)*`).
- *    스캐너는 괄호 스택으로 그룹 본문의 수량사 여부를 추적한다.
+ * 3. 모호한 선택지 거부: 수량사가 적용된 그룹의 본문(중첩 그룹 재귀 포함)에
+ *    상위 수준 선택지(`|`)가 2개 이상이고, 선택지 쌍마다 다음 중 하나면 거부:
+ *    - 공통 접두어 > 0 (예: `(a|ab)+` — 같은 위치에서 두 선택지가 모두 매칭)
+ *    - 공통 접미어 > 0 (예: `(abc|xbc)+`)
+ *    - 빈 선택지(ε) 존재 (예: `(a|)+` — 무한 공허 반복 경로)
+ *    상호교환 선택지(`(a|b)+`, `(cat|dog|bird)*`, `(ab|ba)+`)는 허용 —
+ *    위치마다 결정적 매칭이라 지수 백트래킹 위험이 낮다.
  *
- * 한계(의도적): 선택 기반 폭발 패턴(`(a|aa)+$`)이나 문자클래스 내부 수량사는
- * 이 단순 휴리스틱을 통과할 수 있다 — 길이 상한과 invalid-regex 거부(아래)가
- * 1차 방어선이고, 이 휴리스틱은 고전적 중첩 수량사 `(X+)+` 계열을 잡는다.
- * 보수적(과잉 거부)일 수 있으며, 운영자는 패턴을 단순화하면 된다.
+ * 스캐너는 괄호 스택으로 그룹 본문(문자열)과 수량사 여부를 함께 추적하고,
+ * 수량사가 그룹에 적용되는 지점에서 위 규칙 2·3을 평가한다.
+ *
+ * 한계(의도적): 문자클래스 내부 수량사(`([a-z]+)+`)는 중첩으로 보지 않는다.
+ * 이 휴리스틱은 보수적(과잉 거부)일 수 있으며, 운영자는 패턴을 단순화하면
+ * 된다. 길이 상한과 invalid-regex 거부(절대 throw 금지)가 1차 방어선이다.
  */
 const MAX_REGEX_PATTERN_LENGTH = 200;
 
-function hasNestedQuantifiers(pattern: string): boolean {
-  /** 괄호 스택: 각 그룹의 본문에 수량사가 나타났는지 */
-  const bodyHasQuantifier: boolean[] = [];
-  /** 직전에 닫힌 그룹이 수량사 본문을 가졌는지 (수량사가 그룹에 적용될 때 확인) */
-  let lastClosedGroupHadQuantifier = false;
-  let inCharacterClass = false;
+/** 두 문자열이 공통 접두어를 갖는지 (길이 > 0) */
+function sharesCommonPrefix(a: string, b: string): boolean {
+  const len = Math.min(a.length, b.length);
+  for (let k = 0; k < len; k++) {
+    if (a[k] !== b[k]) return false;
+  }
+  return len > 0;
+}
 
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]!;
+/** 두 문자열이 공통 접미어를 갖는지 (길이 > 0) */
+function sharesCommonSuffix(a: string, b: string): boolean {
+  const len = Math.min(a.length, b.length);
+  for (let k = 1; k <= len; k++) {
+    if (a[a.length - k] !== b[b.length - k]) return false;
+  }
+  return len > 0;
+}
+
+/**
+ * 본문에서 상위 수준(괄호 깊이 0) `|`로 선택지를 분리한다.
+ * 중첩 괄호/문자클래스/이스케이프를 무시한다.
+ */
+function splitTopLevelAlternations(body: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let depth = 0;
+  let inClass = false;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
     if (ch === '\\') {
-      i++; // 이스케이프된 문자는 원자(구조 문자 아님)
+      current += body.slice(i, i + 2);
+      i++;
       continue;
     }
-    if (inCharacterClass) {
-      if (ch === ']') inCharacterClass = false;
-      continue; // 클래스 내부의 *+?는 리터럴 — 중첩 판정에 기여하지 않음
+    if (inClass) {
+      current += ch;
+      if (ch === ']') inClass = false;
+      continue;
     }
     if (ch === '[') {
-      inCharacterClass = true;
+      inClass = true;
+      current += ch;
       continue;
     }
     if (ch === '(') {
-      bodyHasQuantifier.push(false);
-      lastClosedGroupHadQuantifier = false;
+      depth++;
+      current += ch;
       continue;
     }
     if (ch === ')') {
-      lastClosedGroupHadQuantifier = bodyHasQuantifier.pop() ?? false;
+      depth = Math.max(0, depth - 1);
+      current += ch;
       continue;
     }
-    if (ch === '*' || ch === '+' || ch === '?') {
-      if (lastClosedGroupHadQuantifier) return true; // (X수량사)수량사 → 중첩
-      if (bodyHasQuantifier.length > 0) {
-        bodyHasQuantifier[bodyHasQuantifier.length - 1] = true;
+    if (ch === '|' && depth === 0) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  parts.push(current);
+  return parts;
+}
+
+/** 본문 내 최상위 그룹 `(...)`의 내부 본문들을 추출한다. */
+function extractGroupBodies(body: string): string[] {
+  const bodies: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inClass = false;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === '(') {
+      if (depth === 0) start = i + 1;
+      depth++;
+      continue;
+    }
+    if (ch === ')' && depth > 0) {
+      depth--;
+      if (depth === 0) bodies.push(body.slice(start, i));
+    }
+  }
+  return bodies;
+}
+
+/**
+ * 양자화 그룹 본문이 모호한 선택지를 갖는지 판정 (가드 규칙 3).
+ * 상위 수준 선택지의 공통 접두어/접미어/ε을 보고, 중첩 그룹 본체는 재귀 검사.
+ */
+function bodyHasAmbiguousAlternation(body: string): boolean {
+  const alternatives = splitTopLevelAlternations(body);
+  if (alternatives.length >= 2) {
+    // 빈 선택지(ε)가 있으면 공허 반복 경로 → 모호
+    if (alternatives.some((alt) => alt.length === 0)) return true;
+    for (let i = 0; i < alternatives.length; i++) {
+      for (let j = i + 1; j < alternatives.length; j++) {
+        if (
+          sharesCommonPrefix(alternatives[i]!, alternatives[j]!) ||
+          sharesCommonSuffix(alternatives[i]!, alternatives[j]!)
+        ) {
+          return true;
+        }
       }
+    }
+  }
+  // 중첩 그룹 내부의 모호한 선택지 (양자화 그룹 안이면 위험)
+  for (const inner of extractGroupBodies(body)) {
+    if (bodyHasAmbiguousAlternation(inner)) return true;
+  }
+  return false;
+}
+
+/**
+ * ReDoS 위험 패턴 판정 (가드 규칙 2·3): 중첩 수량사 또는 양자화 그룹의
+ * 모호한 선택지가 있으면 true (→ validateFlag가 거부).
+ */
+function hasReDoSRisk(pattern: string): boolean {
+  /** 괄호 스택: 그룹 본문(문자열 누적) + 본문 내 수량사 여부 */
+  const stack: Array<{ hasQuantifier: boolean; body: string[] }> = [];
+  /** 직전 원자가 닫힌 그룹인지 (수량사가 그룹에 적용되는지 판정) */
+  let lastClosedGroupHadQuantifier = false;
+  let lastClosedGroupBody: string | undefined;
+  let inCharacterClass = false;
+
+  const appendBody = (s: string): void => {
+    if (stack.length > 0) stack[stack.length - 1]!.body.push(s);
+  };
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+
+    if (ch === '\\') {
+      appendBody(pattern.slice(i, i + 2)); // 이스케이프 시퀀스는 원자
       lastClosedGroupHadQuantifier = false;
+      lastClosedGroupBody = undefined;
+      i++;
       continue;
     }
+
+    if (inCharacterClass) {
+      appendBody(ch);
+      if (ch === ']') inCharacterClass = false;
+      continue; // 클래스 내부의 *+?는 리터럴 — 중첩 판정에 기여하지 않음
+    }
+
+    if (ch === '[') {
+      inCharacterClass = true;
+      appendBody(ch);
+      lastClosedGroupHadQuantifier = false; // 클래스는 새 원자
+      lastClosedGroupBody = undefined;
+      continue;
+    }
+
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, body: [] });
+      appendBody(ch);
+      lastClosedGroupHadQuantifier = false;
+      lastClosedGroupBody = undefined;
+      continue;
+    }
+
+    if (ch === ')') {
+      // 닫는 괄호를 현재 프레임 본문에 먼저 추가한 뒤(pop) 다음에 추출
+      appendBody(ch);
+      const frame = stack.pop();
+      lastClosedGroupHadQuantifier = frame?.hasQuantifier ?? false;
+      lastClosedGroupBody = frame ? frame.body.join('') : undefined;
+      continue;
+    }
+
+    if (ch === '*' || ch === '+' || ch === '?') {
+      appendBody(ch);
+      if (lastClosedGroupHadQuantifier) return true; // 중첩 수량사 (X수량사)X
+      if (lastClosedGroupBody !== undefined && bodyHasAmbiguousAlternation(lastClosedGroupBody)) {
+        return true; // 모호한 선택지 양자화
+      }
+      if (stack.length > 0) stack[stack.length - 1]!.hasQuantifier = true;
+      lastClosedGroupHadQuantifier = false;
+      lastClosedGroupBody = undefined;
+      continue;
+    }
+
     if (ch === '{') {
       // {n}, {n,}, {n,m}, {,m}, {,} 형태만 수량사로 인식 (그 외는 리터럴)
       const quant = /^\{\d*(,\d*)?\}/.exec(pattern.slice(i));
       if (quant) {
+        appendBody(quant[0]);
         if (lastClosedGroupHadQuantifier) return true;
-        if (bodyHasQuantifier.length > 0) {
-          bodyHasQuantifier[bodyHasQuantifier.length - 1] = true;
+        if (lastClosedGroupBody !== undefined && bodyHasAmbiguousAlternation(lastClosedGroupBody)) {
+          return true;
         }
+        if (stack.length > 0) stack[stack.length - 1]!.hasQuantifier = true;
         lastClosedGroupHadQuantifier = false;
+        lastClosedGroupBody = undefined;
         i += quant[0].length - 1;
+      } else {
+        appendBody(ch); // 리터럴 중괄호
+        lastClosedGroupHadQuantifier = false;
+        lastClosedGroupBody = undefined;
       }
       continue;
     }
+
     // 일반 원자 문자
+    appendBody(ch);
     lastClosedGroupHadQuantifier = false;
+    lastClosedGroupBody = undefined;
   }
   return false;
 }
@@ -119,9 +294,10 @@ function hasNestedQuantifiers(pattern: string): boolean {
  * 타입별 동작:
  * - static: `normalizedPayload === normalizeFlag(config.value, norm)`.
  *   value 미설정(잘못된 설정)이면 false.
- * - regex: 길이 ≤ 200 + 중첩 수량사 가드 → `new RegExp(pattern).test(normalizedPayload)`.
- *   잘못된 정규식이면 false (throw 금지). 앵커링은 운영자 패턴 책임
- *   (예: `^flag\{.+\}$`) — test는 부분 일치 semantics.
+ * - regex: 길이 ≤ 200 + ReDoS 가드(중첩 수량사/모호한 선택지) →
+ *   `new RegExp(pattern).test(normalizedPayload)`. 잘못된 정규식이면 false
+ *   (throw 금지). 앵커링은 운영자 패턴 책임 (예: `^flag\{.+\}$`) —
+ *   test는 부분 일치 semantics.
  * - dynamic_hmac: 기대값 = `flag{` + HMAC-SHA256(eventSecret, `${teamSlug}:${challengeSlug}`)
  *   .hex.slice(0,32) + `}` — 정규화 후 대소문자 무시 비교.
  */
@@ -142,9 +318,9 @@ export function validateFlag(
     case 'regex': {
       const pattern = config.pattern;
       if (typeof pattern !== 'string') return false;
-      // ReDoS 가드: 길이 상한 + 중첩 수량사 거부
+      // ReDoS 가드: 길이 상한 + 중첩 수량사/모호한 선택지 거부
       if (pattern.length > MAX_REGEX_PATTERN_LENGTH) return false;
-      if (hasNestedQuantifiers(pattern)) return false;
+      if (hasReDoSRisk(pattern)) return false;
       try {
         const regex = new RegExp(pattern);
         return regex.test(normalizedPayload);
@@ -262,6 +438,8 @@ export interface HintableChallenge {
  */
 export function computeSolveEvents(input: JeopardySolveInput): ScoringEventDraft[] {
   const { event, team, challenge, now } = input;
+  // Jeopardy 풀이는 문제가 전제 — 계약상 nullable이면 채점 이벤트 없음 (throw 금지)
+  if (!challenge) return [];
   const drafts: ScoringEventDraft[] = [];
 
   const subject = {
@@ -336,13 +514,16 @@ export function computeHintPurchaseEvents(
   const hint = challenge.config.hints.find((h) => h.id === hintId);
   if (!hint) return [];
 
+  // -0을 +0으로 정규화 (Object.is 동등성 일관성)
+  const delta = hint.cost === 0 ? 0 : -hint.cost;
+
   return [
     {
       eventId: challenge.eventId,
       teamId,
       type: 'HINT_COST',
       source: 'native',
-      pointsDelta: -hint.cost,
+      pointsDelta: delta,
       idempotencyKey: `hint:${teamId}:${challenge.id}:${hintId}`,
       subject: {
         challengeSlug: challenge.slug,

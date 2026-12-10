@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import type { RuleEffect, ScoringRule } from '@flagstorm/shared';
-import { normalizeFlag } from '../../src/engines/jeopardy.js';
+import { normalizeFlag, validateFlag } from '../../src/engines/jeopardy.js';
 import { evaluateRules } from '../../src/engines/rules.js';
 import type { RuleTriggerContext } from '../../src/engines/types.js';
 
@@ -149,6 +149,77 @@ describe('P3: evaluateRules 멱등 키 결정성', () => {
         }
       }),
       { numRuns: 200 },
+    );
+  });
+});
+
+// ── P5: validateFlag regex 분사 안전성 ─────────────────
+
+/** 랜덤 프래그먼트 조합 정규식 패턴 생성기 (유효/무효 혼합 — 모두 통과해야 함) */
+const patternArb = fc
+  .array(
+    fc.oneof(
+      fc.constantFrom('a', 'b', 'ab', 'abc', 'x', 'y', '0'),
+      fc.constantFrom('*', '+', '?', '{2,3}', '{1,}'),
+      fc.constant('('),
+      fc.constant(')'),
+      fc.constant('|'),
+      fc.constant('['),
+      fc.constant(']'),
+      fc.constant('[a-c]'),
+      fc.constant('^'),
+      fc.constant('$'),
+      fc.constant('\\d'),
+      fc.constant('\\w'),
+      fc.constant('\\.'),
+    ),
+    { minLength: 1, maxLength: 25 },
+  )
+  .map((frags) => frags.join(''));
+
+const payloadArb = fc.stringOf(fc.constantFrom('a', 'b', 'x', 'y', '0', '.', ' '), {
+  maxLength: 12,
+});
+
+describe('P5: validateFlag regex 분사 — 절대 throw하지 않고 시간 제한 내 반환', () => {
+  it('임의 패턴/페이로드에 대해 boolean을 반환하고 250ms 내 완료', () => {
+    fc.assert(
+      fc.property(patternArb, payloadArb, (pattern, payload) => {
+        const start = performance.now();
+        const result = validateFlag(
+          { type: 'regex', pattern },
+          payload,
+          'team-x',
+          'chal-y',
+          'secret',
+        );
+        const elapsed = performance.now() - start;
+        // throw하면 fast-check가 실패로 보고 — 여기 도달하면 "미예외" 입증
+        expect(typeof result).toBe('boolean');
+        // 관대한 상한: ReDoS가 새지 않은 한 실제 가드는 마이크로초 단위 반환
+        expect(elapsed).toBeLessThan(250);
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('긴 페이로드(40자)에서도 시간 제한 내 반환 — 지수 백트래킹 부재', () => {
+    fc.assert(
+      fc.property(patternArb, fc.constantFrom('a', 'b', 'x', 'y', '0'), (pattern, ch) => {
+        const payload = ch.repeat(40);
+        const start = performance.now();
+        const result = validateFlag(
+          { type: 'regex', pattern },
+          payload,
+          'team-x',
+          'chal-y',
+          'secret',
+        );
+        const elapsed = performance.now() - start;
+        expect(typeof result).toBe('boolean');
+        expect(elapsed).toBeLessThan(500);
+      }),
+      { numRuns: 150 },
     );
   });
 });

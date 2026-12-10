@@ -1,0 +1,237 @@
+/**
+ * 팀 API — 생성(자동 슬러그/조인 코드), 조인 코드 참여, 목록, 멤버 (FR-U3).
+ */
+import { randomInt } from 'node:crypto';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import { auditLog, teamMembers, teams, users } from '../db/schema.js';
+import type { Db } from '../db/client.js';
+import type { AppDeps, AppOptions } from '../app.js';
+import { mapTeam } from './mappers.js';
+import { badRequest, findEventBySlug } from './helpers.js';
+import { requireAuth } from './auth.js';
+
+const JOIN_CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+export const JOIN_CODE_LENGTH = 8;
+
+/** 팀 이름 → kebab-case 슬러그 기본값 */
+export function kebabCase(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'team';
+}
+
+/** 이벤트 내 슬러그 중복 시 -2, -3, ... 접미사 부여 */
+export function uniqueTeamSlug(
+  base: string,
+  isTaken: (slug: string) => boolean,
+  maxAttempts = 1000,
+): string {
+  for (let n = 0; n < maxAttempts; n++) {
+    const candidate = n === 0 ? base : `${base}-${n + 1}`;
+    if (!isTaken(candidate)) return candidate;
+  }
+  throw new Error(`could not generate unique slug from "${base}"`);
+}
+
+/** 8자 대문자 영숫자 조인 코드 — rand 주입 가능 (단위 테스트 결정성) */
+export function generateJoinCode(
+  rand: (max: number) => number = (max) => randomInt(max),
+): string {
+  let code = '';
+  for (let i = 0; i < JOIN_CODE_LENGTH; i++) {
+    code += JOIN_CODE_ALPHABET[rand(JOIN_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+/** 중복 회피 재시도 포함 조인 코드 할당 (DB 유니크 검증) */
+export async function createJoinCode(
+  db: Db,
+  generate: () => string = () => generateJoinCode(),
+  maxAttempts = 10,
+): Promise<string> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const code = generate();
+    const existing = await db
+      .select({ id: teams.id })
+      .from(teams)
+      .where(eq(teams.joinCode, code))
+      .limit(1);
+    if (existing.length === 0) return code;
+  }
+  throw new Error('could not generate unique join code');
+}
+
+const createTeamSchema = z.object({
+  name: z.string().min(1).max(100),
+});
+
+const joinTeamSchema = z.object({
+  joinCode: z.string().min(1).max(32).transform((s) => s.trim().toUpperCase()),
+});
+
+/** 팀 생성/조인/목록/멤버 조회 */
+export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAsync {
+  const { db } = deps;
+
+  return async function teamPlugin(app: FastifyInstance) {
+    // POST /api/events/:slug/teams
+    app.post<{ Params: { slug: string } }>(
+      '/events/:slug/teams',
+      { preHandler: requireAuth(app) },
+      async (req, reply) => {
+        const event = await findEventBySlug(db, req.params.slug, app);
+        const user = req.user;
+        if (!user) throw app.httpErrors.unauthorized();
+        const parsed = createTeamSchema.safeParse(req.body);
+        if (!parsed.success) throw badRequest(app, parsed.error);
+        const name = parsed.data.name;
+
+        const existing = await db
+          .select({ slug: teams.slug })
+          .from(teams)
+          .where(eq(teams.eventId, event.id));
+        const taken = new Set(existing.map((r) => r.slug));
+        const slug = uniqueTeamSlug(kebabCase(name), (s) => taken.has(s));
+        const joinCode = await createJoinCode(db);
+
+        let team;
+        try {
+          team = await db.transaction(async (tx) => {
+            const [t] = await tx
+              .insert(teams)
+              .values({
+                eventId: event.id,
+                slug,
+                name,
+                joinCode,
+                createdBy: user.id,
+              })
+              .returning();
+            await tx.insert(teamMembers).values({
+              teamId: t.id,
+              userId: user.id,
+              role: 'captain',
+            });
+            return t;
+          });
+        } catch (err) {
+          if ((err as { code?: string }).code === '23505') {
+            throw app.httpErrors.conflict(
+              'Team slug or join code conflict — retry the request',
+            );
+          }
+          throw err;
+        }
+
+        await db.insert(auditLog).values({
+          eventId: event.id,
+          actor: { type: 'user', id: user.id, name: user.displayName },
+          action: 'team.created',
+          after: { teamId: team.id, slug: team.slug, name: team.name },
+        });
+        return reply.code(201).send(mapTeam(team, 1));
+      },
+    );
+
+    // POST /api/events/:slug/teams/join
+    app.post<{ Params: { slug: string } }>(
+      '/events/:slug/teams/join',
+      { preHandler: requireAuth(app) },
+      async (req, reply) => {
+        const event = await findEventBySlug(db, req.params.slug, app);
+        const user = req.user;
+        if (!user) throw app.httpErrors.unauthorized();
+        const parsed = joinTeamSchema.safeParse(req.body);
+        if (!parsed.success) throw badRequest(app, parsed.error);
+        const code = parsed.data.joinCode;
+
+        const team = await db.query.teams.findFirst({
+          where: and(eq(teams.joinCode, code), eq(teams.eventId, event.id)),
+        });
+        if (!team) {
+          throw app.httpErrors.notFound(`Join code not found in event "${event.slug}"`);
+        }
+        const existingMember = await db.query.teamMembers.findFirst({
+          where: and(eq(teamMembers.teamId, team.id), eq(teamMembers.userId, user.id)),
+        });
+        if (existingMember) {
+          throw app.httpErrors.conflict('Already a member of this team');
+        }
+        const [member] = await db
+          .insert(teamMembers)
+          .values({ teamId: team.id, userId: user.id, role: 'member' })
+          .returning();
+
+        await db.insert(auditLog).values({
+          eventId: event.id,
+          actor: { type: 'user', id: user.id, name: user.displayName },
+          action: 'team.joined',
+          after: { teamId: team.id, userId: member.userId, role: member.role },
+        });
+        return reply.code(201).send({
+          team: mapTeam(team),
+          member: {
+            userId: member.userId,
+            role: member.role,
+            joinedAt: member.joinedAt.toISOString(),
+          },
+        });
+      },
+    );
+
+    // GET /api/events/:slug/teams — memberCount 포함
+    app.get<{ Params: { slug: string } }>(
+      '/events/:slug/teams',
+      { preHandler: requireAuth(app) },
+      async (req) => {
+        const event = await findEventBySlug(db, req.params.slug, app);
+        const rows = await db
+          .select({
+            team: teams,
+            memberCount: sql<number>`(SELECT COUNT(*)::int FROM team_members tm WHERE tm.team_id = ${teams.id})`,
+          })
+          .from(teams)
+          .where(eq(teams.eventId, event.id))
+          .orderBy(asc(teams.createdAt));
+        return { teams: rows.map((r) => mapTeam(r.team, r.memberCount)) };
+      },
+    );
+
+    // GET /api/events/:slug/teams/:teamId/members
+    app.get<{ Params: { slug: string; teamId: string } }>(
+      '/events/:slug/teams/:teamId/members',
+      { preHandler: requireAuth(app) },
+      async (req) => {
+        const event = await findEventBySlug(db, req.params.slug, app);
+        const team = await db.query.teams.findFirst({
+          where: and(eq(teams.id, req.params.teamId), eq(teams.eventId, event.id)),
+        });
+        if (!team) {
+          throw app.httpErrors.notFound('Team not found in this event');
+        }
+        const rows = await db
+          .select({ member: teamMembers, user: users })
+          .from(teamMembers)
+          .innerJoin(users, eq(teamMembers.userId, users.id))
+          .where(eq(teamMembers.teamId, team.id))
+          .orderBy(asc(teamMembers.joinedAt));
+        return {
+          members: rows.map((r) => ({
+            user: {
+              id: r.user.id,
+              displayName: r.user.displayName,
+              email: r.user.email,
+            },
+            role: r.member.role,
+            joinedAt: r.member.joinedAt.toISOString(),
+          })),
+        };
+      },
+    );
+  };
+}

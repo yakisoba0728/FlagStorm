@@ -1,0 +1,18 @@
+{
+  "agents": [
+    {
+      "agent_id": "astream-c-realtime-d63c3cc74c44ee06",
+      "agent_type": "stream-c-realtime",
+      "started_at": "2026-12-10T10:48:58.742Z",
+      "parent_mode": "none",
+      "status": "running",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    }
+  ],
+  "total_spawned": 1,
+  "total_completed": 1,
+  "total_failed": 0,
+  "last_updated": "2026-12-10T10:48:58.850Z"
+}

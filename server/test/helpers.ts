@@ -1,0 +1,203 @@
+/**
+ * Stream A 통합 테스트 헬퍼 — 실제 Postgres/Redis + fake 엔진 조립.
+ */
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { Redis } from 'ioredis';
+import type { Event, RegisterRequest, Team } from '@flagstorm/shared';
+import { buildApp, type AppOptions, type LedgerStoreLike } from '../src/app.js';
+import { createDb, type Db } from '../src/db/client.js';
+import { LedgerStore } from '../src/ledger/store.js';
+import { mapScoringEvent } from '../src/api/mappers.js';
+import {
+  FakeJeopardyEngine,
+  FakeLeaderboard,
+  FakePublisher,
+  createFakeRulesEvaluator,
+  type FakeRuleEvent,
+} from './fakes.js';
+import { TEST_DATABASE_URL, TEST_REDIS_URL } from './infra.js';
+
+export interface TestContext {
+  app: FastifyInstance;
+  db: Db;
+  redis: Redis;
+  /** 실제 LedgerStore(DB 영속) + 행→공유엔티티 어댑터 — 프로덕션과 동일 경로 */
+  ledger: LedgerStoreLike;
+  jeopardy: FakeJeopardyEngine;
+  rules: ReturnType<typeof createFakeRulesEvaluator>;
+  publisher: FakePublisher;
+  leaderboard: FakeLeaderboard;
+  close: () => Promise<void>;
+}
+
+export interface BuildTestAppOptions {
+  appOptions?: Partial<AppOptions>;
+  ruleEvents?: FakeRuleEvent[];
+}
+
+/** 실제 인프라(db/redis) + fake 엔진으로 buildApp 조립 */
+export async function buildTestApp(
+  options: BuildTestAppOptions = {},
+): Promise<TestContext> {
+  const db = createDb(TEST_DATABASE_URL);
+  const redis = new Redis(TEST_REDIS_URL, { maxRetriesPerRequest: 3 });
+  // 원장은 실제 LedgerStore 사용 (scoring_events DB 영속 — teamTotal 합산이
+  // 프로덕션과 동일하게 동작). FakeLedger는 순수 단위 테스트용으로 fakes.ts에 있다.
+  const ledgerStore = new LedgerStore(db);
+  const ledger: LedgerStoreLike = {
+    append: async (drafts) =>
+      (await ledgerStore.append(drafts)).map(mapScoringEvent),
+  };
+  const jeopardy = new FakeJeopardyEngine();
+  const rules = createFakeRulesEvaluator(options.ruleEvents);
+  const publisher = new FakePublisher();
+  const leaderboard = new FakeLeaderboard();
+  const app = buildApp(
+    {
+      db,
+      redis,
+      ledger,
+      jeopardyEngine: jeopardy,
+      rulesEvaluator: rules,
+      publisher,
+      leaderboard,
+    },
+    {
+      sessionSecret: 'test-session-secret-0123456789',
+      eventFlagSecret: 'test-event-flag-secret-123456',
+      logLevel: 'silent',
+      ...options.appOptions,
+    },
+  );
+  await app.ready();
+  return {
+    app,
+    db,
+    redis,
+    ledger,
+    jeopardy,
+    rules,
+    publisher,
+    leaderboard,
+    close: async () => {
+      await app.close();
+      redis.disconnect();
+      await db.$client.end();
+    },
+  };
+}
+
+export interface TestUser {
+  id: string;
+  email: string;
+  password: string;
+  token: string;
+  /** Bearer 인증 헤더 */
+  headers: Record<string, string>;
+}
+
+/** 랜덤 사용자 등록 (등록 응답의 토큰을 Bearer 헤더로 반환) */
+export async function registerUser(
+  app: FastifyInstance,
+  overrides: Partial<RegisterRequest> = {},
+): Promise<TestUser> {
+  const password = 'Password123!';
+  const email = `user-${randomUUID().slice(0, 8)}@test.flagstorm`;
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/auth/register',
+    payload: {
+      email,
+      password,
+      displayName: 'Test User',
+      ...overrides,
+    },
+  });
+  if (res.statusCode !== 201) {
+    throw new Error(`register failed: ${res.statusCode} ${res.body}`);
+  }
+  const body = res.json() as { user: { id: string; email: string }; token: string };
+  return {
+    id: body.user.id,
+    email: body.user.email,
+    password,
+    token: body.token,
+    headers: { authorization: `Bearer ${body.token}` },
+  };
+}
+
+/** 이벤트를 생성하고 상태 머신을 통해 live로 전이시킨다 (draft→published→live) */
+export async function createLiveEvent(
+  app: FastifyInstance,
+  headers: Record<string, string>,
+  slug: string,
+  config?: Record<string, unknown>,
+): Promise<Event> {
+  const create = await app.inject({
+    method: 'POST',
+    url: '/api/events',
+    headers,
+    payload: {
+      slug,
+      name: `Event ${slug}`,
+      modes: ['jeopardy'],
+      ...(config ? { config } : {}),
+    },
+  });
+  if (create.statusCode !== 201) {
+    throw new Error(`create event failed: ${create.statusCode} ${create.body}`);
+  }
+  for (const status of ['published', 'live']) {
+    const patch = await app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}`,
+      headers,
+      payload: { status },
+    });
+    if (patch.statusCode !== 200) {
+      throw new Error(
+        `transition to ${status} failed: ${patch.statusCode} ${patch.body}`,
+      );
+    }
+  }
+  return create.json() as Event;
+}
+
+/** 이벤트에 팀을 생성한다 (생성자가 captain) */
+export async function createTeam(
+  app: FastifyInstance,
+  headers: Record<string, string>,
+  eventSlug: string,
+  name: string,
+): Promise<Team> {
+  const res = await app.inject({
+    method: 'POST',
+    url: `/api/events/${eventSlug}/teams`,
+    headers,
+    payload: { name },
+  });
+  if (res.statusCode !== 201) {
+    throw new Error(`create team failed: ${res.statusCode} ${res.body}`);
+  }
+  return res.json() as Team;
+}
+
+/** 이벤트에 문제를 생성한다 */
+export async function createChallenge(
+  app: FastifyInstance,
+  headers: Record<string, string>,
+  eventSlug: string,
+  payload: Record<string, unknown>,
+) {
+  const res = await app.inject({
+    method: 'POST',
+    url: `/api/events/${eventSlug}/challenges`,
+    headers,
+    payload,
+  });
+  if (res.statusCode !== 201) {
+    throw new Error(`create challenge failed: ${res.statusCode} ${res.body}`);
+  }
+  return res.json();
+}

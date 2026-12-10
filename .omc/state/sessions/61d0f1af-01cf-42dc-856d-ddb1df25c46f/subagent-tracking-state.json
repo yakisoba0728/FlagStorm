@@ -39,41 +39,82 @@
     {
       "agent_id": "astream-a-server-core-6fae795e800d4923",
       "agent_type": "stream-a-server-core",
-      "started_at": "2026-12-10T10:31:41.391Z",
+      "started_at": "2026-12-10T10:57:43.987Z",
       "parent_mode": "autopilot",
       "status": "running"
     },
     {
       "agent_id": "astream-b-scoring-25e68c81e56c24f2",
       "agent_type": "stream-b-scoring",
-      "started_at": "2026-12-10T10:31:49.856Z",
+      "started_at": "2026-12-10T10:46:09.877Z",
       "parent_mode": "autopilot",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T10:50:04.634Z",
+      "duration_ms": 234757
     },
     {
       "agent_id": "astream-c-realtime-d63c3cc74c44ee06",
       "agent_type": "stream-c-realtime",
-      "started_at": "2026-12-10T10:31:58.790Z",
+      "started_at": "2026-12-10T10:40:49.344Z",
       "parent_mode": "autopilot",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T10:50:59.451Z",
+      "duration_ms": 610107
     },
     {
       "agent_id": "astream-d-web-8b37ee894c062d17",
       "agent_type": "stream-d-web",
       "started_at": "2026-12-10T10:32:07.609Z",
       "parent_mode": "autopilot",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T10:41:29.159Z",
+      "duration_ms": 561550,
+      "output_summary": "Marked as stale during unmatched stop reconciliation - exceeded timeout"
     },
     {
       "agent_id": "astream-e-ad-koth-engines-cb41760fb40aa455",
       "agent_type": "stream-e-ad-koth-engines",
       "started_at": "2026-12-10T10:35:59.811Z",
       "parent_mode": "autopilot",
-      "status": "running"
+      "status": "completed",
+      "completed_at": "2026-12-10T10:45:03.116Z",
+      "duration_ms": 543305,
+      "output_summary": "Marked as stale during unmatched stop reconciliation - exceeded timeout"
+    },
+    {
+      "agent_id": "a56c636d42971e04d",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T10:39:42.736Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T10:39:42.736Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "astream-f-providers-workers-3a3eb51bd540f7eb",
+      "agent_type": "stream-f-providers-workers",
+      "started_at": "2026-12-10T10:41:58.309Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T10:49:27.154Z",
+      "duration_ms": 448845
+    },
+    {
+      "agent_id": "a3594e33be60cb54f",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T10:43:44.330Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T10:43:44.330Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
     }
   ],
-  "total_spawned": 9,
-  "total_completed": 4,
-  "total_failed": 0,
-  "last_updated": "2026-12-10T10:35:59.919Z"
+  "total_spawned": 13,
+  "total_completed": 14,
+  "total_failed": 5,
+  "last_updated": "2026-12-10T10:57:44.094Z"
 }

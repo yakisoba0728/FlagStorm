@@ -1,0 +1,294 @@
+/**
+ * DockerProvider 단위 테스트 — 가짜 DockerClientLike 사용 (실제 Docker 불필요).
+ * 검증: 컨테이너 설정(레이블/쿼터/포트/캐핑), 헬스체크 매핑, 오류 경로, 멱등 destroy.
+ */
+import { describe, expect, it, vi } from 'vitest';
+import {
+  DockerProvider,
+  LABEL_EVENT,
+  LABEL_INSTANCE,
+  LABEL_KIND,
+  LABEL_TEAM,
+  type DockerClientLike,
+  type DockerContainerLike,
+  type DockerInspectLike,
+  type DockerListEntryLike,
+} from '../../src/providers/docker.js';
+import type { InstanceSpec } from '../../src/providers/types.js';
+
+// ── 피그 클라이언트 ─────────────────────────
+
+class FakeContainer implements DockerContainerLike {
+  id: string;
+  inspectState = 'running';
+  healthStatus: string | undefined;
+  hostPort = '32768';
+  started = 0;
+  stopped = 0;
+  restarted = 0;
+  removed = 0;
+
+  constructor(id: string) {
+    this.id = id;
+  }
+
+  async inspect(): Promise<DockerInspectLike> {
+    return {
+      Id: this.id,
+      State: {
+        Status: this.inspectState,
+        ...(this.healthStatus ? { Health: { Status: this.healthStatus } } : {}),
+      },
+      NetworkSettings: {
+        Ports: { '8080/tcp': [{ HostPort: this.hostPort }] },
+      },
+    };
+  }
+
+  async start() {
+    this.started++;
+    this.inspectState = 'running';
+    return {};
+  }
+  async stop() {
+    this.stopped++;
+    this.inspectState = 'exited';
+    return {};
+  }
+  async restart() {
+    this.restarted++;
+    return {};
+  }
+  async remove() {
+    this.removed++;
+    return {};
+  }
+}
+
+class FakeDockerClient implements DockerClientLike {
+  containers = new Map<string, FakeContainer>();
+  createdConfigs: Array<Record<string, unknown>> = [];
+  failCreateWith: Error | null = null;
+  private seq = 0;
+
+  async createContainer(opts: Record<string, unknown>) {
+    if (this.failCreateWith) throw this.failCreateWith;
+    const id = `fakecid${++this.seq}`;
+    const container = new FakeContainer(id);
+    // 실제 docker와 동일하게: remove는 컨테이너를 조회 대상에서 제거한다
+    container.remove = async () => {
+      container.removed++;
+      this.containers.delete(id);
+      return {};
+    };
+    this.containers.set(id, container);
+    this.createdConfigs.push(opts);
+    return Object.assign(container, { Id: id });
+  }
+
+  getContainer(id: string): DockerContainerLike {
+    const c = this.containers.get(id);
+    if (!c) throw new Error(`No such container: ${id}`);
+    return c;
+  }
+
+  async listContainers(_opts?: Record<string, unknown>): Promise<DockerListEntryLike[]> {
+    return [...this.containers.entries()].map(([id, c]) => ({
+      Id: id,
+      State: c.inspectState,
+    }));
+  }
+}
+
+const SPEC: InstanceSpec = {
+  eventId: 'ev-1',
+  teamId: 'team-1',
+  kind: 'ad_service',
+  name: 'web',
+  image: 'flagstorm/web:latest',
+  command: 'node server.js',
+  ports: [{ internal: 8080, protocol: 'http' }, { internal: 80, protocol: 'tcp' }],
+  healthcheck: { type: 'http', path: '/health', expectStatus: 200 },
+  resources: { cpu: '0.5', memoryMb: 256 },
+  env: { FLAGSTORM_TEAM: 'team-1' },
+  refId: 'svc-1',
+};
+
+function makeProvider(client: FakeDockerClient, probe?: ReturnType<typeof vi.fn>) {
+  return new DockerProvider({
+    docker: client,
+    ...(probe ? { probe: probe as never } : {}),
+  });
+}
+
+describe('DockerProvider.createInstance', () => {
+  it('레이블/재시작 정책/최소 권한/쿼터/동적 포트를 설정한다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const handle = await provider.createInstance(SPEC);
+
+    expect(handle.status).toBe('running');
+    expect(handle.endpoint).toBe('localhost:32768');
+
+    const config = client.createdConfigs[0]! as {
+      Image: string;
+      Cmd: string[];
+      Env: string[];
+      Labels: Record<string, string>;
+      ExposedPorts: Record<string, unknown>;
+      HostConfig: {
+        RestartPolicy: { Name: string };
+        CapDrop: string[];
+        CapAdd?: string[];
+        Privileged: boolean;
+        ReadonlyRootfs: boolean;
+        Memory?: number;
+        MemorySwap?: number;
+        CpuShares?: number;
+        PortBindings: Record<string, Array<{ HostPort: string }>>;
+      };
+    };
+    expect(config.Image).toBe('flagstorm/web:latest');
+    expect(config.Cmd).toEqual(['sh', '-c', 'node server.js']);
+    expect(config.Env).toContain('FLAGSTORM_TEAM=team-1');
+    expect(config.Labels[LABEL_EVENT]).toBe('ev-1');
+    expect(config.Labels[LABEL_TEAM]).toBe('team-1');
+    expect(config.Labels[LABEL_KIND]).toBe('ad_service');
+    expect(config.Labels[LABEL_INSTANCE]).toBe('web');
+    // 동적 호스트 포트 (docker 자동 할당)
+    expect(config.HostConfig.PortBindings['8080/tcp']).toEqual([{ HostPort: '' }]);
+    expect(config.ExposedPorts).toHaveProperty('8080/tcp');
+    expect(config.ExposedPorts).toHaveProperty('80/tcp');
+    // 재시작 정책 + 최소 권한
+    expect(config.HostConfig.RestartPolicy.Name).toBe('unless-stopped');
+    expect(config.HostConfig.CapDrop).toEqual(['ALL']);
+    expect(config.HostConfig.Privileged).toBe(false);
+    expect(config.HostConfig.ReadonlyRootfs).toBe(true);
+    // 포트 <1024 → NET_BIND_SERVICE
+    expect(config.HostConfig.CapAdd).toContain('NET_BIND_SERVICE');
+    // 리소스 쿼터: memoryMb 256 → 256*1024*1024, cpu '0.5' → 512 shares
+    expect(config.HostConfig.Memory).toBe(256 * 1024 * 1024);
+    expect(config.HostConfig.MemorySwap).toBe(256 * 1024 * 1024);
+    expect(config.HostConfig.CpuShares).toBe(512);
+  });
+
+  it('이미지 미지정 시 기본 이미지를 사용한다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    await provider.createInstance({ ...SPEC, image: undefined });
+    const config = client.createdConfigs[0] as { Image: string };
+    expect(config.Image).toBe('flagstorm/challenge:latest');
+  });
+
+  it('생성 실패 시 원시 오류 대신 error 상태 핸들을 반환한다 (던지지 않음)', async () => {
+    const client = new FakeDockerClient();
+    client.failCreateWith = new Error('image pull failed');
+    const provider = makeProvider(client);
+    const handle = await provider.createInstance(SPEC);
+    expect(handle.status).toBe('error');
+    expect(handle.error).toContain('image pull failed');
+  });
+});
+
+describe('DockerProvider.healthCheck', () => {
+  it('이미지 내장 헬스체크(healthy)를 우선 사용한다', async () => {
+    const client = new FakeDockerClient();
+    const probe = vi.fn().mockResolvedValue({ ok: false });
+    const provider = makeProvider(client, probe);
+    const handle = await provider.createInstance(SPEC);
+    client.containers.get(handle.id)!.healthStatus = 'healthy';
+
+    const result = await provider.healthCheck(handle.id);
+    expect(result.ok).toBe(true);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('내장 헬스체크가 없으면 수동 프로브로 매핑된 호스트:포트 엔드포인트를 검사한다', async () => {
+    const client = new FakeDockerClient();
+    const probe = vi.fn().mockResolvedValue({ ok: true, status: 200, body: 'ok' });
+    const provider = makeProvider(client, probe);
+    const handle = await provider.createInstance(SPEC);
+
+    const result = await provider.healthCheck(handle.id);
+    expect(result.ok).toBe(true);
+    expect(probe).toHaveBeenCalledWith('localhost:32768', SPEC.healthcheck);
+  });
+
+  it('컨테이너 조회 실패는 예외 대신 {ok:false}를 반환한다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const result = await provider.healthCheck('missing-id');
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe('DockerProvider.lifecycle', () => {
+  it('restartInstance는 컨테이너를 재시작하고 running 핸들을 반환한다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const handle = await provider.createInstance(SPEC);
+    const container = client.containers.get(handle.id)!;
+
+    const restarted = await provider.restartInstance(handle.id);
+    expect(container.restarted).toBe(1);
+    expect(restarted.status).toBe('running');
+    expect(restarted.id).toBe(handle.id);
+  });
+
+  it('stopInstance는 컨테이너를 정지하고 stopped 핸들을 반환한다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const handle = await provider.createInstance(SPEC);
+    const container = client.containers.get(handle.id)!;
+
+    const stopped = await provider.stopInstance!(handle.id);
+    expect(container.stopped).toBe(1);
+    expect(stopped.status).toBe('stopped');
+  });
+
+  it('destroyInstance는 force remove하고 멱등이다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const handle = await provider.createInstance(SPEC);
+    const container = client.containers.get(handle.id)!;
+
+    await provider.destroyInstance(handle.id);
+    expect(container.removed).toBe(1);
+    await expect(provider.getInstance(handle.id)).resolves.toBeNull();
+    // 없는 id도 정상 종료 (No such container → 멱등)
+    await expect(provider.destroyInstance('gone-id')).resolves.toBeUndefined();
+  });
+
+  it('touchInstance는 lastAccessedAt을 갱신한다', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new FakeDockerClient();
+      const provider = makeProvider(client);
+      const handle = await provider.createInstance(SPEC);
+      const before = handle.lastAccessedAt;
+      vi.setSystemTime(new Date(Date.now() + 60_000));
+      await provider.touchInstance(handle.id);
+      expect(handle.lastAccessedAt.getTime()).toBeGreaterThan(before.getTime());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('listInstances는 eventId/kind/status 필터로 핸들을 걸러낸다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    await provider.createInstance({ ...SPEC, eventId: 'ev-a', teamId: 'team-a' });
+    await provider.createInstance({ ...SPEC, eventId: 'ev-b', teamId: 'team-b', kind: 'range' });
+
+    const evA = await provider.listInstances({ eventId: 'ev-a' });
+    expect(evA).toHaveLength(1);
+    expect(evA[0]!.spec.eventId).toBe('ev-a');
+
+    const running = await provider.listInstances({ status: ['running'] });
+    expect(running).toHaveLength(2);
+
+    const kinds = await provider.listInstances({ kind: 'range' });
+    expect(kinds).toHaveLength(1);
+    expect(kinds[0]!.spec.kind).toBe('range');
+  });
+});

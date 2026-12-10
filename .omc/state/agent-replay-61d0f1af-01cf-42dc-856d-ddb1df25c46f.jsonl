@@ -11,3 +11,17 @@
 {"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_start","parent_mode":"autopilot"}
 {"t":0,"agent":"astream","agent_type":"stream-d-web","event":"agent_start","parent_mode":"autopilot"}
 {"t":0,"agent":"astream","agent_type":"stream-e-ad-koth-engines","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"a56c636","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_stop","success":true,"duration_ms":530249}
+{"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"astream","agent_type":"stream-d-web","event":"agent_stop","success":true,"duration_ms":561550}
+{"t":0,"agent":"astream","agent_type":"stream-f-providers-workers","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"a3594e3","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"astream","agent_type":"stream-e-ad-koth-engines","event":"agent_stop","success":true,"duration_ms":543305}
+{"t":0,"agent":"astream","agent_type":"stream-b-scoring","event":"agent_stop","success":true,"duration_ms":859789}
+{"t":0,"agent":"astream","agent_type":"stream-b-scoring","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"astream","agent_type":"stream-f-providers-workers","event":"agent_stop","success":true,"duration_ms":448845}
+{"t":0,"agent":"astream","agent_type":"stream-b-scoring","event":"agent_stop","success":true,"duration_ms":234757}
+{"t":0,"agent":"astream","agent_type":"stream-c-realtime","event":"agent_stop","success":true,"duration_ms":610107}
+{"t":0,"agent":"astream","agent_type":"stream-a-server-core","event":"agent_stop","success":true,"duration_ms":1562372}
+{"t":0,"agent":"astream","agent_type":"stream-a-server-core","event":"agent_start","parent_mode":"autopilot"}

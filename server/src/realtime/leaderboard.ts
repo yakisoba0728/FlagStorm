@@ -19,8 +19,14 @@ import type { LeaderboardService } from './types.js';
 
 /** 리더보드 서비스 추가 메서드 — WS/API 계층이 slug→id 해석에 사용 (계약 확장, 하위 호환) */
 export interface LeaderboardExtras {
-  /** 이벤트 slug → {id, slug}. 없으면 null */
-  resolveEvent(eventSlug: string): Promise<{ id: string; slug: string } | null>;
+  /**
+   * 이벤트 slug → {id, slug, submissionsPerMin?}. 없으면 null.
+   * submissionsPerMin은 이벤트 config의 rateLimits.submissionsPerMinPerTeam
+   * (WS submit 레이트 리밋용) — 없으면 undefined.
+   */
+  resolveEvent(
+    eventSlug: string,
+  ): Promise<{ id: string; slug: string; submissionsPerMin?: number } | null>;
   /** 이벤트 내 문제 슬러그 존재 여부 (WS submit 검증용) */
   challengeExists(eventId: string, challengeSlug: string): Promise<boolean>;
 }
@@ -204,12 +210,18 @@ export function createLeaderboardService(redis: Redis, db: NodePgDatabase): Lead
 
     async resolveEvent(eventSlug) {
       const rows = await db
-        .select({ id: events.id, slug: events.slug })
+        .select({ id: events.id, slug: events.slug, config: events.config })
         .from(events)
         .where(eq(events.slug, eventSlug))
         .limit(1);
       const ev = rows[0];
-      return ev ? { id: ev.id, slug: ev.slug } : null;
+      if (!ev) return null;
+      // events.config(jsonb) → rateLimits.submissionsPerMinPerTeam 추출
+      const cfg = ev.config as { rateLimits?: { submissionsPerMinPerTeam?: unknown } } | null;
+      const raw = cfg?.rateLimits?.submissionsPerMinPerTeam;
+      const submissionsPerMin =
+        typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
+      return { id: ev.id, slug: ev.slug, submissionsPerMin };
     },
 
     async challengeExists(eventId, challengeSlug) {

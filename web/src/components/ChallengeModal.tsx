@@ -45,7 +45,7 @@ export function ChallengeModal({ eventSlug, challenge, onClose, onSolved }: Chal
         payload,
       });
       if (res.submission.result === 'correct') {
-        const points = res.pointsAwarded || challenge.points;
+        const points = res.submission.pointsAwarded ?? challenge.points;
         setResult({
           kind: 'success',
           message: res.firstBlood

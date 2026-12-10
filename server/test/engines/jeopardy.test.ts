@@ -126,6 +126,40 @@ describe('validateFlag — regex', () => {
     expect(validateFlag(config, 'aaaab', 't', 'c', 's')).toBe(false);
   });
 
+  it('rejects (a+)+b style nested quantifier with trailing atom', () => {
+    expect(validateFlag({ type: 'regex', pattern: '^(a+)+b$' }, 'aaab', 't', 'c', 's')).toBe(false);
+  });
+
+  it('rejects ambiguous alternation: (x|x|y)*z style (identical choices)', () => {
+    // 동일 선택지 'x' 반복 — 지수 백트래킹 위험
+    expect(validateFlag({ type: 'regex', pattern: '^(x|x|y)*z$' }, 'xyz', 't', 'c', 's')).toBe(false);
+  });
+
+  it('rejects common-prefix alternation: (a|ab)+ style', () => {
+    expect(validateFlag({ type: 'regex', pattern: '^(a|ab)+$' }, 'aab', 't', 'c', 's')).toBe(false);
+  });
+
+  it('rejects epsilon-choice alternation: (a|)+ style', () => {
+    // 빈 선택지 → 공허 반복 경로
+    expect(validateFlag({ type: 'regex', pattern: '^(a|)+$' }, 'aaa', 't', 'c', 's')).toBe(false);
+  });
+
+  it('accepts disjoint alternations (safe patterns pass the guard)', () => {
+    // (a|b)+ — 선택지 간 공통 접두어/접미어 없음 → 가드 통과
+    expect(validateFlag({ type: 'regex', pattern: '^(a|b)+$' }, 'abab', 't', 'c', 's')).toBe(true);
+    expect(validateFlag({ type: 'regex', pattern: '^(a|b)+$' }, 'abc', 't', 'c', 's')).toBe(false);
+    expect(validateFlag({ type: 'regex', pattern: '^(cat|dog|bird)*$' }, 'catdogbird', 't', 'c', 's')).toBe(true);
+    expect(validateFlag({ type: 'regex', pattern: '^(ab|ba)+$' }, 'abba', 't', 'c', 's')).toBe(true);
+  });
+
+  it('classic ReDoS patterns return fast (guard rejects before regex test)', () => {
+    // 가드 없으면 긴 비매칭 입력에서 지수 백트래킹 — 가드 있으면 O(1) 거부
+    const start = performance.now();
+    expect(validateFlag({ type: 'regex', pattern: '^(a+)+$' }, 'a'.repeat(40) + '!', 't', 'c', 's')).toBe(false);
+    expect(validateFlag({ type: 'regex', pattern: '^(a|ab)+$' }, 'a'.repeat(40), 't', 'c', 's')).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
   it('accepts non-nested quantified group', () => {
     const config = { type: 'regex' as const, pattern: '^(ab)+$' };
     expect(validateFlag(config, 'abab', 't', 'c', 's')).toBe(true);
@@ -139,10 +173,16 @@ describe('validateFlag — regex', () => {
   });
 
   it('rejects pattern longer than 200 chars (ReDoS guard)', () => {
+    // 201자 패턴: 매칭 가능한 페이로드여도 길이 가드에 거부됨
     const longPattern = 'a'.repeat(201);
-    expect(validateFlag({ type: 'regex', pattern: longPattern }, 'a', 't', 'c', 's')).toBe(false);
+    expect(
+      validateFlag({ type: 'regex', pattern: longPattern }, 'a'.repeat(201), 't', 'c', 's'),
+    ).toBe(false);
+    // 200자 패턴: 가드 통과 + 정상 매칭
     const okPattern = 'a'.repeat(200);
-    expect(validateFlag({ type: 'regex', pattern: okPattern }, 'a', 't', 'c', 's')).toBe(true);
+    expect(
+      validateFlag({ type: 'regex', pattern: okPattern }, 'a'.repeat(200), 't', 'c', 's'),
+    ).toBe(true);
   });
 
   it('missing pattern → false', () => {
@@ -234,8 +274,8 @@ describe('computeDecayedPoints', () => {
     };
     // 45분 경과 → 1완전 인터벌 → 15 감점 → 85
     expect(computeDecayedPoints(challenge, publishedAt, new Date('2026-01-01T00:45:00Z'))).toBe(85);
-    // 90분 → 2인터벌 → 30 감점 → 70
-    expect(computeDecayedPoints(challenge, publishedAt, new Date('2026-01-01T01:30:00Z'))).toBe(70);
+    // 90분 → 3완전 인터벌 → 45 감점 → 55
+    expect(computeDecayedPoints(challenge, publishedAt, new Date('2026-01-01T01:30:00Z'))).toBe(55);
   });
 
   it('step: never below 10% floor', () => {

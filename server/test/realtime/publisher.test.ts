@@ -27,9 +27,19 @@ describe.skipIf(!redisUp)('redis-publisher (integration)', () => {
     sub?.disconnect();
   });
 
-  /** 구독 후 다음 메시지를 기다린다 (구독 ack 이후 도착한 메시지만) */
-  function nextMessage(channel: string, timeoutMs = 3000): Promise<Record<string, unknown>> {
-    return new Promise((resolve, reject) => {
+  /**
+   * 채널 구독(서버 ack 대기) 후 다음 메시지를 기다린다.
+   * ack 대기 없이 publish하면 SUBSCRIBE/PUBLISH 경합으로 메시지가 유실될 수 있다.
+   *
+   * 주의: 객체로 감싸 반환한다 — Promise를 직접 반환하면 async 함수의
+   * thenable 채택(flattening) 때문에 호출자의 await가 메시지 도착 전까지
+   * 해석되지 않아 publish가 실행되지 않는다.
+   */
+  async function subscribeAndWait(
+    channel: string,
+    timeoutMs = 3000,
+  ): Promise<{ received: Promise<Record<string, unknown>> }> {
+    const received = new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`timeout waiting ${channel}`)), timeoutMs);
       const handler = (_ch: string, message: string) => {
         if (_ch !== channel) return;
@@ -42,12 +52,9 @@ describe.skipIf(!redisUp)('redis-publisher (integration)', () => {
         }
       };
       sub.on('message', handler);
-      void sub.subscribe(channel).then(() => undefined, (err: unknown) => {
-        clearTimeout(timer);
-        sub.off('message', handler);
-        reject(err);
-      });
     });
+    await sub.subscribe(channel); // 서버 ack까지 대기 — 이후 도착하는 메시지는 반드시 전달됨
+    return { received };
   }
 
   it('publishLeaderboard: rt:{slug}:leaderboard 채널로 JSON 왕복', async () => {
@@ -63,20 +70,19 @@ describe.skipIf(!redisUp)('redis-publisher (integration)', () => {
         breakdown: { jeopardy: 300, attack: 0, defense: 0, koth: 0, bonus: 0, penalty: 0 },
       },
     ];
-    const received = nextMessage(rtChannel(slug, 'leaderboard'));
+    const { received } = await subscribeAndWait(rtChannel(slug, 'leaderboard'));
     await pub.publishLeaderboard(slug, entries);
     const msg = await received;
     expect(msg.type).toBe('leaderboard');
     expect(msg.eventSlug).toBe(slug);
     expect(msg.entries).toEqual(entries);
     expect(errors).toHaveLength(0);
-    await redis.del(rtChannel(slug, 'leaderboard')); // 채널은 키가 아니지만 정리 의도 표시
   });
 
   it('publishFeedItem: seq 단조 증가 + id 자동 생성 + 스트림 기록', async () => {
     const slug = uniqueSlug('pub-feed');
     const pub = createRedisPublisher(redis, (op, err) => errors.push({ op, err }));
-    const received = nextMessage(rtChannel(slug, 'feed'));
+    const { received } = await subscribeAndWait(rtChannel(slug, 'feed'));
     await pub.publishFeedItem(slug, {
       at: new Date().toISOString(),
       kind: 'flag_solved',
@@ -96,7 +102,7 @@ describe.skipIf(!redisUp)('redis-publisher (integration)', () => {
     expect(item.seq).toBe(1);
 
     // 두 번째 항목: seq 2, 명시적 id는 유지
-    const received2 = nextMessage(rtChannel(slug, 'feed'));
+    const { received: received2 } = await subscribeAndWait(rtChannel(slug, 'feed'));
     await pub.publishFeedItem(slug, {
       id: 'fixed-id-1',
       at: new Date().toISOString(),
@@ -158,7 +164,7 @@ describe.skipIf(!redisUp)('redis-publisher (integration)', () => {
       publishedAt: new Date().toISOString(),
       createdBy: 'user-1',
     };
-    const annReceived = nextMessage(rtChannel(slug, 'announcement'));
+    const { received: annReceived } = await subscribeAndWait(rtChannel(slug, 'announcement'));
     await pub.publishAnnouncement(slug, announcement);
     const ann = await annReceived;
     expect(ann.type).toBe('announcement');
@@ -178,7 +184,7 @@ describe.skipIf(!redisUp)('redis-publisher (integration)', () => {
       createdAt: new Date().toISOString(),
       destroyedAt: null,
     };
-    const instReceived = nextMessage(rtChannel(slug, 'instance'));
+    const { received: instReceived } = await subscribeAndWait(rtChannel(slug, 'instance'));
     await pub.publishInstanceUpdate(slug, 'alpha', instance);
     const inst = await instReceived;
     expect(inst.type).toBe('instance');

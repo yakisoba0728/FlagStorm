@@ -15,6 +15,7 @@ import type {
   ChallengeConfig,
   FlagConfig,
   ScoringEvent,
+  ScoringRule,
 } from '@flagstorm/shared';
 import type { Db } from './db/client.js';
 import type { ScoringEventDraft } from './ledger/types.js';
@@ -42,22 +43,29 @@ import { announcementRoutes } from './api/announcements.js';
 export interface JeopardyEngineLike {
   /**
    * 이벤트 설정의 정규화(trim/caseInsensitive)를 적용해 플래그를 검증한다.
-   * dynamic_hmac 플래그는 eventSecret으로 HMAC를 계산해 비교한다.
+   * dynamic_hmac 플래그는 eventSecret으로 HMAC(teamSlug:challengeSlug)를
+   * 계산해 비교한다.
    */
   validateFlag(input: {
     flag: FlagConfig;
     submitted: string;
     normalization: { trim: boolean; caseInsensitive: boolean };
+    teamSlug: string;
+    challengeSlug: string;
     eventSecret: string;
   }): { correct: boolean; normalized: string };
   /** 정답 제출 시 채점 이벤트 초안 목록을 계산한다 (순수 — 영속화는 호출자 책임). */
   computeSolveEvents(input: JeopardySolveInput): Promise<ScoringEventDraft[]>;
 }
 
-/** 선언적 규칙 오버레이 평가기 (Stream B 구현) */
+/**
+ * 선언적 규칙 오버레이 평가기 (Stream B 구현).
+ * 규칙 목록과 트리거 컨텍스트를 받아 채점 이벤트 초안/알림을 반환한다.
+ */
 export type RulesEvaluator = (
-  ctx: RuleTriggerContext,
-) => Promise<RuleEvaluationResult>;
+  rules: ScoringRule[],
+  trigger: RuleTriggerContext,
+) => RuleEvaluationResult | Promise<RuleEvaluationResult>;
 
 /** 채점 원장 저장소 소비 계약 (Stream B의 LedgerStore가 만족) */
 export interface LedgerStoreLike {
@@ -93,7 +101,8 @@ export function withChallengeConfigDefaults(
   partial?: Partial<ChallengeConfig>,
 ): ChallengeConfig {
   return {
-    flag: { type: 'static', value: '', ...(partial?.flag ?? {}) },
+    // 기본 플래그: static (값 미지정 — 운영자가 설정; 미설정 시 엔진은 false)
+    flag: { type: 'static', ...(partial?.flag ?? {}) },
     hints: partial?.hints ?? [],
     unlock: partial?.unlock ?? { type: 'immediate' },
     ...(partial?.firstBloodBonus !== undefined

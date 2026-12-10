@@ -1,0 +1,45 @@
+{
+  "updatedAt": "2026-12-10T10:48:58.742Z",
+  "missions": [
+    {
+      "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
+      "source": "session",
+      "name": "none",
+      "objective": "Session mission",
+      "createdAt": "2026-12-10T10:48:58.742Z",
+      "updatedAt": "2026-12-10T10:48:58.742Z",
+      "status": "running",
+      "workerCount": 1,
+      "taskCounts": {
+        "total": 1,
+        "pending": 0,
+        "blocked": 0,
+        "inProgress": 1,
+        "completed": 0,
+        "failed": 0
+      },
+      "agents": [
+        {
+          "name": "stream-c-realtime:astream",
+          "role": "stream-c-realtime",
+          "ownership": "astream-c-realtime-d63c3cc74c44ee06",
+          "status": "running",
+          "currentStep": null,
+          "latestUpdate": null,
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T10:48:58.742Z"
+        }
+      ],
+      "timeline": [
+        {
+          "id": "session-start:astream-c-realtime-d63c3cc74c44ee06:2026-12-10T10:48:58.742Z",
+          "at": "2026-12-10T10:48:58.742Z",
+          "kind": "update",
+          "agent": "stream-c-realtime:astream",
+          "detail": "started stream-c-realtime:astream",
+          "sourceKey": "session-start:astream-c-realtime-d63c3cc74c44ee06"
+        }
+      ]
+    }
+  ]
+}

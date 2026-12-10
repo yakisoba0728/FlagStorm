@@ -50,7 +50,7 @@ const STATUSES = [
 
 export const EVENT_SLUG_RE = /^[a-z0-9-]{3,40}$/;
 
-const decaySchema = z.object({
+export const decaySchema = z.object({
   type: z.enum(['none', 'linear', 'step']),
   params: z
     .object({
@@ -195,21 +195,29 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
         const user = req.user;
         if (!user) throw app.httpErrors.unauthorized();
         const config = mergeEventConfig(body.config as Partial<EventConfig> | undefined);
-        const [row] = await db
-          .insert(events)
-          .values({
-            slug: body.slug,
-            name: body.name,
-            description: body.description ?? null,
-            modes: body.modes,
-            config,
-            defaultLocale: body.defaultLocale ?? 'ko',
-            eventDomain: body.eventDomain ?? null,
-            startsAt: body.startsAt ? new Date(body.startsAt) : null,
-            endsAt: body.endsAt ? new Date(body.endsAt) : null,
-            createdBy: user.id,
-          })
-          .returning();
+        let row;
+        try {
+          [row] = await db
+            .insert(events)
+            .values({
+              slug: body.slug,
+              name: body.name,
+              description: body.description ?? null,
+              modes: body.modes,
+              config,
+              defaultLocale: body.defaultLocale ?? 'ko',
+              eventDomain: body.eventDomain ?? null,
+              startsAt: body.startsAt ? new Date(body.startsAt) : null,
+              endsAt: body.endsAt ? new Date(body.endsAt) : null,
+              createdBy: user.id,
+            })
+            .returning();
+        } catch (err) {
+          if ((err as { code?: string }).code === '23505') {
+            throw app.httpErrors.conflict(`Event slug already exists: ${body.slug}`);
+          }
+          throw err;
+        }
         await db.insert(auditLog).values({
           eventId: row.id,
           actor: { type: 'user', id: user.id, name: user.displayName },
@@ -221,7 +229,7 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
     );
 
     // GET /api/events/:slug
-    app.get(
+    app.get<{ Params: { slug: string } }>(
       '/events/:slug',
       { preHandler: requireAuth(app) },
       async (req) => {
@@ -231,7 +239,7 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
     );
 
     // PATCH /api/events/:slug — organizer/admin 또는 생성자
-    app.patch(
+    app.patch<{ Params: { slug: string } }>(
       '/events/:slug',
       { preHandler: requireAuth(app) },
       async (req) => {
@@ -291,7 +299,7 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
     );
 
     // GET /api/events/:slug/leaderboard — Stream C 리더보드 서비스에 위임
-    app.get(
+    app.get<{ Params: { slug: string } }>(
       '/events/:slug/leaderboard',
       { preHandler: requireAuth(app) },
       async (req) => {
@@ -312,7 +320,7 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
     );
 
     // GET /api/events/:slug/export — 전체 이벤트 JSON export (FR-P3)
-    app.get(
+    app.get<{ Params: { slug: string } }>(
       '/events/:slug/export',
       { preHandler: requireAuth(app) },
       async (req): Promise<ExportResponse> => {

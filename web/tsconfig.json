@@ -8,7 +8,7 @@
     "noEmit": true,
     "declaration": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
+    "types": ["vite/client", "vitest/globals"]
   },
   "include": ["src"],
   "exclude": ["node_modules", "dist"]

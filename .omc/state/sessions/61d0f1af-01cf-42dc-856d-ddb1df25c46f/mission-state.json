@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T10:35:59.811Z",
+  "updatedAt": "2026-12-10T10:57:43.987Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,15 +125,15 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T10:35:59.811Z",
+      "updatedAt": "2026-12-10T10:57:43.987Z",
       "status": "running",
-      "workerCount": 5,
+      "workerCount": 6,
       "taskCounts": {
-        "total": 5,
+        "total": 6,
         "pending": 0,
         "blocked": 0,
-        "inProgress": 5,
-        "completed": 0,
+        "inProgress": 1,
+        "completed": 5,
         "failed": 0
       },
       "agents": [
@@ -145,73 +145,83 @@
           "currentStep": null,
           "latestUpdate": null,
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:31:41.391Z"
+          "updatedAt": "2026-12-10T10:57:43.987Z"
         },
         {
           "name": "stream-b-scoring:astream",
           "role": "stream-b-scoring",
           "ownership": "astream-b-scoring-25e68c81e56c24f2",
-          "status": "running",
+          "status": "done",
           "currentStep": null,
-          "latestUpdate": null,
+          "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:31:49.856Z"
+          "updatedAt": "2026-12-10T10:50:04.634Z"
         },
         {
           "name": "stream-c-realtime:astream",
           "role": "stream-c-realtime",
           "ownership": "astream-c-realtime-d63c3cc74c44ee06",
-          "status": "running",
+          "status": "done",
           "currentStep": null,
-          "latestUpdate": null,
+          "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:31:58.790Z"
+          "updatedAt": "2026-12-10T10:50:59.451Z"
         },
         {
           "name": "stream-d-web:astream",
           "role": "stream-d-web",
           "ownership": "astream-d-web-8b37ee894c062d17",
-          "status": "running",
+          "status": "done",
           "currentStep": null,
-          "latestUpdate": null,
-          "completedSummary": null,
-          "updatedAt": "2026-12-10T10:32:07.609Z"
+          "latestUpdate": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "completedSummary": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "updatedAt": "2026-12-10T10:41:29.159Z"
         },
         {
           "name": "stream-e-ad-koth-engines:astream",
           "role": "stream-e-ad-koth-engines",
           "ownership": "astream-e-ad-koth-engines-cb41760fb40aa455",
-          "status": "running",
+          "status": "done",
           "currentStep": null,
-          "latestUpdate": null,
+          "latestUpdate": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "completedSummary": "Marked as stale during unmatched stop reconciliation - exceed...",
+          "updatedAt": "2026-12-10T10:45:03.116Z"
+        },
+        {
+          "name": "stream-f-providers-workers:astream",
+          "role": "stream-f-providers-workers",
+          "ownership": "astream-f-providers-workers-3a3eb51bd540f7eb",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T10:35:59.811Z"
+          "updatedAt": "2026-12-10T10:49:27.154Z"
         }
       ],
       "timeline": [
         {
-          "id": "session-start:astream-c-realtime-d63c3cc74c44ee06:2026-12-10T10:31:58.790Z",
-          "at": "2026-12-10T10:31:58.790Z",
-          "kind": "update",
+          "id": "session-stop:astream-c-realtime-d63c3cc74c44ee06:2026-12-10T10:50:59.451Z",
+          "at": "2026-12-10T10:50:59.451Z",
+          "kind": "completion",
           "agent": "stream-c-realtime:astream",
-          "detail": "started stream-c-realtime:astream",
-          "sourceKey": "session-start:astream-c-realtime-d63c3cc74c44ee06"
+          "detail": "completed",
+          "sourceKey": "session-stop:astream-c-realtime-d63c3cc74c44ee06"
         },
         {
-          "id": "session-start:astream-d-web-8b37ee894c062d17:2026-12-10T10:32:07.609Z",
-          "at": "2026-12-10T10:32:07.609Z",
-          "kind": "update",
-          "agent": "stream-d-web:astream",
-          "detail": "started stream-d-web:astream",
-          "sourceKey": "session-start:astream-d-web-8b37ee894c062d17"
+          "id": "session-stop:astream-a-server-core-6fae795e800d4923:2026-12-10T10:57:43.763Z",
+          "at": "2026-12-10T10:57:43.763Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "Marked as stale during unmatched stop reconciliation - exceeded timeout",
+          "sourceKey": "session-stop:astream-a-server-core-6fae795e800d4923"
         },
         {
-          "id": "session-start:astream-e-ad-koth-engines-cb41760fb40aa455:2026-12-10T10:35:59.811Z",
-          "at": "2026-12-10T10:35:59.811Z",
+          "id": "session-start:astream-a-server-core-6fae795e800d4923:2026-12-10T10:57:43.987Z",
+          "at": "2026-12-10T10:57:43.987Z",
           "kind": "update",
-          "agent": "stream-e-ad-koth-engines:astream",
-          "detail": "started stream-e-ad-koth-engines:astream",
-          "sourceKey": "session-start:astream-e-ad-koth-engines-cb41760fb40aa455"
+          "agent": "stream-a-server-core:astream",
+          "detail": "started stream-a-server-core:astream",
+          "sourceKey": "session-start:astream-a-server-core-6fae795e800d4923"
         }
       ]
     }

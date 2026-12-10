@@ -20,15 +20,15 @@ const STATUS_LABEL_KEYS: Record<'unsolved' | 'submitted' | 'solved', string> = {
 
 /**
  * 문제 카드 (UX-2): 제목/카테고리/배점/풀이 수/내 상태(미해결·제출됨·해결됨) 표시.
- * 버튼으로 렌더되어 키보드로 접근 가능.
+ * 버튼으로 렌더되어 키보드로 접근 가능. 제네릭으로 완전한 Challenge 또는
+ * 부분 데이터(Pick) 모두 허용.
  */
-export function ChallengeCard({
-  challenge,
-  onOpen,
-}: {
-  challenge: ChallengeCardData;
-  onOpen: (challenge: ChallengeCardData) => void;
-}) {
+export function ChallengeCard<
+  T extends Pick<
+    Challenge,
+    'title' | 'category' | 'points' | 'solveCount' | 'myStatus'
+  >,
+>({ challenge, onOpen }: { challenge: T; onOpen: (challenge: T) => void }) {
   const { t } = useI18n();
   const status = challenge.myStatus ?? 'unsolved';
 
