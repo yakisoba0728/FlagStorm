@@ -21,6 +21,7 @@ services:
         "-c", "max_connections=200",
         "-c", "synchronous_commit=off",
         "-c", "wal_buffers=64MB",
+        "-c", "shared_preload_libraries=pg_stat_statements",
       ]
     environment:
       POSTGRES_DB: ${FLAGSTORM_DB:-flagstorm}
