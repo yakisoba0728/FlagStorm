@@ -764,10 +764,13 @@ export async function start(): Promise<{
         // 미적용 레플리카가 트래픽받는 것을 차단)
         name: 'migrations',
         check: async () => {
-          const rows = (await db.execute(
+          // db.execute는 pg QueryResult({ rows, rowCount, ... })를 반환한다 —
+          // 행 배열이 아니므로 .rows[0]로 접근해야 한다 (배열로 캐스트하면
+          // rows[0]이 항상 undefined라 테이블 존재 여부와 무관하게 fail).
+          const result = (await db.execute(
             sql`SELECT COUNT(*)::int AS cnt FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('events', 'scoring_events', 'instances')`,
-          )) as unknown as Array<{ cnt: number }>;
-          return Number(rows[0]?.cnt ?? 0) === 3;
+          )) as unknown as { rows: Array<{ cnt: number }> };
+          return Number(result.rows[0]?.cnt ?? 0) === 3;
         },
       },
       {
