@@ -215,6 +215,16 @@ function enqueueLeaderboardPublish(
           break;
         }
       }
+    } catch (err) {
+      // 종국 폴백 (보안 리뷰: fire-and-forget Promise의 unhandled rejection이
+      // 프로세스 크래시 → DoS 위험) — 내부 루프 밖으로 새는 임의 오류를 포착.
+      // dirty 유지 → 다음 enqueue 재시도. 로깅 실패는 전파하지 않는다 (방어적).
+      try {
+        console.error('[submit] leaderboard publish task crashed', err);
+      } catch {
+        /* 관측성 실패가 프로세스 크래시로 격상되지 않게 */
+      }
+      state.dirty = true;
     } finally {
       state.running = false;
       // 한산 시 Map 정리 (이벤트별 무한 증가 방지).
