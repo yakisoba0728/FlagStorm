@@ -77,8 +77,11 @@ class FakeDockerClient implements DockerClientLike {
     }));
   }
 
-  getImage(_name: string) {
-    return { pull: async () => ({}) };
+  async pull(_repoTag: string) {
+    return { stream: 'fake-pull-stream' };
+  }
+  followProgress(_stream: unknown, onFinished: (err: unknown) => void) {
+    onFinished(null, []);
   }
 }
 

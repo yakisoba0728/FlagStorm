@@ -109,9 +109,11 @@ services:
       # 강화 배포에서는 tecnativa/docker-socket-proxy 권장 (두 옵션 모두
       # docs/operations.md에 문서화).
       - /var/run/docker.sock:/var/run/docker.sock
-    # 호스트 docker.sock 그룹 GID와 컨테이너 사용자(node)의 매칭 —
-    # 대다수 Linux 배포에서 docker 그룹 GID는 999다. 호스트 GID가 다르면
-    # DOCKER_GID 환경변수로 오버라이드한다 (operations.md §트러블슈팅).
+    # 호스트 docker.sock 그룹 GID와 컨테이너 사용자(node)의 매칭 — 그룹이
+    # 틀리면 서버가 소켓에 접근 못 해 인스턴스 생성이 EACCES로 실패한다.
+    # 호스트 실제 GID는 `stat -c '%g' /var/run/docker.sock` 로 확인하고
+    # DOCKER_GID 환경변수로 오버라이드한다 (대다수 Linux: 999 또는 990,
+    # 배포판상관 — operations.md §트러블슈팅).
     group_add:
       - "${DOCKER_GID:-999}"
     depends_on:
@@ -153,6 +155,11 @@ services:
       FLAGSTORM_AUTO_HTTPS: ${FLAGSTORM_AUTO_HTTPS:-off}
       # Caddy 사이트 스킴 (기본 http:// → :80 HTTP. 빈 값 + auto_https → 자동 HTTPS)
       FLAGSTORM_SITE_SCHEME: ${FLAGSTORM_SITE_SCHEME-http://}
+      # API/WS 업스트림 (Caddyfile {$FLAGSTORM_SERVER_UPSTREAM:server:3000}과 짝).
+      # 스케일아웃 배포 시 레플리카별 주소 나열 — 예:
+      # FLAGSTORM_SERVER_UPSTREAM="flagstorm-server-1:3000 flagstorm-server-2:3000".
+      # 기본값은 compose 서비스 이름(단일 레플리카 + --scale 시 DNS 라운드롭).
+      FLAGSTORM_SERVER_UPSTREAM: ${FLAGSTORM_SERVER_UPSTREAM:-server:3000}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data

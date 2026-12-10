@@ -380,7 +380,7 @@ docker compose -f deploy/docker-compose.yml up -d --no-build
 
 | 증상 | 원인 | 조치 |
 |---|---|---|
-| 레인지 환경 생성은 되나 컨테이너가 안 뜸 | server 컨테이너가 docker.sock 접근 불가 (GID 불일치) — readyz는 docker 데몬을 검사하지 않으므로 readyz가 정상이어도 발생 | 호스트 `stat -c %g /var/run/docker.sock`로 GID 확인 → `DOCKER_GID=<gid>` 재기동, 서버 로그의 프로바이더 에러 확인 |
+| 레인지 환경 생성은 되나 컨테이너가 안 뜸 (인스턴스 `error`) | server 컨테이너가 docker.sock 접근 불가 (GID 불일치) — 서버 로그에 `[docker] instance creation failed: connect EACCES /var/run/docker.sock`. readyz는 docker 데몬을 검사하지 않으므로 readyz가 정상이어도 발생 | 호스트 `stat -c %g /var/run/docker.sock`로 GID 확인 (배포판별 999/990 등 상이) → `DOCKER_GID=<gid>` 설정 후 재기동 |
 | `/readyz` 503 | DB 또는 Redis 미준비 (응답 본문 `checks`로 어느 쪽인지 확인) | `docker compose ps`, `docker compose logs postgres redis` 확인 |
 | WS 연결 끊김 다수 | 레플리카 간 pub/sub 불일치 | Redis 단일 인스턴스 공유 확인, `REDIS_URL` 검증 |
 | 리더보드 점수 음수/이상 | 원장 폴드 불일치 | `scoring_events` 재폴드 (리더보드 복원 훅) — 점수 원장은 불변이므로 안전 |

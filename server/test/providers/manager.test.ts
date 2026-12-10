@@ -10,6 +10,7 @@ import {
   InstanceManager,
   LocalProvider,
   MemoryInstanceStore,
+  specFromSnapshot,
   type InstanceHandle,
   type InstanceSpec,
   type RunnerProvider,
@@ -239,8 +240,11 @@ describe('InstanceManager × 실제 프로바이더', () => {
       async removeNetwork() {
         return {};
       },
-      getImage() {
-        return { pull: async () => ({}) };
+      async pull() {
+        return { stream: 'fake-pull-stream' };
+      },
+      followProgress(_stream: unknown, onFinished: (err: unknown) => void) {
+        onFinished(null, []);
       },
     };
     const provider = new DockerProvider({ docker: client });
@@ -332,5 +336,79 @@ describe('InstanceManager 스펙 캐시', () => {
       destroyedAt: null,
     });
     await expect(manager.resetInstance('44444444-4444-4444-4444-444444444444')).rejects.toThrow(/스펙/);
+  });
+});
+
+describe('spec_snapshot 양쪽 형태 복원 (specFromSnapshot)', () => {
+  it('원시 InstanceSpec 형태 — eventId/teamId 직접 복원', () => {
+    const spec = specFromSnapshot({
+      eventId: 'e1',
+      teamId: 't1',
+      kind: 'range',
+      name: 'svc-1',
+    });
+    expect(spec).toMatchObject({ eventId: 'e1', teamId: 't1', kind: 'range' });
+  });
+
+  it('래퍼 형태 (ranges.ts writeSpecSnapshot) — 중첩 spec에서 복원', () => {
+    const spec = specFromSnapshot({
+      template: { id: 'tpl-1', slug: 'web-stack', version: 1 },
+      spec: { eventId: 'e1', teamId: 't1', kind: 'range', name: 'range:web-stack:v1' },
+      nodes: [],
+      quotas: {},
+      objectives: [],
+    });
+    expect(spec).toMatchObject({ eventId: 'e1', teamId: 't1', name: 'range:web-stack:v1' });
+  });
+
+  it('스냅샷 없음/메타데이터만 — null (호출자가 폴백 처리)', () => {
+    expect(specFromSnapshot(null)).toBeNull();
+    expect(specFromSnapshot(undefined)).toBeNull();
+    expect(specFromSnapshot({ template: { id: 'x' }, nodes: [] })).toBeNull();
+  });
+
+  it('캐시 없이 래퍼 형태 스냅샷만 있는 정지 인스턴스 — ensureInstance가 재생성한다', async () => {
+    // 재시작 후 시나리오: 매니저 specCache 비어 있음 + 라우트 계층이 기록한
+    // 래퍼 형태 스냅샷만 존재 → recreate가 중첩 spec을 정규화해 사용한다.
+    // (원시 캐스트였다면 eventId undefined → 프로바이더 크래시)
+    const provider = new FakeProvider();
+    const store = new MemoryInstanceStore();
+    const manager = new InstanceManager(provider, store);
+    await store.insert({
+      id: '77777777-7777-7777-7777-777777777777',
+      eventId: EV,
+      teamId: TEAM,
+      provider: 'docker',
+      providerRef: null,
+      kind: 'range',
+      refId: null,
+      status: 'stopped',
+      lastAccessedAt: new Date(),
+      createdAt: new Date(),
+      destroyedAt: null,
+      specSnapshot: {
+        template: { id: 'tpl-1', slug: 'web-stack', version: 1 },
+        spec: { eventId: EV, teamId: TEAM, kind: 'range', name: 'range:web-stack:v1' },
+        nodes: [],
+        quotas: {},
+        objectives: [],
+      },
+    });
+
+    const woken = await manager.ensureInstance(EV, TEAM, 'range', null, specFactory());
+    expect(woken.status).toBe('running');
+    expect(provider.createCalls).toHaveLength(1);
+    expect(provider.createCalls[0]).toMatchObject({
+      eventId: EV,
+      teamId: TEAM,
+      kind: 'range',
+    });
+    // 매니저 쓰기 후 스냅샷: 라우트 계층 메타데이터 + 최상위 스펙 필드 공존 (왕복 보존)
+    const stored = await store.get(woken.id);
+    expect(stored?.specSnapshot).toMatchObject({
+      template: { id: 'tpl-1' },
+      eventId: EV,
+      teamId: TEAM,
+    });
   });
 });

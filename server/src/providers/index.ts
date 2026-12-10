@@ -97,6 +97,31 @@ function specToSnapshot(spec: InstanceSpec): Record<string, unknown> {
   return spec as unknown as Record<string, unknown>;
 }
 
+/**
+ * spec_snapshot jsonb → InstanceSpec 정규화 (읽기측). 두 쓰기 형태가 공존한다:
+ * - InstanceManager: 원시 InstanceSpec (specToSnapshot — eventId/teamId가
+ *   최상위에 있는 직접 객체).
+ * - 라우트 계층 (ranges.ts writeSpecSnapshot): 래퍼 형태
+ *   `{ template, spec, nodes, quotas, objectives, lastSnapshot? }` — 실제
+ *   InstanceSpec은 `spec` 키에 중첩된다.
+ * 기존 행이 어느 형태든 복원 가능해야 한다 (재시작 후 recreate/reset 경로).
+ * 최상위 필드를 우선하고, 없으면 중첩 `spec`을 시도한다. 둘 다 아니면 null.
+ */
+export function specFromSnapshot(
+  snapshot: Record<string, unknown> | null | undefined,
+): InstanceSpec | null {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const looksLikeSpec = (o: unknown): o is InstanceSpec =>
+    !!o &&
+    typeof o === 'object' &&
+    typeof (o as Record<string, unknown>).eventId === 'string' &&
+    typeof (o as Record<string, unknown>).teamId === 'string';
+  if (looksLikeSpec(snapshot)) return snapshot as InstanceSpec;
+  const nested = (snapshot as Record<string, unknown>).spec;
+  if (looksLikeSpec(nested)) return nested as InstanceSpec;
+  return null;
+}
+
 export const DEFAULT_INSTANCE_TTL: InstanceTtlConfig = { idleStopMin: 30, destroyHr: 4 };
 
 export interface TtlTransition {
@@ -246,11 +271,13 @@ export class InstanceManager {
     }
 
     // 스펙 해석 체인 (H-2): 주입 팩토리 → 인메모리 캐시 → 영속된
-    // spec_snapshot (재시작 후 복원). 모두 없으면 예외.
+    // spec_snapshot (재시작 후 복원). 모두 없으면 예외. 스냅샷은 원시
+    // InstanceSpec 또는 라우트 계층 래퍼 형태일 수 있다 (specFromSnapshot).
     const spec =
       specFactory?.() ??
       this.specCache.get(id) ??
-      ((before.specSnapshot as InstanceSpec | null) ?? undefined);
+      specFromSnapshot(before.specSnapshot) ??
+      undefined;
     if (!spec) {
       throw new Error(
         `InstanceManager.resetInstance: 인스턴스 ${id}의 스펙을 알 수 없습니다 (specFactory, 캐시 또는 spec_snapshot 필요).`,
@@ -261,8 +288,9 @@ export class InstanceManager {
       provider: this.provider.kind,
       providerRef: handle.status === 'error' ? null : handle.id,
       status: handle.status === 'error' ? 'error' : 'running',
-      // 리셋된 스펙도 행에 영속 — 다음 재시작 주기의 복원 지점
-      specSnapshot: specToSnapshot(spec),
+      // 리셋된 스펙도 행에 영속 — 다음 재시작 주기의 복원 지점. 기존
+      // 스냅샷 메타데이터(라우트 계층 기록분)를 보존하며 병합한다.
+      specSnapshot: { ...(before.specSnapshot ?? {}), ...specToSnapshot(spec) },
       lastAccessedAt: this.now(),
       destroyedAt: null,
     });
@@ -307,9 +335,12 @@ export class InstanceManager {
   private async recreate(row: ManagedInstance): Promise<ManagedInstance> {
     // 스펙 해석 체인 (H-2): 인메모리 캐시(재시작 전) → 영속된
     // spec_snapshot(재시작 후) — 재시작에 견디는 인스턴스 복구.
+    // 스냅샷은 매니저(원시 InstanceSpec) 또는 라우트 계층(래퍼 형태 —
+    // ranges.ts writeSpecSnapshot)이 썼을 수 있으므로 specFromSnapshot으로
+    // 정규화한다. 캐스트 직접 사용 시 래퍼 형태에서 eventId/teamId가
+    // 사라져 프로바이더가 undefined 필드로 크래시한다 (회귀 방지).
     const spec =
-      this.specCache.get(row.id) ??
-      ((row.specSnapshot as InstanceSpec | null) ?? undefined);
+      this.specCache.get(row.id) ?? specFromSnapshot(row.specSnapshot) ?? undefined;
     if (!spec) {
       throw new Error(
         `InstanceManager: 인스턴스 ${row.id} 재생성용 스펙이 없습니다 (캐시·spec_snapshot 모두 부재 — ensureInstance로 생성된 인스턴스여야 합니다).`,
@@ -323,7 +354,9 @@ export class InstanceManager {
       provider: this.provider.kind,
       providerRef: handle.status === 'error' ? null : handle.id,
       status: handle.status === 'error' ? 'error' : 'running',
-      specSnapshot: specToSnapshot(spec),
+      // 라우트 계층 메타데이터(template/nodes/quotas/objectives) 보존 +
+      // 최상위에 현재 스펙 필드를 병합 (스냅샷 왕복 손실 방지).
+      specSnapshot: { ...(row.specSnapshot ?? {}), ...specToSnapshot(spec) },
       lastAccessedAt: this.now(),
       destroyedAt: null,
     }).then((r) => (r ? { ...r, endpoint: handle.endpoint } : row));

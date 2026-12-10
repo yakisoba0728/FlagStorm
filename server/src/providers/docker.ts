@@ -83,11 +83,6 @@ export interface DockerNetworkLike {
  * dockerode 인스턴스가 구조적으로 만족하는 최소 인터페이스.
  * 기본 팩토리는 `new Docker()`(dockerode)를 반환한다.
  */
-/** dockerode Image 호환 — pull()만 사용 (미존재 이미지 풀, 멱등). */
-export interface DockerImageLike {
-  pull(): Promise<unknown>;
-}
-
 export interface DockerClientLike {
   createContainer(opts: Record<string, unknown>): Promise<DockerContainerLike & { Id?: string }>;
   getContainer(id: string): DockerContainerLike;
@@ -101,10 +96,21 @@ export interface DockerClientLike {
   /** 네트워크 삭제 — 마지막 인스턴스 destroy 시 팀별 네트워크 정리용 */
   removeNetwork(nameOrId: string): Promise<unknown>;
   /**
-   * 이미지 조회 (풀용) — dockerode getImage() 호환. createContainer는
-   * 미존재 이미지를 auto-pull하지 않으므로 프로바이더가 명시적으로 풀한다.
+   * 이미지 풀 — dockerode v5 최상위 `pull(repoTag)`. Promise<응답 스트림>을
+   * 반환한다(HTTP 응답 도착 시 resolve; 풀 완료 대기는 호출자 책임 —
+   * followProgress와 조합). 주의: dockerode v5의 Image 객체에는 pull()이
+   * 없다(v4 이전 API) — getImage().pull()는 동작하지 않는다.
    */
-  getImage(name: string): DockerImageLike;
+  pull(repoTag: string): Promise<unknown>;
+  /**
+   * 풀/빌드 스트림 완료 대기 — dockerode `followProgress(stream, onFinished)`.
+   * 스트림 종료 시 onFinished(err, output) 호출. 풀 완료를 기다리지 않으면
+   * createContainer가 진행 중 풀과 경쟁해 "No such image"로 실패한다.
+   */
+  followProgress(
+    stream: unknown,
+    onFinished: (err: unknown, output?: unknown) => void,
+  ): void;
 }
 
 export interface DockerProviderOptions {
@@ -116,6 +122,15 @@ export interface DockerProviderOptions {
   defaultImage?: string;
   /** 헬스체크 프로브 함수 주입 (테스트용) */
   probe?: (endpoint: string | undefined, hc?: InstanceSpec['healthcheck']) => Promise<HealthProbeResult>;
+  /**
+   * 선택 레지스트리 allowlist (SSRF 강화 — 보안 리뷰 대응). 지정 시 이미지
+   * 참조의 레지스트리 호스트(첫 `/` 앞의 `domain[:port]`)가 목록에 있어야
+   * 한다. 레지스트리 호스트 없는 참조(Docker Hub 공식/사용자 이미지, 예
+   * `nginx`, `acme/web`)는 항상 허용 — Docker Hub가 기본 레지스트리라
+   * syntax 검증(IMAGE_REF_PATTERN)만으로 충분하다. 미지정 시에는 구문
+   * 검증만 수행하며 호스트 제한은 운영 정책(docs/operations.md)으로 한다.
+   */
+  allowedRegistries?: string[];
 }
 
 /** 비루트 실행 기본 계정 — nobody UID:GID (이미지에 계정이 없어도 docker가 허용) */
@@ -141,9 +156,14 @@ export const DEFAULT_CPU_SHARES = 1024;
 export const IMAGE_PULL_TIMEOUT_MS = 120_000;
 
 /**
- * Docker 이미지 참조 패턴 — getImage().pull() 전 spec.image(운영자 입력)를
- * 검증한다 (SSRF/미검증 외부 리소스 fetch 방지). name[:tag][@digest] 커버 —
- * 영숫자/점/언더스코어/슬래시/하이픈 허용, 공백·쿼트·셸 메문자 거부.
+ * Docker 이미지 참조 패턴 — 이미지 풀(docker.pull) 전 spec.image(운영자
+ * 입력)의 구문을 검증한다. name[:tag][@digest] 커버 — 영숫자/점/언더스코어/
+ * 슬래시/하이픈 허용, 공백·쿼트·셸 메문자 거부.
+ *
+ * 주의: 이 패턴은 구문 검증만 수행하며 레지스트리 호스트(예 `evil.io/img`)를
+ * 제한하지 않는다. 호스트 제한이 필요하면 DockerProviderOptions의
+ * allowedRegistries allowlist를 사용한다 (미지정 시 호스트 허용은 운영
+ * 정책 — docs/operations.md).
  */
 export const IMAGE_REF_PATTERN =
   /^[A-Za-z0-9._\/-]+(:[0-9]+)?(\/[A-Za-z0-9._-]+)*(:[A-Za-z0-9._-]+)?(@[A-Za-z0-9._:+-]+)?$/;
@@ -161,6 +181,8 @@ export class DockerProvider implements RunnerProvider {
   private readonly host: string;
   private readonly defaultImage: string;
   private readonly probeFn: NonNullable<DockerProviderOptions['probe']>;
+  /** 선택 레지스트리 allowlist (SSRF 강화) — 미지정 시 구문 검증만 수행 */
+  private readonly allowedRegistries: string[] | null;
   /** 생성한 인스턴스의 로컬 캐시 (스펙/핸들 유지 — 재시작·리셋에 재사용) */
   private readonly registry = new Map<string, InstanceHandle>();
   /** 생성이 확인된 팀별 네트워크 — 이벤트당 1회만 생성 (실패 시 기록하지 않음) */
@@ -172,6 +194,11 @@ export class DockerProvider implements RunnerProvider {
     this.host = opts.host ?? 'localhost';
     this.defaultImage = opts.defaultImage ?? 'flagstorm/challenge:latest';
     this.probeFn = opts.probe ?? ((endpoint, hc) => probeEndpoint(endpoint, hc));
+    // 빈 배열은 "허용 없음"이 아닌 "미지정"으로 취급 (구문 검증만 수행)
+    this.allowedRegistries =
+      opts.allowedRegistries && opts.allowedRegistries.length > 0
+        ? [...opts.allowedRegistries]
+        : null;
     this.clientPromise = opts.docker
       ? Promise.resolve(opts.docker)
       : // 기본 클라이언트 경로: dockerode의 기본 export는 클래스이므로
@@ -205,18 +232,50 @@ export class DockerProvider implements RunnerProvider {
       // 검증하면 실패 시 슬롯 미증가 → 누수 없음.
       const image = spec.image ?? this.defaultImage;
       if (!IMAGE_REF_PATTERN.test(image)) {
-        throw new Error(`Invalid Docker image reference: ${image}`);
+        // 로그 인젝션 대응: 원시 이미지명의 제어문자(줄바꿈/탭/NULL 등)를
+        // 압축한 뒤 에러 메시지에 삽입한다 — 메시지는 핸들 error 필드를
+        // 통해 로그/API 응답으로 흐를 수 있다 (보안 리뷰: 로그 인젝션).
+        const safe = image.replace(/[\x00-\x1f\x7f]/g, '_').slice(0, 120);
+        throw new Error(`Invalid Docker image reference: ${safe}`);
+      }
+      // SSRF 강화: allowlist 지정 시 레지스트리 호스트가 목록에 있어야 한다
+      // (DockerProviderOptions.allowedRegistries). Docker 구문상 레지스트리
+      // 호스트는 첫 `/` 앞의 도메인만 가능하다 — `/` 없는 참조는 모두
+      // Docker Hub 이미지(예 `nginx:1.25`)로 보고 항상 허용한다.
+      if (this.allowedRegistries) {
+        const slash = image.indexOf('/');
+        if (slash > 0) {
+          const registry = image.slice(0, slash);
+          const hasRegistryHost =
+            registry.includes('.') || registry.includes(':') || registry === 'localhost';
+          if (hasRegistryHost && !this.allowedRegistries.includes(registry)) {
+            const safeRegistry = registry.replace(/[\x00-\x1f\x7f]/g, '_').slice(0, 120);
+            throw new Error(`Docker image registry not in allowlist: ${safeRegistry}`);
+          }
+        }
       }
       const network = await this.ensureNetwork(spec);
       // 이미지 보장 (멱등, best-effort): dockerode createContainer는 미존재
       // 이미지를 auto-pull하지 않는다 (Engine API 동작) — CI 등 신규 러너에서
       // 이미지 미캐시 시 "No such image"로 생성 실패한다. 명시적으로 풀한다
-      // (캐시된 이미지는 no-op).
+      // (캐시된 이미지는 데몬 no-op — 즉시 resolve).
+      // dockerode v5: 최상위 pull(repoTag)가 응답 스트림을 반환하므로
+      // followProgress로 풀 완료까지 기다린다 — 진행 중 풀과 createContainer가
+      // 경쟁하면 "No such image"로 실패하기 때문.
       // 보안 리뷰 대응: 풀에 타임아웃 (가용성 — 풀 행시가 인스턴스 생성을
       // 막지 않음); 실패는 warn 로그 (best-effort — 이미지 부재는
       // createContainer가 명확히 보고, 인스턴스 실패로 전파하지 않음).
       await Promise.race([
-        docker.getImage(image).pull(),
+        new Promise<void>((resolve, reject) => {
+          docker
+            .pull(image)
+            .then((stream: unknown) => {
+              docker.followProgress(stream, (err: unknown) =>
+                err ? reject(err) : resolve(),
+              );
+            })
+            .catch(reject);
+        }),
         new Promise((_, reject) =>
           setTimeout(
             () =>
@@ -227,10 +286,12 @@ export class DockerProvider implements RunnerProvider {
           ).unref(),
         ),
       ]).catch((err: unknown) => {
-        console.warn(
-          `[docker] image pull failed/timeout (${image}):`,
-          err instanceof Error ? err.message : err,
-        );
+        // 로그 인젝션 대응: 원시 데몬 메시지의 제어문자를 압축 + 절단
+        const msg = (err instanceof Error ? err.message : String(err))
+          .replace(/[\x00-\x1f]+/g, ' ')
+          .trim()
+          .slice(0, 200);
+        console.warn(`[docker] image pull failed/timeout (${image}): ${msg}`);
       });
       let container: DockerContainerLike & { Id?: string } | undefined;
       try {
@@ -259,9 +320,16 @@ export class DockerProvider implements RunnerProvider {
     } catch (err) {
       // 원시 docker 오류를 호출자에게 던지지 않는다 — error 상태 핸들 반환
       const message = err instanceof Error ? err.message : String(err);
-      // 관측성: 인스턴스 생성 실패 근본 원인을 서버 로그에 남긴다 (디버깅 —
-      // e2e/운영에서 'error' 상태의 원인 파악, 예: 이미지 풀/네트워크/설정).
-      console.error(`[docker] instance creation failed: ${message}`);
+      // 관측성: 인스턴스 생성 실패 근본 원인을 서버 로그에 남긴다 (디버깅).
+      // 보안 리뷰 (로그 인젝션/민감 데이터): 로깅 전 sanitation — 제어문자
+      // (줄바꿈/탭/NULL 등)를 공백으로 압축 + 200자 절단으로 원시 daemon
+      // 메시지가 로그를 주입하거나 장문 민감 데이터(spec.env 등)를 유출하지
+      // 않게 한다. 핸들에는 원본 메시지 보존 (내부 사용).
+      const safe = message
+        .replace(/[\r\n\x00-\x1f]+/g, ' ')
+        .trim()
+        .slice(0, 200);
+      console.error(`[docker] instance creation failed: ${safe}`);
       const handle: InstanceHandle = {
         ...base,
         status: 'error',

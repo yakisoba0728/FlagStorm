@@ -49,8 +49,11 @@ vi.mock('dockerode', () => {
     async listContainers() {
       return [];
     }
-    getImage(_name: string) {
-      return { pull: async () => ({}) };
+    async pull(_repoTag: string) {
+      return { stream: 'mock-pull-stream' };
+    }
+    followProgress(_stream: unknown, onFinished: (err: unknown) => void) {
+      onFinished(null, []);
     }
   }
   return { default: MockDockerClient };
@@ -191,8 +194,14 @@ class FakeDockerClient implements DockerClientLike {
     }));
   }
 
-  getImage(_name: string) {
-    return { pull: async () => ({}) };
+  /** pull된 이미지 참조 기록 — createInstance의 풀 호출 단정용 */
+  pulledImages: string[] = [];
+  async pull(repoTag: string) {
+    this.pulledImages.push(repoTag);
+    return { stream: 'fake-pull-stream' };
+  }
+  followProgress(_stream: unknown, onFinished: (err: unknown) => void) {
+    onFinished(null, []);
   }
 }
 
@@ -216,6 +225,51 @@ function makeProvider(client: FakeDockerClient, probe?: ReturnType<typeof vi.fn>
     ...(probe ? { probe: probe as never } : {}),
   });
 }
+
+describe('DockerProvider allowedRegistries (SSRF 강화)', () => {
+  it('allowlist 내 레지스트리 참조 — 생성 성공 + 이미지 풀 호출', async () => {
+    const client = new FakeDockerClient();
+    const provider = new DockerProvider({
+      docker: client,
+      allowedRegistries: ['registry.example.com', 'ghcr.io'],
+    });
+    const handle = await provider.createInstance({
+      ...SPEC,
+      image: 'registry.example.com/team/web:1.0',
+    });
+    expect(handle.status).toBe('running');
+    // dockerode v5 경로: 최상위 pull(repoTag) + followProgress 완료 대기
+    expect(client.pulledImages).toContain('registry.example.com/team/web:1.0');
+  });
+
+  it('allowlist 외 레지스트리 — error 핸들 반환 (원시 오류 미전파)', async () => {
+    const provider = new DockerProvider({
+      docker: new FakeDockerClient(),
+      allowedRegistries: ['registry.example.com'],
+    });
+    const handle = await provider.createInstance({ ...SPEC, image: 'evil.io/img:latest' });
+    expect(handle.status).toBe('error');
+    expect(handle.error).toMatch(/allowlist/);
+  });
+
+  it('레지스트리 호스트 없는 참조(Docker Hub) — allowlist 있어도 허용', async () => {
+    const provider = new DockerProvider({
+      docker: new FakeDockerClient(),
+      allowedRegistries: ['registry.example.com'],
+    });
+    const handle = await provider.createInstance({ ...SPEC, image: 'nginx:1.25' });
+    expect(handle.status).toBe('running');
+  });
+
+  it('구문 오류 이미지명 — 에러 메시지가 새니타이즈된다 (로그 인젝션 방지)', async () => {
+    const provider = new DockerProvider({ docker: new FakeDockerClient() });
+    const handle = await provider.createInstance({ ...SPEC, image: 'bad image\nname' });
+    expect(handle.status).toBe('error');
+    expect(handle.error).toMatch(/Invalid Docker image reference/);
+    // 줄바꿈 등 제어문자가 메시지에 그대로 흐르지 않는다
+    expect(handle.error).not.toMatch(/[\r\n]/);
+  });
+});
 
 describe('DockerProvider.createInstance', () => {
   it('레이블/재시작 정책/최소 권한/쿼터/동적 포트를 설정한다', async () => {

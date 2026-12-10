@@ -618,9 +618,13 @@ export function rangesRoutes(deps: RangesDeps): FastifyPluginAsync {
             .returning();
         }
 
-        // 버전 고정 스냅샷 (FR-C1) — resolved 스펙을 instances에 영속
+        // 버전 고정 스냅샷 (FR-C1) — resolved 스펙을 instances에 영속.
+        // InstanceSpec 필드를 최상위로 펼치고 래퍼 메타데이터를 함께 싣는다:
+        // InstanceManager.recreate/reset이 캐시 없이 스냅샷만 보고도
+        // 복원할 수 있어야 한다 (specFromSnapshot이 양쪽 형태를 정규화).
         const spec = specFactory();
         await writeSpecSnapshot(db, row.id, {
+          ...spec,
           template: {
             id: template.id,
             slug: template.slug,
@@ -859,6 +863,7 @@ export function rangesRoutes(deps: RangesDeps): FastifyPluginAsync {
               await deps.instanceManager.resetInstance(row.id, latestFactory);
               const spec = latestFactory();
               await writeSpecSnapshot(db, row.id, {
+                ...spec,
                 template: latestTemplate
                   ? {
                       id: latestTemplate.id,
