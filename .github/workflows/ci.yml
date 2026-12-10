@@ -82,8 +82,37 @@ jobs:
     name: E2E (Playwright)
     runs-on: ubuntu-latest
     needs: verify
+    # E2E는 실제 서버/웹 프로세스가 필요하다 (playwright.config webServer 미사용
+    # 정책 — 프로세스는 테스트 밖에서 관리)./services로 PG 5437 · Redis 6384를
+    # 로컬 관례 포트로 열고, 마이그레이션 적용 후 API(3000)·웹(5173)을 백그라운드
+    # 기동한다. vite dev는 /api·/ws를 3000으로 프록시한다.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: flagstorm
+          POSTGRES_USER: flagstorm
+          POSTGRES_PASSWORD: flagstorm
+        ports:
+          - 5437:5432
+        options: >-
+          --health-cmd "pg_isready -U flagstorm"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6384:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       NODE_ENV: test
+      DATABASE_URL: postgres://flagstorm:flagstorm@localhost:5437/flagstorm
+      REDIS_URL: redis://localhost:6384
       SESSION_SECRET: ci-session-secret-min-16-chars-long
       EVENT_FLAG_SECRET: ci-event-flag-secret-min-16-chars
     steps:
@@ -102,6 +131,37 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Apply migrations
+        run: npm run db:migrate -w server
+
+      - name: Start API server (background)
+        run: |
+          npm run start -w server > /tmp/flagstorm-server.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -sf http://localhost:3000/readyz >/dev/null && break
+            sleep 2
+          done
+          curl -sf http://localhost:3000/readyz >/dev/null || {
+            echo "::error::API server failed to become ready"
+            tail -50 /tmp/flagstorm-server.log
+            exit 1
+          }
+          echo "API server ready"
+
+      - name: Start web dev server (background)
+        run: |
+          npm run dev -w web > /tmp/flagstorm-web.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:5173 >/dev/null && break
+            sleep 2
+          done
+          curl -sf http://localhost:5173 >/dev/null || {
+            echo "::error::web dev server failed to become ready"
+            tail -50 /tmp/flagstorm-web.log
+            exit 1
+          }
+          echo "web dev server ready"
 
       - name: Run E2E
         run: npm run test:e2e -w web
