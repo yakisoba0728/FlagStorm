@@ -2,11 +2,10 @@
  * HealthCheckWorker — 이벤트별 주기 헬스체크 워커 (FR-A2/A10).
  *
  * 설계 원칙:
- * - Stream B/E 엔진 파일을 직접 import하지 않는다 (통합 시 교체 지점만 제공).
- *   상태 판정은 주입 가능한 `evaluateHealth(history, result)` 콜백이 담당하며,
- *   기본값은 내장 K-of-N(2-of-3) 구현이다.
- *   통합 시 Stream E의 `engines/attackdefense.ts` evaluateHealthCheck로 교체:
- *   `(history, result) => evaluateHealthCheck(config, result, history).state`
+ * - 상태 판정은 주입 가능한 `evaluateHealth(history, result)` 콜백이 담당하며,
+ *   기본값은 engines/attackdefense.ts의 순수 상태 머신(evaluateHealthCheck,
+ *   K-of-N 2-of-3)에 위임한다 (H5 — K-of-N 이중 구현 제거). 판정기 교체는
+ *   콜백 주입 지점으로 여전히 가능하다.
  * - 채점 이벤트는 `onScore(drafts)` 콜백으로 방출한다. 영속화(원장 append)와
  *   실시간 퍼블리시는 호출자(Stream A 통합 계층)가 ledgerAppend/publisher를
  *   주입한 콜백으로 처리한다 — 워커는 부수효과 없는 판정+초안 생성에만 집중.
@@ -23,6 +22,7 @@
  */
 import type { HealthCheckConfig } from '@flagstorm/shared';
 import type { ScoringEventDraft } from '../ledger/types.js';
+import { evaluateHealthCheck } from '../engines/attackdefense.js';
 import type { HealthProbeResult, InstanceHandle, RunnerProvider } from '../providers/types.js';
 
 // ─────────────────────────────────────────────
@@ -46,14 +46,14 @@ export type EvaluateHealthFn = (
   result: HealthProbeResult,
 ) => HealthEvaluation;
 
-/** 결정적 판정에 필요한 연속 동일 결과 수 K (기본 2, FR-A10) */
+/** 결정적 판정에 필요한 연속 동일 결과 수 K (기본 2, FR-A10) — 엔진 상수와 동일 값 */
 export const HEALTH_CHECK_DEFAULT_K = 2;
-/** 방향성 판정(성공/실패 우세) 참조 창 크기 N (기본 3, "2-of-3") */
+/** 방향성 판정(성공/실패 우세) 참조 창 크기 N (기본 3, "2-of-3") — 엔진 상수와 동일 값 */
 export const HEALTH_CHECK_DEFAULT_N = 3;
 
 /**
- * 내장 K-of-N(2-of-3) 상태 판정기 — Stream E 엔진 미도입 시 기본값.
- * 시맨틱은 engines/attackdefense.ts evaluateHealthCheck와 동일하다:
+ * 기본 K-of-N(2-of-3) 상태 판정기 — engines/attackdefense.ts evaluateHealthCheck에
+ * 위임한다 (H5 — 이중 구현 제거). 시맨틱:
  * - 성공 스텔러트 ≥ K → 'up', 실패 스텔러트 ≥ K → 'down'
  * - 그 외: 최근 N 창의 우세 방향 → 'flaky_up'/'flaky_down'
  */
@@ -61,29 +61,12 @@ export function defaultEvaluateHealth(
   history: Array<{ ok: boolean }>,
   result: HealthProbeResult,
 ): HealthEvaluation {
-  const outcomes = [...history.map((h) => h.ok), result.ok];
-
-  let consecutiveOk = 0;
-  let consecutiveFail = 0;
-  for (let i = outcomes.length - 1; i >= 0; i--) {
-    const ok = outcomes[i]!;
-    if (ok && consecutiveFail === 0) consecutiveOk++;
-    else if (!ok && consecutiveOk === 0) consecutiveFail++;
-    else break;
-  }
-
-  const window = outcomes.slice(Math.max(0, outcomes.length - HEALTH_CHECK_DEFAULT_N));
-  const windowOk = window.filter(Boolean).length;
-  const windowFail = window.length - windowOk;
-
-  let state: HealthState;
-  if (consecutiveOk >= HEALTH_CHECK_DEFAULT_K) state = 'up';
-  else if (consecutiveFail >= HEALTH_CHECK_DEFAULT_K) state = 'down';
-  else if (windowOk > windowFail) state = 'flaky_up';
-  else if (windowFail > windowOk) state = 'flaky_down';
-  else state = result.ok ? 'flaky_up' : 'flaky_down';
-
-  return { state, consecutiveOk, consecutiveFail };
+  const evaluation = evaluateHealthCheck({ type: 'http' }, result, history);
+  return {
+    state: evaluation.state,
+    consecutiveOk: evaluation.consecutiveOk,
+    consecutiveFail: evaluation.consecutiveFail,
+  };
 }
 
 // ─────────────────────────────────────────────
@@ -267,6 +250,13 @@ export interface HealthCheckWorkerOptions {
    * 기본 false — 결정적 전환당 1회 (기존 동작, 하위 호환).
    */
   scoreEveryTick?: boolean;
+  /**
+   * 한 틱의 전체 인스턴스 초안을 모아 onScore를 1회 방출한다 (기본 false —
+   * 인스턴스당 호출). 대규모 이벤트에서 onScore 콜백 수(=영속화 append/
+   * 리더보드 발행 횟수)를 틱당 인스턴스 수 → 1로 줄인다 (NFR-1 배칭).
+   * 멱등성 키는 초안별로 동일하므로 방출 방식과 무관하게 원장 dedup은 유지된다.
+   */
+  batchPerTick?: boolean;
   /** 모든 상태 전이(플래키 포함) 알림 콜백 — 감사/퍼블리셔 연결 지점 */
   onStateChange?: (change: HealthStateChange) => Promise<void> | void;
   /**
@@ -281,12 +271,17 @@ export interface HealthCheckWorkerOptions {
 
 const DEFAULT_CHECK_INTERVAL_SEC = 30;
 
+/** 틱당 병렬 체크 인스턴스 동시성 상한 (H-2) — 프로바이더 부하와 처리량의 균형 */
+const HEALTH_CHECK_CONCURRENCY = 25;
+
 export class HealthCheckWorker {
   private readonly deps: Required<Pick<HealthCheckWorkerDeps, 'provider' | 'evaluateHealth' | 'historyStore' | 'now'>> &
     HealthCheckWorkerDeps;
   private eventId: string | null = null;
   private opts: HealthCheckWorkerOptions = {};
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** 재진입 가드 (H-2) — 이전 틱 실행 중 여부 */
+  private ticking = false;
   /** 인스턴스별 현재 헬스 상태 (전이 감지용) */
   private readonly states = new Map<string, HealthState>();
   /** 인스턴스별 마지막 결정적 상태 (중복 이벤트 방지) */
@@ -332,15 +327,33 @@ export class HealthCheckWorker {
 
   /** 테스트/관찰용: 주기 체크 1회 실행 (타이머 없이 직접 구동) */
   async runOnce(): Promise<void> {
-    await this.tick();
+    // 수동 구동은 재진입 가드 없이 직접 실행한다 (호출당 정확 1회 체크
+    // 계약 — start의 즉시 틱과 겹쳐도 수동 틱이 새지 않는다). 인터벌
+    // 틱과의 중복 체크는 가능하나 멱등 키(원장 dedup/lastDecisive)로 안전.
+    await this.runTick();
   }
 
   private async tick(): Promise<void> {
-    if (!this.eventId) return;
+    // 재진입 가드 (H-2): 이전 틱이 아직 실행 중이면 이번 틱을 건너뛴다 —
+    // 프로바이더가 느린 경우 setInterval 틱이 겹쳐 중복 체크/중복 채점 경로가
+    // 동시에 실행되는 것을 막는다.
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.runTick();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  /** 틱 1회의 본체 — 인스턴스 목록 조회 + 개별 체크 + (배칭 시) 초안 방출 */
+  private async runTick(): Promise<void> {
+    const eventId = this.eventId;
+    if (!eventId) return;
     let instances: InstanceHandle[];
     try {
       instances = await this.deps.provider.listInstances({
-        eventId: this.eventId,
+        eventId,
         status: ['running'],
       });
     } catch (err) {
@@ -348,18 +361,43 @@ export class HealthCheckWorker {
       this.deps.onError?.(err, { phase: 'list' });
       return;
     }
-    for (const inst of instances) {
-      try {
-        await this.checkInstance(inst);
-      } catch (err) {
-        // 개별 인스턴스 실패가 전체 스윕을 중단시키지 않는다 — onError 보고 (L4)
-        this.deps.onError?.(err, { phase: 'check', instanceId: inst.id });
-      }
+    // batchPerTick: 이 틱의 모든 인스턴스 초안을 수집해 onScore를 1회 방출.
+    // 미지정(false)이면 인스턴스당 즉시 방출 (기존 동작 — batch 미전달).
+    const useBatch = this.opts.batchPerTick === true;
+    const batch: ScoringEventDraft[] = [];
+    // 청크 병렬 (H-2): 인스턴스당 직렬 await는 3000 인스턴스 틱 1회를 수 분으로
+    // 만든다 — 동시성 상한을 둔 병렬로 체크한다. 인스턴스 체크는 상호 독립이라
+    // 청크 내 순서는 무관하다. 개별 실패는 onError로 보고되고 스윕을 계속한다.
+    for (let i = 0; i < instances.length; i += HEALTH_CHECK_CONCURRENCY) {
+      const chunk = instances.slice(i, i + HEALTH_CHECK_CONCURRENCY);
+      await Promise.all(
+        chunk.map((inst) =>
+          this.checkInstance(inst, useBatch ? batch : undefined).catch((err) => {
+            this.deps.onError?.(err, { phase: 'check', instanceId: inst.id });
+          }),
+        ),
+      );
+    }
+    if (useBatch && batch.length > 0) {
+      await this.opts.onScore?.(batch);
     }
   }
 
-  private async checkInstance(inst: InstanceHandle): Promise<void> {
+  private async checkInstance(
+    inst: InstanceHandle,
+    batch?: ScoringEventDraft[],
+  ): Promise<void> {
     const result = await this.deps.provider.healthCheck(inst.id);
+    // H-3: 프로브 실행 불가(데몬 호출 실패 등)는 서비스 unhealthy로 취급하지
+    // 않는다 — 이력 append/상태 전이/채점/규칙 트리거를 건너뛴다. 데몬 장애가
+    // 팀 실수로 채점되는 것(fail-open 누수)을 차단하고, onError로 보고한다.
+    if (result.unavailable) {
+      this.deps.onError?.(
+        new Error(`health probe unavailable for instance ${inst.id}`),
+        { phase: 'check', instanceId: inst.id },
+      );
+      return;
+    }
     const history = await this.deps.historyStore.load(inst.id);
     await this.deps.historyStore.append(inst.id, { ok: result.ok });
 
@@ -395,13 +433,14 @@ export class HealthCheckWorker {
     }
 
     // 채점 초안 방출 — scoreEveryTick이면 매 결정적 틱(FR-A2 누적),
-    // 기본은 결정적 전환만 (기존 동작).
+    // 기본은 결정적 전환만 (기존 동작). batchPerTick이면 초안을 배치가
+    // 수집하고 tick 종료 후 onScore를 1회 호출한다.
     if (this.opts.scoreEveryTick) {
-      if (decisiveUp) await this.emitScore(inst, 'up', result);
-      else if (decisiveDown) await this.emitScore(inst, 'down', result);
+      if (decisiveUp) await this.emitScore(inst, 'up', result, batch);
+      else if (decisiveDown) await this.emitScore(inst, 'down', result, batch);
     } else {
-      if (transitionedUp) await this.emitScore(inst, 'up', result);
-      else if (transitionedDown) await this.emitScore(inst, 'down', result);
+      if (transitionedUp) await this.emitScore(inst, 'up', result, batch);
+      else if (transitionedDown) await this.emitScore(inst, 'down', result, batch);
     }
   }
 
@@ -409,6 +448,7 @@ export class HealthCheckWorker {
     inst: InstanceHandle,
     state: 'up' | 'down',
     result: HealthProbeResult,
+    batch?: ScoringEventDraft[],
   ): Promise<void> {
     if (!this.opts.onScore || !this.eventId) return;
     const n = (this.transitionCounters.get(inst.id) ?? 0) + 1;
@@ -435,6 +475,11 @@ export class HealthCheckWorker {
         checkIntervalSec: this.opts.checkIntervalSec ?? DEFAULT_CHECK_INTERVAL_SEC,
       },
     };
+    if (batch) {
+      // batchPerTick: 즉시 호출하지 않고 틱 배치가 수집한다 (tick 종료 후 1회 방출)
+      batch.push(draft);
+      return;
+    }
     await this.opts.onScore([draft]);
   }
 

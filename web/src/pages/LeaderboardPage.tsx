@@ -26,12 +26,16 @@ export default function LeaderboardPage() {
     enabled: slug.length > 0,
   });
 
+  const socket = useEventSocket(slug, { token });
+  const useSocketData = socket.connected && socket.leaderboard !== null;
+
   const lbQuery = useQuery({
     queryKey: ['leaderboard', slug],
     queryFn: () => api.getLeaderboard(slug),
     enabled: slug.length > 0,
-    // WS 불가 환경 폴백 (FR-R3 성격의 읽기 폴백)
-    refetchInterval: 5000,
+    // WS 연결 중에는 저빈도 폴링으로 축소 (M3) — myTeam 순위 알림/하이라이트
+    // 소스는 REST이므로 완전 정지 대신 30초 유지. WS 불가 시 5초 폴백 (FR-R3).
+    refetchInterval: useSocketData ? 30_000 : 5_000,
   });
 
   // M4: 페이즈 목록 (하이브리드 이벤트 — 페이즈 탭 렌더링)
@@ -54,11 +58,10 @@ export default function LeaderboardPage() {
 
   const phases = phasesQuery.data ?? [];
   const activePhase = phases.find((p) => p.id === activePhaseId) ?? null;
+  // 선택된 탭 → 패널 라벨 association (WAI-ARIA tabs 패턴)
+  const activeTabId =
+    activePhaseId === null ? 'leaderboard-tab-overall' : `leaderboard-tab-${activePhaseId}`;
 
-  const socket = useEventSocket(slug, { token });
-
-  // WS 리더보드가 있으면 우선, 없으면 REST 폴백 데이터
-  const useSocketData = socket.connected && socket.leaderboard !== null;
   // 페이즈 뷰: 페이즈 리더보드 응답; 통합 뷰: 기존 WS/REST 경로
   const entries = activePhase
     ? (phaseLbQuery.data?.entries ?? [])
@@ -70,12 +73,12 @@ export default function LeaderboardPage() {
     ? (phaseLbQuery.data?.myTeam?.teamId ?? null)
     : (lbQuery.data?.myTeam?.teamId ?? null);
 
-  // 내 팀 순위 변경 추적 → aria-live 알림
+  // 내 팀 순위 변경 추적 → aria-live 알림.
+  // 순위는 REST myTeam 단일 소스 기준 (L7 — WS/REST 소스 혼용으로 인한
+  // 거짓 순위 변경 알림 방지). WS 스냅샷의 순위와 시차 존재 가능.
   const [rankAnnouncement, setRankAnnouncement] = useState('');
   const prevRankRef = useRef<number | null>(null);
-  const myRank =
-    lbQuery.data?.myTeam?.rank ??
-    (myTeamId ? (entries.find((e) => e.teamId === myTeamId)?.rank ?? null) : null);
+  const myRank = lbQuery.data?.myTeam?.rank ?? null;
 
   useEffect(() => {
     if (myRank == null) return;
@@ -152,6 +155,8 @@ export default function LeaderboardPage() {
           <button
             type="button"
             role="tab"
+            id="leaderboard-tab-overall"
+            aria-controls="leaderboard-tabpanel"
             aria-selected={activePhaseId === null}
             tabIndex={activePhaseId === null ? 0 : -1}
             className={`btn btn-small${activePhaseId === null ? ' btn-primary' : ''}`}
@@ -164,6 +169,8 @@ export default function LeaderboardPage() {
               key={phase.id}
               type="button"
               role="tab"
+              id={`leaderboard-tab-${phase.id}`}
+              aria-controls="leaderboard-tabpanel"
               aria-selected={activePhaseId === phase.id}
               tabIndex={activePhaseId === phase.id ? 0 : -1}
               className={`btn btn-small${activePhaseId === phase.id ? ' btn-primary' : ''}`}
@@ -194,30 +201,37 @@ export default function LeaderboardPage() {
         </div>
       )}
 
-      {/* 로딩/오류 — 페이즈 뷰는 페이즈 쿼리, 통합 뷰는 기존 WS/REST 경로 */}
-      {activePhase
-        ? phaseLbQuery.isPending && <p>{t('common.loading')}</p>
-        : lbQuery.isPending && !useSocketData && <p>{t('common.loading')}</p>}
+      {/* 탭 패널 — 로딩/오류/테이블 (WAI-ARIA tabs: 패널은 선택 탭과 association) */}
+      <div
+        id="leaderboard-tabpanel"
+        role="tabpanel"
+        aria-labelledby={activeTabId}
+        tabIndex={0}
+      >
+        {activePhase
+          ? phaseLbQuery.isPending && <p>{t('common.loading')}</p>
+          : lbQuery.isPending && !useSocketData && <p>{t('common.loading')}</p>}
 
-      {activePhase
-        ? phaseLbQuery.isError && <p className="form-error">{t('common.error')}</p>
-        : lbQuery.isError && !useSocketData && (
-            <p className="form-error">{t('common.error')}</p>
-          )}
+        {activePhase
+          ? phaseLbQuery.isError && <p className="form-error">{t('common.error')}</p>
+          : lbQuery.isError && !useSocketData && (
+              <p className="form-error">{t('common.error')}</p>
+            )}
 
-      {(activePhase
-        ? phaseLbQuery.isSuccess
-        : useSocketData || lbQuery.isSuccess) && (
-        <LeaderboardTable
-          entries={entries}
-          myTeamId={myTeamId}
-          modes={
-            activePhase
-              ? [activePhase.mode]
-              : (eventQuery.data?.modes ?? [])
-          }
-        />
-      )}
+        {(activePhase
+          ? phaseLbQuery.isSuccess
+          : useSocketData || lbQuery.isSuccess) && (
+          <LeaderboardTable
+            entries={entries}
+            myTeamId={myTeamId}
+            modes={
+              activePhase
+                ? [activePhase.mode]
+                : (eventQuery.data?.modes ?? [])
+            }
+          />
+        )}
+      </div>
     </div>
   );
 }

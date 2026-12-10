@@ -4,8 +4,14 @@
 import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { z } from 'zod';
+import type { Redis } from 'ioredis';
+import type {
+  LeaderboardEntry,
+  ScoringEvent,
+} from '@flagstorm/shared';
 import { events, teamMembers, teams, type EventRow, type TeamRow } from '../db/schema.js';
 import type { Db } from '../db/client.js';
+import type { ScoringEventDraft } from '../ledger/types.js';
 
 /** ZodError → 400 FastifyError (메시지에 필드 경로 포함) */
 export function badRequest(app: FastifyInstance, error: z.ZodError) {
@@ -40,17 +46,162 @@ export async function findUserTeamsInEvent(
     .where(and(eq(teamMembers.userId, userId), eq(teams.eventId, eventId)));
 }
 
+/**
+ * 제출/공격/캡처 등 참가자 쓰기 액션이 허용되는 이벤트 상태 게이트
+ * (FR-O1 라이프사이클 — submissions.ts/services.ts/hills.ts/training.ts가 공유).
+ * 종료 계열 상태(finished/archived/draft)에서는 409를 반환한다.
+ */
+export function isSubmittableStatus(status: string): boolean {
+  return status === 'live' || status === 'published';
+}
+
+/**
+ * 채점(크레딧)이 활성인 이벤트 상태 게이트 (보안 리뷰 L-4 / 코드 리뷰 M3).
+ * 종료 상태(finished/archived)에서는 홀딩/토큰/업타임 크레딧이 계속
+ * 누적되면 이벤트 종료 후 리더보드가 변하는 드립트가 생기므로 크레딧을
+ * 중단한다. 모드 워커(hills.ts 크레딧 헬퍼, index.ts 레인지 업타임,
+ * 스케줄러)가 공유한다.
+ */
+export function isScoringActiveStatus(status: string): boolean {
+  return status === 'published' || status === 'live' || status === 'scoring';
+}
+
+/**
+ * 이벤트 쓰기 권한 불리언 술어 — organizer/admin 또는 이벤트 생성자.
+ * assertEventWriter(throw 버전)와 동일 술어; 라우트 분기(예: FR-J6 게이트를
+ * 라이터에게만 면제)에 사용한다.
+ */
+export function isEventWriter(
+  user: { id: string; role: string } | null | undefined,
+  event: { createdBy: string },
+): boolean {
+  if (!user) return false;
+  return (
+    user.role === 'organizer' ||
+    user.role === 'admin' ||
+    event.createdBy === user.id
+  );
+}
+
 /** 이벤트 쓰기 권한: organizer/admin 또는 이벤트 생성자 */
 export function assertEventWriter(
   app: FastifyInstance,
   user: { id: string; role: string },
   event: { createdBy: string },
 ): void {
-  const allowed =
-    user.role === 'organizer' || user.role === 'admin' || event.createdBy === user.id;
-  if (!allowed) {
+  if (!isEventWriter(user, event)) {
     throw app.httpErrors.forbidden(
       'Requires organizer/admin role or event creator membership',
     );
   }
+}
+
+/**
+ * 공개 읽기 게이트 (M4) — draft 이벤트는 비라이터에게 404 (존재 자체를
+ * 숨긴다). 이벤트 상세(GET /events/:slug)와 동일한 규칙을 서브리지소트
+ * GET(문제/팀/공지/서비스/언덕/페이즈/레인지/통계/학습경로)에 적용한다.
+ * 라이터 판정은 assertEventWriter와 동일 술어(organizer/admin 또는 생성자).
+ */
+export function assertEventReadable(
+  app: FastifyInstance,
+  user: { id: string; role: string } | null | undefined,
+  event: { createdBy: string; status: string; slug: string },
+): void {
+  if (event.status !== 'draft') return;
+  const isWriter =
+    user?.role === 'organizer' ||
+    user?.role === 'admin' ||
+    event.createdBy === user?.id;
+  if (!isWriter) {
+    throw app.httpErrors.notFound(`Event not found: ${event.slug}`);
+  }
+}
+
+/**
+ * persistAndPublishScoringEvents가 소비하는 의존성의 최소 구조 형태 (H1) —
+ * 전체 AppDeps와 좁은 계약(PhaseTransitionDeps 등) 모두 호환된다.
+ */
+export interface ScoringPipelineDeps {
+  ledger: { append(drafts: ScoringEventDraft[]): Promise<ScoringEvent[]> };
+  leaderboard: {
+    applyScoringEvent(
+      eventId: string,
+      ev: {
+        teamId: string | null;
+        type: string;
+        pointsDelta: number;
+        id: number;
+      },
+    ): Promise<void>;
+    getLeaderboard(
+      eventSlug: string,
+      myTeamId?: string,
+    ): Promise<{ entries: LeaderboardEntry[] }>;
+  };
+  publisher: {
+    publishLeaderboard(
+      eventSlug: string,
+      entries: LeaderboardEntry[],
+      phaseId?: string,
+    ): Promise<void>;
+  };
+}
+
+/**
+ * 채점 파이프라인 공통 헬퍼 (H1) — 원장 append → 리더보드 반영(이벤트당
+ * applyScoringEvent 1회) → 리더보드 스냅샷 발행(배칭 1회).
+ * submissions/services/hills/phases/admin의 중복된 4단계 시퀀스를 단일
+ * 경로로 통합한다. 빈 초안이면 원장/발행 모두 생략한다.
+ */
+export async function persistAndPublishScoringEvents(
+  deps: ScoringPipelineDeps,
+  eventId: string,
+  eventSlug: string,
+  drafts: ScoringEventDraft[],
+): Promise<ScoringEvent[]> {
+  if (drafts.length === 0) return [];
+  const persisted = await deps.ledger.append(drafts);
+  for (const se of persisted) {
+    await deps.leaderboard.applyScoringEvent(eventId, {
+      teamId: se.teamId,
+      type: se.type,
+      pointsDelta: se.pointsDelta,
+      id: se.id,
+    });
+  }
+  const lb = await deps.leaderboard.getLeaderboard(eventSlug);
+  await deps.publisher.publishLeaderboard(eventSlug, lb.entries);
+  return persisted;
+}
+
+/** 레이트 리밋 판정 결과 (H2) */
+export interface RateLimitResult {
+  allowed: boolean;
+  /** 현재 창 누적 카운트 */
+  count: number;
+  /** 초과 시 클라이언트에 전달할 Retry-After 초 */
+  retryAfterSec: number;
+}
+
+/**
+ * 분당 레이트 리밋 판정 (H2) — Redis INCR + EXPIRE NX(60s) 패턴을
+ * 단일 헬퍼로 통합한다 (submits/attacks/restarts/captures/advances 5중 중복,
+ * WS submit 경로는 realtime/ws.ts가 동일 헬퍼 사용 — 6중 중복 제거).
+ * EXPIRE NX: TTL은 키에 없으면 설정 — 1회성 EXPIRE 실패가 다음 제출에서
+ * 자연 복구된다 (TTL 없는 키로 인한 영구 rate limit 방지; ws.ts와 동일 교훈).
+ * 429 응답·Retry-After 헤더·감사 기록은 호출자 책임 (액션 명명이 라우트마다
+ * 다르므로 헬퍼는 판정만 수행한다).
+ */
+export async function rateLimitHit(
+  redis: Redis,
+  key: string,
+  limit: number,
+): Promise<RateLimitResult> {
+  const count = await redis.incr(key);
+  await redis.expire(key, 60, 'NX');
+  if (count > limit) {
+    const ttl = await redis.ttl(key);
+    return { allowed: false, count, retryAfterSec: ttl > 0 ? ttl : 60 };
+  }
+  return { allowed: true, count, retryAfterSec: 60 };
 }

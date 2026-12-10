@@ -8,7 +8,7 @@
  * 접근성(NFR-4): 스냅샷 목록은 목록 요소, 확인/취소 버튼에 라벨, 결과
  * 메시지는 aria-live. i18n(NFR-5): 모든 문자열은 t('ops.backup.*') 키.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../api/client';
 import { adminApi } from '../api/adminClient';
@@ -29,6 +29,13 @@ export function BackupRestorePanel({ slug }: BackupRestorePanelProps) {
   /** 인라인 복원 확인 중인 스냅샷 id */
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  // 확인 버튼이 "복원" 버튼을 교체하며 포커스가 유실되지 않도록 (WCAG 2.4.3)
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // 확인 UI가 열릴 때 확인 버튼으로 포커스 이동 (동시 확인은 1개 — confirmingId)
+  useEffect(() => {
+    if (confirmingId !== null) confirmRef.current?.focus();
+  }, [confirmingId]);
 
   const backupsQuery = useQuery({
     queryKey: ['backups', slug],
@@ -64,7 +71,17 @@ export function BackupRestorePanel({ slug }: BackupRestorePanelProps) {
       await adminApi.restoreBackup(slug, snapshotId);
       setMessage({ kind: 'ok', text: t('ops.backup.restored') });
       setConfirmingId(null);
-      await queryClient.invalidateQueries({ queryKey: ['backups', slug] });
+      // 복원은 이벤트 전체를 되돌린다 — 스냅샷 목록뿐 아니라 이벤트 데이터
+      // 파생 쿼리 전체를 무효화해야 낡은 화면이 남지 않는다 (M7)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['backups', slug] }),
+        queryClient.invalidateQueries({ queryKey: ['event', slug] }),
+        queryClient.invalidateQueries({ queryKey: ['challenges', slug] }),
+        queryClient.invalidateQueries({ queryKey: ['teams', slug] }),
+        queryClient.invalidateQueries({ queryKey: ['leaderboard', slug] }),
+        queryClient.invalidateQueries({ queryKey: ['stats', slug] }),
+        queryClient.invalidateQueries({ queryKey: ['phases', slug] }),
+      ]);
     } catch (err) {
       setMessage({
         kind: 'error',
@@ -92,9 +109,8 @@ export function BackupRestorePanel({ slug }: BackupRestorePanelProps) {
 
       {message && (
         <p
-          className={message.kind === 'ok' ? 'field-error' : 'form-error'}
+          className={message.kind === 'ok' ? 'message-ok' : 'message-error'}
           role={message.kind === 'ok' ? 'status' : 'alert'}
-          style={message.kind === 'ok' ? { color: 'var(--success)' } : undefined}
         >
           {message.text}
         </p>
@@ -124,6 +140,7 @@ export function BackupRestorePanel({ slug }: BackupRestorePanelProps) {
                   <button
                     type="button"
                     className="btn btn-small btn-primary"
+                    ref={confirmRef}
                     onClick={() => void handleRestore(snapshot.id)}
                     disabled={restoringId !== null}
                   >

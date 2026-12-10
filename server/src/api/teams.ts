@@ -10,6 +10,7 @@ import type { Db } from '../db/client.js';
 import type { AppDeps, AppOptions } from '../app.js';
 import { mapTeam } from './mappers.js';
 import {
+  assertEventReadable,
   badRequest,
   findEventBySlug,
   findUserTeamsInEvent,
@@ -18,6 +19,16 @@ import { requireAuth } from './auth.js';
 
 const JOIN_CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 export const JOIN_CODE_LENGTH = 8;
+
+/**
+ * M5 — 팀 크기/수 제한 기본값. 이벤트 설정 필드 없이 라우트 상수로 강제한다
+ * (설정 주도 제한은 후속 — EventConfig 확장 필요).
+ * - MAX_TEAM_MEMBERS: 팀 정원 (조인 시 정원 초과 409)
+ * - MAX_CREATED_TEAMS_PER_USER_PER_EVENT: 사용자당 이벤트별 팀 생성 수 상한
+ *   (다중 팀 양산 → 리더보드 그라인딩 완화; 개인전도 1~2개 팀면 충분)
+ */
+export const MAX_TEAM_MEMBERS = 12;
+export const MAX_CREATED_TEAMS_PER_USER_PER_EVENT = 3;
 
 /** 팀 이름 → kebab-case 슬러그 기본값 */
 export function kebabCase(name: string): string {
@@ -95,6 +106,19 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
         if (!parsed.success) throw badRequest(app, parsed.error);
         const name = parsed.data.name;
 
+        // M5 — 사용자당 이벤트별 팀 생성 수 상한 (리더보드 그라인딩 방지)
+        const [{ createdCount }] = await db
+          .select({ createdCount: sql<number>`COUNT(*)::int` })
+          .from(teams)
+          .where(
+            and(eq(teams.eventId, event.id), eq(teams.createdBy, user.id)),
+          );
+        if (createdCount >= MAX_CREATED_TEAMS_PER_USER_PER_EVENT) {
+          throw app.httpErrors.conflict(
+            `You have already created ${MAX_CREATED_TEAMS_PER_USER_PER_EVENT} teams in this event (join an existing team instead)`,
+          );
+        }
+
         const existing = await db
           .select({ slug: teams.slug })
           .from(teams)
@@ -166,6 +190,16 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
         if (existingMember) {
           throw app.httpErrors.conflict('Already a member of this team');
         }
+        // M5 — 팀 정원 확인 (초과 시 조인 거부 409)
+        const [{ memberCount }] = await db
+          .select({ memberCount: sql<number>`COUNT(*)::int` })
+          .from(teamMembers)
+          .where(eq(teamMembers.teamId, team.id));
+        if (memberCount >= MAX_TEAM_MEMBERS) {
+          throw app.httpErrors.conflict(
+            `Team is full (max ${MAX_TEAM_MEMBERS} members)`,
+          );
+        }
         const [member] = await db
           .insert(teamMembers)
           .values({ teamId: team.id, userId: user.id, role: 'member' })
@@ -194,6 +228,8 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
       { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
         const rows = await db
           .select({
             team: teams,
@@ -212,6 +248,8 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
       { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const team = await db.query.teams.findFirst({
           where: and(eq(teams.id, req.params.teamId), eq(teams.eventId, event.id)),
         });

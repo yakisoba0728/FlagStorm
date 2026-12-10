@@ -1024,4 +1024,164 @@ describe('이벤트 API', () => {
     expect(Array.isArray(body.services)).toBe(true);
     expect(Array.isArray(body.hills)).toBe(true);
   });
+
+  it('attackEvidenceRegex ReDoS 가드 (security M-2) — 중첩 수량사 패턴은 400, 유효 패턴은 201', async () => {
+    const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
+
+    // ReDoS 위험 패턴 (중첩 수량사) → 400
+    const redos = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: {
+        slug: eventSlug('redos'),
+        name: 'ReDoS Guard',
+        modes: ['attack_defense'],
+        config: {
+          attackDefense: { attackEvidenceRegex: '(a+)+$' },
+        },
+      },
+    });
+    expect(redos.statusCode).toBe(400);
+
+    // 유효하고 ReDoS 위험 없는 패턴 → 201 + 설정 보존
+    const okSlug = eventSlug('evid');
+    const ok = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: {
+        slug: okSlug,
+        name: 'Evidence Regex',
+        modes: ['attack_defense'],
+        config: {
+          attackDefense: { attackEvidenceRegex: '^FLAGSTORM\\{.+\\}$' },
+          jeopardy: { hintRefundPolicy: 'full' },
+        },
+      },
+    });
+    expect(ok.statusCode).toBe(201);
+    const created = ok.json() as Event;
+    expect(created.config.attackDefense?.attackEvidenceRegex).toBe(
+      '^FLAGSTORM\\{.+\\}$',
+    );
+    // FR-J10/A11 신규 설정 필드 보존 확인
+    expect(created.config.jeopardy?.hintRefundPolicy).toBe('full');
+
+    // 알 수 없는 ownServiceFlagPolicy 값 → 400 (열거형 강제)
+    const badPolicy = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: {
+        slug: eventSlug('policy'),
+        name: 'Bad Policy',
+        modes: ['attack_defense'],
+        config: {
+          attackDefense: { ownServiceFlagPolicy: 'full_points' },
+        },
+      },
+    });
+    expect(badPolicy.statusCode).toBe(400);
+  });
+
+  it('M4 — draft 이벤트 서브리지소트 GET은 비라이터에게 404, 라이터는 200', async () => {
+    const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
+    const slug = eventSlug('draftsub');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: { slug, name: 'Draft Sub Resources', modes: ['jeopardy'] },
+    });
+    expect(created.statusCode).toBe(201);
+    // published → draft 전이 (서브리지소트가 존재하지 않는 시나리오 재현용)
+    const patched = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}/status`,
+      headers: user.headers,
+      payload: { status: 'draft' },
+    });
+    expect(patched.statusCode).toBe(200);
+
+    // 비라이터(비로그인) — 공개 읽기 서브리지소트는 404 (draft 존재 숨김),
+    // 인증 필수 라우트(teams/stats)는 401 (게이트 순서: 인증 → draft 검사)
+    for (const path of [
+      `/api/events/${slug}/challenges`,
+      `/api/events/${slug}/announcements`,
+      `/api/events/${slug}/services`,
+      `/api/events/${slug}/hills`,
+      `/api/events/${slug}/phases`,
+    ]) {
+      const res = await ctx.app.inject({ method: 'GET', url: path });
+      expect(res.statusCode, path).toBe(404);
+    }
+    for (const path of [
+      `/api/events/${slug}/teams`,
+      `/api/events/${slug}/stats`,
+    ]) {
+      const res = await ctx.app.inject({ method: 'GET', url: path });
+      expect(res.statusCode, path).toBe(401);
+    }
+
+    // 인증된 비라이터(일반 사용자) — 모든 서브리지소트 GET 404 (draft 게이트)
+    const player = await registerUser(ctx.app);
+    for (const path of [
+      `/api/events/${slug}/challenges`,
+      `/api/events/${slug}/teams`,
+      `/api/events/${slug}/announcements`,
+      `/api/events/${slug}/services`,
+      `/api/events/${slug}/hills`,
+      `/api/events/${slug}/phases`,
+      `/api/events/${slug}/stats`,
+    ]) {
+      const res = await ctx.app.inject({
+        method: 'GET',
+        url: path,
+        headers: player.headers,
+      });
+      expect(res.statusCode, path).toBe(404);
+    }
+
+    // 라이터(생성자) — 200
+    for (const path of [
+      `/api/events/${slug}/challenges`,
+      `/api/events/${slug}/teams`,
+      `/api/events/${slug}/hills`,
+      `/api/events/${slug}/stats`,
+    ]) {
+      const res = await ctx.app.inject({
+        method: 'GET',
+        url: path,
+        headers: user.headers,
+      });
+      expect(res.statusCode, path).toBe(200);
+    }
+  });
+
+  it('오류 본문 계약 (review-contracts) — code 필드 (404/400)', async () => {
+    const missing = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/events/definitely-missing-xyz',
+    });
+    expect(missing.statusCode).toBe(404);
+    const missingBody = missing.json() as { code?: string; message?: string };
+    expect(missingBody.code).toBe('not_found');
+    expect(missingBody.message).toBeTruthy();
+
+    // 400 (잘못된 슬러그) — code=bad_request
+    const user = await registerUser(ctx.app);
+    await promoteToOrganizer(ctx.db, user.id);
+    const bad = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: { slug: 'INVALID SLUG!', name: 'X', modes: ['jeopardy'] },
+    });
+    expect(bad.statusCode).toBe(400);
+    const badBody = bad.json() as { code?: string };
+    expect(badBody.code).toBe('bad_request');
+  });
 });

@@ -8,6 +8,7 @@
  * 접근성(NFR-4): 테이블에 aria-label, 갱신 버튼, 데이터 영역 aria-live.
  * i18n(NFR-5): 모든 문자열은 t('ops.stats.*') 키.
  */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { adminApi } from '../api/adminClient';
 import { useI18n } from '../i18n';
@@ -54,7 +55,17 @@ export function StatsDashboard({ slug }: StatsDashboardProps) {
     enabled: slug.length > 0,
   });
 
+  // 수동 갱신 완료 알림 — 섹션 전체 aria-live(5초 낭독) 대신 변경 이벤트만 (P2)
+  const [refreshAnnouncement, setRefreshAnnouncement] = useState('');
+
   const stats = statsQuery.data;
+  // 막대 폭 기준 최대값 — 행 맵 안에서 매번 계산하지 않고 1회 계산한다
+  const maxIntensity = stats
+    ? Math.max(...stats.submissionIntensity.map((p) => p.count), 0)
+    : 0;
+  const maxCategoryChallenges = stats
+    ? Math.max(...stats.categoryDistribution.map((r) => r.challengeCount), 0)
+    : 0;
 
   return (
     <section className="card" aria-labelledby="stats-dashboard-heading">
@@ -65,12 +76,21 @@ export function StatsDashboard({ slug }: StatsDashboardProps) {
         <button
           type="button"
           className="btn btn-small"
-          onClick={() => void statsQuery.refetch()}
+          onClick={() => {
+            void statsQuery.refetch().then((result) => {
+              if (result.isSuccess) setRefreshAnnouncement(t('ops.stats.refreshDone'));
+            });
+          }}
           disabled={statsQuery.isFetching}
         >
           {t('ops.stats.refresh')}
         </button>
       </div>
+
+      {/* 갱신 완료 알림 (스크린리더) */}
+      <p role="status" aria-live="polite" className="visually-hidden" style={{ margin: 0 }}>
+        {refreshAnnouncement}
+      </p>
 
       {statsQuery.isPending && <p>{t('common.loading')}</p>}
       {statsQuery.isError && <p className="form-error">{t('ops.stats.loadError')}</p>}
@@ -80,7 +100,7 @@ export function StatsDashboard({ slug }: StatsDashboardProps) {
       )}
 
       {stats && (
-        <div aria-live="polite">
+        <div>
           {/* 제출 강도 (시간 버킷) */}
           <h3 className="section-heading">{t('ops.stats.submissionIntensity')}</h3>
           {stats.submissionIntensity.length === 0 ? (
@@ -95,21 +115,15 @@ export function StatsDashboard({ slug }: StatsDashboardProps) {
                 </tr>
               </thead>
               <tbody>
-                {stats.submissionIntensity.map((point) => {
-                  const max = Math.max(
-                    ...stats.submissionIntensity.map((p) => p.count),
-                    0,
-                  );
-                  return (
-                    <tr key={point.bucket}>
-                      <td>{point.bucket}</td>
-                      <td className="num">{point.count}</td>
-                      <td style={{ minWidth: '120px' }}>
-                        <Bar percent={barWidth(point.count, max)} />
-                      </td>
-                    </tr>
-                  );
-                })}
+                {stats.submissionIntensity.map((point) => (
+                  <tr key={point.bucket}>
+                    <td>{point.bucket}</td>
+                    <td className="num">{point.count}</td>
+                    <td style={{ minWidth: '120px' }}>
+                      <Bar percent={barWidth(point.count, maxIntensity)} />
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           )}
@@ -160,24 +174,18 @@ export function StatsDashboard({ slug }: StatsDashboardProps) {
                 </tr>
               </thead>
               <tbody>
-                {stats.categoryDistribution.map((row) => {
-                  const maxChallenges = Math.max(
-                    ...stats.categoryDistribution.map((r) => r.challengeCount),
-                    0,
-                  );
-                  return (
-                    <tr key={row.category}>
-                      <td>{row.category}</td>
-                      <td className="num">{row.challengeCount}</td>
-                      <td className="num">
-                        {row.solveCount}
-                        <div style={{ marginTop: '0.25rem', minWidth: '80px' }}>
-                          <Bar percent={barWidth(row.solveCount, maxChallenges)} />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {stats.categoryDistribution.map((row) => (
+                  <tr key={row.category}>
+                    <td>{row.category}</td>
+                    <td className="num">{row.challengeCount}</td>
+                    <td className="num">
+                      {row.solveCount}
+                      <div style={{ marginTop: '0.25rem', minWidth: '80px' }}>
+                        <Bar percent={barWidth(row.solveCount, maxCategoryChallenges)} />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           )}

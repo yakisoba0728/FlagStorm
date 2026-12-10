@@ -6,7 +6,7 @@
  * (같은 입력 → 같은 키, ADR-004).
  */
 import { createHmac } from 'node:crypto';
-import type { ChallengeConfig, FlagConfig } from '@flagstorm/shared';
+import type { ChallengeConfig, FlagConfig, UnlockConfig } from '@flagstorm/shared';
 import type { ScoringEventDraft } from '../ledger/types.js';
 import type { JeopardySolveInput } from './types.js';
 
@@ -17,10 +17,14 @@ export interface FlagNormalization {
 }
 
 /**
- * 플래그 원문을 이벤트 설정에 따라 정규화한다 (FR-J2).
+ * 플래그 원문을 이벤트 설정에 따라 정규화한다 (FR-J2/FR-J14).
  * - trim: 앞뒤 공백 제거
  * - caseInsensitive: 소문자화
- * 멱등: normalize(normalize(x)) === normalize(x).
+ * - NFC 정규화는 항상 적용 (옵션 아님 — FR-J14): 동일해 보이는 Unicode도
+ *   코드포인트 시퀀스가 다를 수 있다(예: 자모 분해 Hangul 한 vs 완성형
+ *   한, 결합 문자 순서 차이). NFC를 **마지막 단계**에 적용해 출력이 항상
+ *   NFC 안정적이 되도록 한다 —멱등: normalize(normalize(x)) === normalize(x)
+ *   (NFC 후 재적용이 항등인 성질을 이용).
  */
 export function normalizeFlag(
   payload: string,
@@ -29,7 +33,7 @@ export function normalizeFlag(
   let value = payload;
   if (norm.trim) value = value.trim();
   if (norm.caseInsensitive) value = value.toLowerCase();
-  return value;
+  return value.normalize('NFC');
 }
 
 /**
@@ -57,7 +61,11 @@ export function normalizeFlag(
  * 이 휴리스틱은 보수적(과잉 거부)일 수 있으며, 운영자는 패턴을 단순화하면
  * 된다. 길이 상한과 invalid-regex 거부(절대 throw 금지)가 1차 방어선이다.
  */
-const MAX_REGEX_PATTERN_LENGTH = 200;
+/**
+ * regex 플래그 패턴 길이 상한 (FR-J2 ReDoS 방지). attackEvidenceRegex 등
+ * 다른 regex 검증 경로에서도 재사용 가능하도록 export한다 (security M-2).
+ */
+export const MAX_REGEX_PATTERN_LENGTH = 200;
 
 /** 두 문자열이 공통 접두어를 갖는지 (길이 > 0) */
 function sharesCommonPrefix(a: string, b: string): boolean {
@@ -187,8 +195,11 @@ function bodyHasAmbiguousAlternation(body: string): boolean {
 /**
  * ReDoS 위험 패턴 판정 (가드 규칙 2·3): 중첩 수량사 또는 양자화 그룹의
  * 모호한 선택지가 있으면 true (→ validateFlag가 거부).
+ *
+ * export: API 계층(events.ts attackEvidenceRegex 설정 검증, services.ts
+ * 공격 시점 fail-closed)이 동일 휴리스틱을 재사용한다 — 단일 진실 원천.
  */
-function hasReDoSRisk(pattern: string): boolean {
+export function hasReDoSRisk(pattern: string): boolean {
   /** 괄호 스택: 그룹 본문(문자열 누적) + 본문 내 수량사 여부 */
   const stack: Array<{ hasQuantifier: boolean; body: string[] }> = [];
   /** 직전 원자가 닫힌 그룹인지 (수량사가 그룹에 적용되는지 판정) */
@@ -374,19 +385,23 @@ export function validateFlag(
  * - 경과 시간이 음수(now < publishedAt)면 0으로 클램프.
  * - 결과 never negative: 최종 `max(0, …)` 클램프, 정수 반올림(floor).
  * - params 누락/비유한 값이면 감점 0 (방어적 기본값).
+ * - challenge.points가 비유한 값(NaN/Infinity)이면 기본 배점 0 (방어적
+ *   기본값 — 스펙 §7 NaN 엣지 케이스).
  */
 export function computeDecayedPoints(
   challenge: { points: number; config: ChallengeConfig },
   publishedAt: Date,
   now: Date,
 ): number {
-  const points = challenge.points;
+  const points = Number.isFinite(challenge.points) ? challenge.points : 0;
   const decay = challenge.config.decay;
   const type = decay?.type ?? 'none';
 
   if (type === 'none') return points;
 
-  const elapsedMs = Math.max(0, now.getTime() - publishedAt.getTime());
+  // Invalid Date(publishedAt/now) → NaN 차이는 0 경과로 취급 (방어적 기본값)
+  const elapsedRaw = now.getTime() - publishedAt.getTime();
+  const elapsedMs = Number.isFinite(elapsedRaw) ? Math.max(0, elapsedRaw) : 0;
 
   let decayed = points;
   if (type === 'linear') {
@@ -516,6 +531,9 @@ export function computeSolveEvents(input: JeopardySolveInput): ScoringEventDraft
  * HINT_COST: delta = −hint.cost (음수), 키 `hint:{teamId}:{challengeId}:{hintId}`
  * — 힌트당 1회 구매 멱등. 존재하지 않는 hintId면 빈 배열 (예외 없음).
  * source 'native', subject는 풀이 이벤트와 같은 형태 + hintId.
+ *
+ * 방어: hint.cost가 비유한 값이면 0, 음수 비용은 0으로 클램프한다 ( 힌트
+ * 비용은 차감 항목 — 음수 비용이 양수 보너스를 만드는 것은 설정 오류).
  */
 export function computeHintPurchaseEvents(
   challenge: HintableChallenge,
@@ -525,8 +543,9 @@ export function computeHintPurchaseEvents(
   const hint = challenge.config.hints.find((h) => h.id === hintId);
   if (!hint) return [];
 
+  const cost = Number.isFinite(hint.cost) ? Math.max(0, hint.cost) : 0;
   // -0을 +0으로 정규화 (Object.is 동등성 일관성)
-  const delta = hint.cost === 0 ? 0 : -hint.cost;
+  const delta = cost === 0 ? 0 : -cost;
 
   return [
     {
@@ -544,4 +563,117 @@ export function computeHintPurchaseEvents(
       },
     },
   ];
+}
+
+// ─────────────────────────────────────────────
+// 문제 공개 게이트 (FR-J6)
+// ─────────────────────────────────────────────
+
+/** 문제 공개 게이트 평가 컨텍스트 (FR-J6) */
+export interface ChallengeGateContext {
+  /** 게이트 평가 기준 시각 */
+  now: Date;
+  /**
+   * 팀이 푼 문제 목록 — 카테고리/선행 풀이 조건 평가에 사용.
+   * category는 문제의 카테고리 문자열 (Challenge.category와 동일 열거).
+   */
+  solved: Array<{ category: string }>;
+}
+
+/** evaluateChallengeGate 반환 — 공개 여부 + 판정 근거 (감사/시뮬레이터용) */
+export interface ChallengeGateResult {
+  open: boolean;
+  reason: string;
+}
+
+/**
+ * 문제 공개 게이트를 평가한다 (FR-J6). 예외를 던지지 않는다.
+ *
+ * 순수 함수 — 공개 게이트는 채점이 아니라 가시성 판정이며, DB/부수효과
+ * 없이 결정적으로 평가한다. 소비자는 api 라우트(문제 목록/상세 강제)와
+ * 규칙 시뮬레이터다 (엔진은 판정 로직만 제공하고 강제 자체는 호출자 책임).
+ *
+ * UnlockConfig.type별 시맨틱:
+ * - 미설정 또는 'immediate': 항상 공개 ('immediate').
+ * - 'time': params.at(ISO 문자열 또는 Date) 이상이면 공개. at 누락/invalid
+ *   이거나 now가 Invalid면 공개 (fail-open — 설정 오류로 문제를 숨기는
+ *   것보다 표시하는 것이 낫다, 문서화된 폴백).
+ * - 'category': params.categoryId 카테고리의 풀이 수가
+ *   params.requiresSolved 이상이면 공개. categoryId 누락이면 전체 카테고리
+ *   카운트, requiresSolved 누락/비유한이면 1 (문서화된 폴백). 게이트의
+ *   categoryId가 문제 자신의 카테고리와 별개임에 유의 — 설정된 categoryId
+ *   기준으로만 평가한다.
+ * - 'sequential': 푼 문제 수가 params.requiresSolved 이상이면 공개
+ *   (누락/비유한이면 1 — "이전 문제 1개 풀이" 기본, FR-J6 "이전 문제
+ *   풀이 조건").
+ * - 알 수 없는 타입(런타임 우회): 미공개 (보수적 — evaluateCapture의
+ *   unknown 처리 관행 준용).
+ *
+ * 결정적: 같은 입력 → 같은 결과 (게이트 평가는 채점 이벤트와 무관하므로
+ * 멱등 키 없이 순수 판정만 반환한다).
+ */
+export function evaluateChallengeGate(
+  unlock: UnlockConfig | undefined,
+  ctx: ChallengeGateContext,
+): ChallengeGateResult {
+  const type = unlock?.type;
+  const solved = Array.isArray(ctx?.solved) ? ctx.solved : [];
+
+  switch (type) {
+    case undefined:
+    case 'immediate':
+      return { open: true, reason: 'immediate' };
+
+    case 'time': {
+      const raw = unlock?.params?.at;
+      const at =
+        raw instanceof Date
+          ? raw
+          : typeof raw === 'string'
+            ? new Date(raw)
+            : undefined;
+      if (!at || Number.isNaN(at.getTime())) {
+        return { open: true, reason: 'time_gate_invalid_at_fail_open' };
+      }
+      const nowMs = ctx?.now?.getTime();
+      if (nowMs === undefined || Number.isNaN(nowMs)) {
+        return { open: true, reason: 'time_gate_invalid_now_fail_open' };
+      }
+      return nowMs >= at.getTime()
+        ? { open: true, reason: 'time_reached' }
+        : { open: false, reason: 'time_not_reached' };
+    }
+
+    case 'category': {
+      const params = unlock?.params ?? {};
+      const categoryId =
+        typeof params.categoryId === 'string' ? params.categoryId : undefined;
+      const requiresSolved =
+        typeof params.requiresSolved === 'number' &&
+        Number.isFinite(params.requiresSolved)
+          ? params.requiresSolved
+          : 1;
+      const count = solved.filter(
+        (s) => categoryId === undefined || s?.category === categoryId,
+      ).length;
+      const label = categoryId ?? '*';
+      return count >= requiresSolved
+        ? { open: true, reason: `category ${label}: ${count} >= ${requiresSolved}` }
+        : { open: false, reason: `category ${label}: ${count} < ${requiresSolved}` };
+    }
+
+    case 'sequential': {
+      const rawRequires = unlock?.params?.requiresSolved;
+      const requiresSolved =
+        typeof rawRequires === 'number' && Number.isFinite(rawRequires)
+          ? rawRequires
+          : 1;
+      return solved.length >= requiresSolved
+        ? { open: true, reason: `solved ${solved.length} >= ${requiresSolved}` }
+        : { open: false, reason: `solved ${solved.length} < ${requiresSolved}` };
+    }
+
+    default:
+      return { open: false, reason: 'unknown_gate_type' };
+  }
 }

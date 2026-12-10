@@ -332,3 +332,39 @@
     상태: 서버(3001) + 컨테이너(flagstorm-lt-pg:5436, flagstorm-lt-redis:6383) 기동
     유지 중 — 검토 후 `docker rm -f`로 정리 가능. **양 게이트(E2E+부하) 충족 → M1
     완료 선언 가능.**
+
+- **문서/제품 리뷰 (review-docs-product, 2026-12-11)**: docs/* + README 전수
+  코드 대조 검증 완료. 주요 드리픽 수정: (1) 03-data-model — M4/M5 테이블 7종
+  (phases/phase_snapshots/range_templates/training_progress/badges/user_badges/
+  backup_snapshots) + instances.spec_snapshot 추가, Redis 키 표를 실제 구현
+  (lb:bd/applied, feed:{eventSlug}, seq:, hc:{instanceId}, rt:채널)으로 갱신,
+  scoring 타입 목록 보강(SECOND_BLOOD/RANGE_*). (2) operations — 메트릭 목록을
+  실제(metrics.ts)와 일치, readyz 범위(DB/Redis만) 정정, METRICS_TOKEN 미구현
+  표시, 복구 경로 /restore, backup.sh/offline-*.sh 참조, 스케일아웃 예시를 실제
+  오버라이드 파일(scale+업스트림 열거)과 일치. (3) admin-guide — 역할 게이트
+  실제 규칙(assertEventWriter), 미구현 설정 필드 백로그 표시(decayModel/
+  hintRefundPolicy/ownServiceFlagPolicy/scoringModel), 엔드포인트 경로 정정
+  (admin/adjust-score, restore, challenges/import), 페이즈 검증/쿼리 파라미터
+  정정, 레인지 quiesce 훅 미존재 정정. (4) challenge-creator-guide — NFC/
+  멀티플래그/프리픽스 미구현 표시, unlock 게이트 판정 미구현 표시, CSV 컬럼은
+  클라이언트 매핑 6종만 지원(나머지 컬럼 무시), 응답 형식 정합. (5) spec — FR에
+  (구현)/(백로그) 주석 16건. (6) decisions 백로그 12건 추가. (7) README — 개발
+ Quickstart에 환경변수/export 절차 추가(기존엔 누락으로 기동 불가), 테스트
+  인프라 자동 기동/포트 충돌 주의. (8) charter — Custom=규칙 오버레이 명시.
+  교훈: 문서 드리픽은 "문서가 주장하는 필드명/경로/동작"을 코드에서 grep으로
+  하나씩 확인할 때만 잡힌다 — 특히 설정 필드(저장은 되나 미소비: decayDefault/
+  hintDefaultCost)와 엔드포인트 경로 계열이 반복 드리픽 원천.
+
+- **문서 리뷰 2차 통합 (2026-12-11, 팀리드 전달 2건)**: (1) review-observability
+  H-2 — operations.md §6.2 Grafana 'monitoring' 프로파일 주장이 실제 compose에
+  없음(profiles 0 매치) 확인 → "번들 아님 + 수동 오버라이드 예시"로 정정. §2.2는
+  compose 갱신(COOKIE_SECURE/CORS_ORIGINS/RATE_LIMIT_* FLAGSTORM_* 매핑 추가됨)에
+  맞춰 서버변수-매핑 표 재작성. §4.2는 backup.sh 갱신(--clean --if-exists,
+  redis-dump.rdb, MANIFEST)에 맞춰 산출물 표 + Redis 복구 절차 추가. (2) 추적
+  매트릭스 — spec에 FR-J10/J11, FR-A4, FR-K6 주석 추가, creator-guide FR-J11
+  문구 정정(소급 재계산 엔진 백로그), decisions.md에 "제품 완성도 갭 분류"
+  절 추가((a) 구현 권고: J6/J7/J10 — (b) 백로그 유보: J11/J12/A4/A11/K1/K6/R3 —
+  결정 필요: FR-G3). **신규 발견**: FR-G3 동점 체인 2단계 스펙("제출 수 최소")
+  vs 구현("많을수록 우선", compareFRG3 subB-subA) 불일치 — 문서는 구현에
+  정렬하고 결정 필요 항목으로 기록. 최종 teamId tie-break는 스펙에 없던
+  구현 디테일 → 3개 문서(spec/creator-guide/data-model)에 반영.

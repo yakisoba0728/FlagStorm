@@ -8,15 +8,7 @@ import { useI18n } from '../i18n';
 import { ChallengeCard } from '../components/ChallengeCard';
 import { ChallengeModal } from '../components/ChallengeModal';
 import { TeamPanel } from '../components/TeamPanel';
-
-const STATUS_BADGE_CLASS: Record<string, string> = {
-  draft: 'badge badge-draft',
-  published: 'badge',
-  live: 'badge badge-live',
-  scoring: 'badge badge-live',
-  finished: 'badge badge-finished',
-  archived: 'badge badge-archived',
-};
+import { STATUS_BADGE_CLASS, eventStatusLabelKey } from '../components/eventStatus';
 
 /** 대회 보드 (UX-2): 카테고리별 문제 그리드 + 문제 상세 모달 */
 export default function EventBoardPage() {
@@ -24,6 +16,8 @@ export default function EventBoardPage() {
   const { t } = useI18n();
   const { user } = useAuth();
   const [selected, setSelected] = useState<Challenge | null>(null);
+  // 구매한 힌트 id — 모달 재오픈에도 유지 (M5: 서버가 목록에 미노출)
+  const [purchasedHintIds, setPurchasedHintIds] = useState<Set<string>>(new Set());
 
   const eventQuery = useQuery({
     queryKey: ['event', slug],
@@ -76,10 +70,8 @@ export default function EventBoardPage() {
             {event.name}
           </h1>
           <p className="page-subheading" style={{ marginBottom: 0 }}>
-            <span className={STATUS_BADGE_CLASS[event.status] ?? 'badge'}>
-              {t(
-                `home.status${event.status.charAt(0).toUpperCase()}${event.status.slice(1)}`,
-              )}
+            <span className={STATUS_BADGE_CLASS[event.status]}>
+              {t(eventStatusLabelKey(event.status))}
             </span>{' '}
             {event.modes.map((mode) => (
               <span key={mode} className="chip" style={{ marginLeft: '0.25rem' }}>
@@ -130,7 +122,8 @@ export default function EventBoardPage() {
           <Link to={`/events/${event.slug}/watch`} className="btn btn-small">
             {t('nav.watch')}
           </Link>
-          {user && (
+          {/* 운영 링크는 writer 이상 역할에만 노출 (M6 — 서버 권한과 동일선상) */}
+          {user && user.role !== 'player' && (
             <Link to={`/admin/events/${event.slug}`} className="btn btn-small">
               {t('nav.admin')}
             </Link>
@@ -169,6 +162,12 @@ export default function EventBoardPage() {
         <ChallengeModal
           eventSlug={event.slug}
           challenge={selected}
+          purchasedHintIds={purchasedHintIds}
+          onHintPurchased={(hintId) => {
+            setPurchasedHintIds((prev) => new Set(prev).add(hintId));
+            // 구매로 변한 파생 필드(solveCount/myStatus 등) 갱신 (M5)
+            void challengesQuery.refetch();
+          }}
           onClose={() => setSelected(null)}
           onSolved={() => {
             // solved 상태 갱신을 위해 목록 재조회

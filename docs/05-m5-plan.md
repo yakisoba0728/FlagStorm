@@ -5,6 +5,18 @@
 > `docs/03-data-model.md`(14 테이블), `docs/decisions.md`(ADR-003 스택·ADR-004 채점), `deploy/`, `server/src/providers/`,
 > `.omc/reviews/m1-loadtest-evidence.md`(스케일아웃 경로)
 
+> **구현 정합 노트 (2026-12-11)**: M5는 완료됨 (`docs/decisions.md` M2-M5 요약).
+> 설계 대비 구현 편차: (1) 복구 엔드포인트는 `POST /api/events/:slug/restore`
+> (본문 `{snapshotId}`) — 설계의 `POST .../backups/:id/restore`와 다름.
+> (2) 실제 메트릭은 `http_requests_total{method,route,status_code}`,
+> `http_request_duration_seconds`, `submissions_total{event}`,
+> `scoring_events_total{type}`, `active_teams` + 프로세스 기본 메트릭 —
+> 설계안의 `ws_connections_active`/`range_environments_by_status`/
+> `instance_ttl_transitions_total`/training 게이지는 미구현. (3) `METRICS_TOKEN`
+> bearer 인증 미구현 — 비인증 + 프록시 레이어 보호(`operations.md` §6.1).
+> (4) 신규 테이블 5종 + `instances.spec_snapshot`은 계획대로 구현
+> (`03-data-model.md` §1.17~§1.20).
+
 ## 0. 요약 (Executive Summary)
 
 M5는 네 영역을 다룬다: **Cyber Range**(FR-C1..C4), **Training/Education**(FR-T1..T5),

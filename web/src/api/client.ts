@@ -116,7 +116,17 @@ async function parseBody(res: Response): Promise<unknown> {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/**
+ * 공용 JSON REST 요청 헬퍼 — api/adminApi/phasesApi/rulesApi/hillsApi/
+ * rangeApi/adApi/trainingApi 클라이언트가 공유한다.
+ * 관례: 상대 `/api` 경로, 쿠키 세션(credentials: include), JSON 본문,
+ * !ok 시 normalizeError로 ApiError 정규화.
+ */
+export async function jsonRequest<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'include',
@@ -128,6 +138,25 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw normalizeError(res.status, parsed);
   }
   return parsed as T;
+}
+
+/**
+ * 비-JSON 원시 본문(문자열) 요청 헬퍼 — CSV 다운로드 등 텍스트 응답용.
+ * 오류는 jsonRequest와 동일하게 정규화한다.
+ */
+export async function rawRequest(method: string, path: string): Promise<string> {
+  const res = await fetch(`/api${path}`, { method, credentials: 'include' });
+  const text = await res.text();
+  if (!res.ok) {
+    let parsed: unknown = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // 비-JSON 본문 유지
+    }
+    throw normalizeError(res.status, parsed);
+  }
+  return text;
 }
 
 /** 재시도 안전 멱등성 키 생성 (crypto.randomUUID 미지원 환경 폴백 포함) */
@@ -156,58 +185,58 @@ export interface HintPurchaseResponse {
 export const api = {
   // ── 인증 ──
   register(input: RegisterRequest): Promise<AuthResponse> {
-    return request<AuthResponse>('POST', '/auth/register', input);
+    return jsonRequest<AuthResponse>('POST', '/auth/register', input);
   },
   login(input: LoginRequest): Promise<AuthResponse> {
-    return request<AuthResponse>('POST', '/auth/login', input);
+    return jsonRequest<AuthResponse>('POST', '/auth/login', input);
   },
   /** 서버는 204 No Content (빈 본문) */
   async logout(): Promise<void> {
-    await request<unknown>('POST', '/auth/logout');
+    await jsonRequest<unknown>('POST', '/auth/logout');
   },
   /** 서버 응답 {user} 언랩 */
   async me(): Promise<User> {
-    const res = await request<MeResponse>('GET', '/auth/me');
+    const res = await jsonRequest<MeResponse>('GET', '/auth/me');
     return res.user;
   },
 
   // ── 이벤트 ──
   /** 서버 응답 {events:[...]} 언랩 */
   async listEvents(): Promise<Event[]> {
-    const res = await request<ListEventsResponse>('GET', '/events');
+    const res = await jsonRequest<ListEventsResponse>('GET', '/events');
     return res.events;
   },
   createEvent(input: CreateEventRequest): Promise<Event> {
-    return request<Event>('POST', '/events', input);
+    return jsonRequest<Event>('POST', '/events', input);
   },
   getEvent(slug: string): Promise<Event> {
-    return request<Event>('GET', `/events/${encodeURIComponent(slug)}`);
+    return jsonRequest<Event>('GET', `/events/${encodeURIComponent(slug)}`);
   },
   updateEvent(slug: string, patch: Partial<CreateEventRequest>): Promise<Event> {
-    return request<Event>('PATCH', `/events/${encodeURIComponent(slug)}`, patch);
+    return jsonRequest<Event>('PATCH', `/events/${encodeURIComponent(slug)}`, patch);
   },
   updateEventStatus(slug: string, status: EventStatus): Promise<Event> {
-    return request<Event>('PATCH', `/events/${encodeURIComponent(slug)}/status`, { status });
+    return jsonRequest<Event>('PATCH', `/events/${encodeURIComponent(slug)}/status`, { status });
   },
   exportEvent(slug: string): Promise<ExportResponse> {
-    return request<ExportResponse>('GET', `/events/${encodeURIComponent(slug)}/export`);
+    return jsonRequest<ExportResponse>('GET', `/events/${encodeURIComponent(slug)}/export`);
   },
 
   // ── 팀 ──
   /** 서버 응답 {teams:[...]} 언랩 */
   async listTeams(slug: string): Promise<Team[]> {
-    const res = await request<ListTeamsResponse>(
+    const res = await jsonRequest<ListTeamsResponse>(
       'GET',
       `/events/${encodeURIComponent(slug)}/teams`,
     );
     return res.teams;
   },
   createTeam(slug: string, input: CreateTeamRequest): Promise<Team> {
-    return request<Team>('POST', `/events/${encodeURIComponent(slug)}/teams`, input);
+    return jsonRequest<Team>('POST', `/events/${encodeURIComponent(slug)}/teams`, input);
   },
   /** 서버 응답 {team, member} 언랩 — team 반환 */
   async joinTeam(slug: string, input: JoinTeamRequest): Promise<Team> {
-    const res = await request<JoinTeamResponse>(
+    const res = await jsonRequest<JoinTeamResponse>(
       'POST',
       `/events/${encodeURIComponent(slug)}/teams/join`,
       input,
@@ -218,18 +247,18 @@ export const api = {
   // ── 문제 ──
   /** 서버 응답 {challenges:[...]} 언랩 (solveCount/myStatus 파생 필드 포함) */
   async listChallenges(slug: string): Promise<Challenge[]> {
-    const res = await request<ListChallengesResponse>(
+    const res = await jsonRequest<ListChallengesResponse>(
       'GET',
       `/events/${encodeURIComponent(slug)}/challenges`,
     );
     return res.challenges;
   },
   createChallenge(slug: string, input: CreateChallengeRequest): Promise<Challenge> {
-    return request<Challenge>('POST', `/events/${encodeURIComponent(slug)}/challenges`, input);
+    return jsonRequest<Challenge>('POST', `/events/${encodeURIComponent(slug)}/challenges`, input);
   },
   /** 서버는 슬러그 또는 uuid 모두 허용 (:challengeSlug) — id 전달도 동작 */
   updateChallenge(slug: string, id: string, patch: Partial<CreateChallengeRequest>): Promise<Challenge> {
-    return request<Challenge>(
+    return jsonRequest<Challenge>(
       'PATCH',
       `/events/${encodeURIComponent(slug)}/challenges/${encodeURIComponent(id)}`,
       patch,
@@ -237,7 +266,7 @@ export const api = {
   },
   /** 서버는 204 No Content (빈 본문) */
   async deleteChallenge(slug: string, id: string): Promise<void> {
-    await request<unknown>(
+    await jsonRequest<unknown>(
       'DELETE',
       `/events/${encodeURIComponent(slug)}/challenges/${encodeURIComponent(id)}`,
     );
@@ -245,14 +274,14 @@ export const api = {
 
   // ── 제출 / 힌트 ──
   submitFlag(slug: string, challengeId: string, input: SubmitFlagRequest): Promise<SubmitFlagResponse> {
-    return request<SubmitFlagResponse>(
+    return jsonRequest<SubmitFlagResponse>(
       'POST',
       `/events/${encodeURIComponent(slug)}/challenges/${encodeURIComponent(challengeId)}/submit`,
       input,
     );
   },
   buyHint(slug: string, challengeId: string, hintId: string): Promise<HintPurchaseResponse> {
-    return request<HintPurchaseResponse>(
+    return jsonRequest<HintPurchaseResponse>(
       'POST',
       `/events/${encodeURIComponent(slug)}/challenges/${encodeURIComponent(challengeId)}/hints/${encodeURIComponent(hintId)}/buy`,
     );
@@ -261,7 +290,7 @@ export const api = {
   // ── 공지 ──
   /** 서버 응답 {announcements:[...]} 언랩 */
   async listAnnouncements(slug: string): Promise<Announcement[]> {
-    const res = await request<ListAnnouncementsResponse>(
+    const res = await jsonRequest<ListAnnouncementsResponse>(
       'GET',
       `/events/${encodeURIComponent(slug)}/announcements`,
     );
@@ -271,11 +300,11 @@ export const api = {
     slug: string,
     input: { title: string; body: string; priority: Announcement['priority'] },
   ): Promise<Announcement> {
-    return request<Announcement>('POST', `/events/${encodeURIComponent(slug)}/announcements`, input);
+    return jsonRequest<Announcement>('POST', `/events/${encodeURIComponent(slug)}/announcements`, input);
   },
 
   // ── 리더보드 ──
   getLeaderboard(slug: string): Promise<LeaderboardResponse> {
-    return request<LeaderboardResponse>('GET', `/events/${encodeURIComponent(slug)}/leaderboard`);
+    return jsonRequest<LeaderboardResponse>('GET', `/events/${encodeURIComponent(slug)}/leaderboard`);
   },
 };

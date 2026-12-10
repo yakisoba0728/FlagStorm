@@ -88,10 +88,21 @@ export interface InstanceTtlConfig {
   destroyHr: number;
 }
 
+/**
+ * InstanceSpec → jsonb 스냅샷 형태 (H-2 영속 스펙). InstanceSpec은 인터페이스
+ *라 Record<string, unknown>에 대한 암시적 인덱스 시그니처가 없다 — 구조적
+ *호환(모든 필드가 JSON 직렬화 가능)이므로 캐스트로 변환한다.
+ */
+function specToSnapshot(spec: InstanceSpec): Record<string, unknown> {
+  return spec as unknown as Record<string, unknown>;
+}
+
 export const DEFAULT_INSTANCE_TTL: InstanceTtlConfig = { idleStopMin: 30, destroyHr: 4 };
 
 export interface TtlTransition {
   instanceId: string;
+  /** 인스턴스의 이벤트 id — 감사 로그/퍼블리싱 컨텍스트 (FR-A7/FR-C2 감사 배선용) */
+  eventId: string;
   from: InstanceStatus;
   to: InstanceStatus;
   reason: 'idle_stop' | 'idle_destroy';
@@ -165,6 +176,9 @@ export class InstanceManager {
       kind,
       refId,
       status: handle.status === 'error' ? 'error' : 'running',
+      // H-2: 스펙을 행에 영속 — 서버 재시작 후에도 복원 가능
+      // (인메모리 specCache는 내구성 없음). 리셋/재생성의 폴백 체인 일부.
+      specSnapshot: specToSnapshot(spec),
       lastAccessedAt: this.now(),
       createdAt: this.now(),
       destroyedAt: null,
@@ -208,11 +222,11 @@ export class InstanceManager {
         } else {
           await this.store.update(row.id, { status: 'stopped' });
         }
-        transitions.push({ instanceId: row.id, from: row.status, to: 'stopped', reason: 'idle_stop', at });
+        transitions.push({ instanceId: row.id, eventId: row.eventId, from: row.status, to: 'stopped', reason: 'idle_stop', at });
       } else if (row.status === 'stopped' && idleMs > ttl.destroyHr * 3_600_000) {
         if (row.providerRef) await this.provider.destroyInstance(row.providerRef);
         await this.store.update(row.id, { status: 'destroyed', destroyedAt: at });
-        transitions.push({ instanceId: row.id, from: 'stopped', to: 'destroyed', reason: 'idle_destroy', at });
+        transitions.push({ instanceId: row.id, eventId: row.eventId, from: row.status, to: 'destroyed', reason: 'idle_destroy', at });
       }
     }
     return transitions;
@@ -231,10 +245,15 @@ export class InstanceManager {
       await this.provider.destroyInstance(before.providerRef).catch(() => undefined);
     }
 
-    const spec = specFactory?.() ?? this.specCache.get(id);
+    // 스펙 해석 체인 (H-2): 주입 팩토리 → 인메모리 캐시 → 영속된
+    // spec_snapshot (재시작 후 복원). 모두 없으면 예외.
+    const spec =
+      specFactory?.() ??
+      this.specCache.get(id) ??
+      ((before.specSnapshot as InstanceSpec | null) ?? undefined);
     if (!spec) {
       throw new Error(
-        `InstanceManager.resetInstance: 인스턴스 ${id}의 스펙을 알 수 없습니다 (specFactory 또는 캐시 필요).`,
+        `InstanceManager.resetInstance: 인스턴스 ${id}의 스펙을 알 수 없습니다 (specFactory, 캐시 또는 spec_snapshot 필요).`,
       );
     }
     const handle = await this.provider.createInstance(spec);
@@ -242,6 +261,8 @@ export class InstanceManager {
       provider: this.provider.kind,
       providerRef: handle.status === 'error' ? null : handle.id,
       status: handle.status === 'error' ? 'error' : 'running',
+      // 리셋된 스펙도 행에 영속 — 다음 재시작 주기의 복원 지점
+      specSnapshot: specToSnapshot(spec),
       lastAccessedAt: this.now(),
       destroyedAt: null,
     });
@@ -284,10 +305,14 @@ export class InstanceManager {
   }
 
   private async recreate(row: ManagedInstance): Promise<ManagedInstance> {
-    const spec = this.specCache.get(row.id);
+    // 스펙 해석 체인 (H-2): 인메모리 캐시(재시작 전) → 영속된
+    // spec_snapshot(재시작 후) — 재시작에 견디는 인스턴스 복구.
+    const spec =
+      this.specCache.get(row.id) ??
+      ((row.specSnapshot as InstanceSpec | null) ?? undefined);
     if (!spec) {
       throw new Error(
-        `InstanceManager: 인스턴스 ${row.id} 재생성용 스펙 캐시가 없습니다 (ensureInstance로 생성된 인스턴스여야 합니다).`,
+        `InstanceManager: 인스턴스 ${row.id} 재생성용 스펙이 없습니다 (캐시·spec_snapshot 모두 부재 — ensureInstance로 생성된 인스턴스여야 합니다).`,
       );
     }
     if (row.providerRef) {
@@ -298,6 +323,7 @@ export class InstanceManager {
       provider: this.provider.kind,
       providerRef: handle.status === 'error' ? null : handle.id,
       status: handle.status === 'error' ? 'error' : 'running',
+      specSnapshot: specToSnapshot(spec),
       lastAccessedAt: this.now(),
       destroyedAt: null,
     }).then((r) => (r ? { ...r, endpoint: handle.endpoint } : row));

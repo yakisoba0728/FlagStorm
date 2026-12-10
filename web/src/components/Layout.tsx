@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { LOCALES, useI18n, type Locale } from '../i18n';
 
@@ -21,7 +21,15 @@ export function Layout({ children }: { children?: ReactNode }) {
   const { user, logout } = useAuth();
   const { t, locale, setLocale } = useI18n();
   const navigate = useNavigate();
+  const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<Theme>(readStoredTheme);
+
+  // SPA 라우트 변경 시 본문으로 포커스 이동 (WCAG 2.4.3) — 포커스 컨텍스트가
+  // 새 페이지로 따라가야 키보드/스크린리더 사용자가 위치를 잃지 않는다.
+  useEffect(() => {
+    mainRef.current?.focus();
+  }, [location.pathname]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -85,11 +93,13 @@ export function Layout({ children }: { children?: ReactNode }) {
             aria-pressed={theme === 'light'}
             onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
           >
-            {theme === 'dark' ? '☾' : '☀'} {t('nav.theme')}
+            {/* 장식 문자는 장식으로만 — 스크린리더에는 라벨만 읽힌다 (NFR-4) */}
+            <span aria-hidden="true">{theme === 'dark' ? '☾' : '☀'}</span>{' '}
+            {t('nav.theme')}
           </button>
         </div>
       </header>
-      <main id="main-content" className="app-main">
+      <main id="main-content" className="app-main" ref={mainRef} tabIndex={-1}>
         {children ?? <Outlet />}
       </main>
       <footer className="app-footer">{t('layout.footer')}</footer>

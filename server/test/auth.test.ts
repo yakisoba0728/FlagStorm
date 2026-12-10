@@ -5,7 +5,13 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { User } from '@flagstorm/shared';
-import { requireAuth, requireRole, signToken, verifyToken } from '../src/api/auth.js';
+import {
+  decideInitialRole,
+  requireAuth,
+  requireRole,
+  signToken,
+  verifyToken,
+} from '../src/api/auth.js';
 import { users } from '../src/db/schema.js';
 import { buildTestApp, registerUser, type TestContext } from './helpers.js';
 
@@ -81,6 +87,15 @@ describe('인증 라우트 (통합)', () => {
   it('register — 201 + 사용자/토큰 반환, 이메일 소문자 정규화, argon2id 해시', async () => {
     // 컨테이너 재사용(영속 DB) 전제 — 식별자는 실행마다 고유해야 한다
     const local = `mixedcase-${randomUUID().slice(0, 8)}`;
+    // H3 부트스트랩 전제 확정: 관리자가 이미 존재하는 상태에서 등록 →
+    // 기본 player. (영속 DB 상태와 무관하게 결정론적 — 부트스트랩 경로
+    // (managerCount=0 → admin)는 decideInitialRole 단위 테스트가 커버.)
+    await ctx.db.insert(users).values({
+      email: `mgr-${randomUUID().slice(0, 8)}@test.flagstorm`,
+      passwordHash: '$argon2id$fake-hash-for-test',
+      displayName: 'Test Manager',
+      role: 'organizer',
+    });
     const res = await ctx.app.inject({
       method: 'POST',
       url: '/api/auth/register',
@@ -110,6 +125,43 @@ describe('인증 라우트 (통합)', () => {
       .from(users)
       .where(eq(users.email, `${local}@example.com`));
     expect(row.passwordHash.startsWith('$argon2id$')).toBe(true);
+  });
+
+  it('H3 등록 역할 부트스트랩 — 관리자 0명 → admin, 이후 → player (단위)', () => {
+    // first-user-admin: 초기 운영자 진입 경로 (닭-달걀 문제 해결)
+    expect(decideInitialRole(0)).toBe('admin');
+    // 관리자가 존재하면 기본 player (다수 운영자는 admin의 PATCH 승격)
+    expect(decideInitialRole(1)).toBe('player');
+    expect(decideInitialRole(7)).toBe('player');
+  });
+
+  it('H3 등록 역할 — 관리자 존재 DB에서 등록 시 player 역할 영속', async () => {
+    const local = `rolecheck-${randomUUID().slice(0, 8)}`;
+    // 관리자를 DB 수준에서 보장 (결정론적 전제)
+    await ctx.db.insert(users).values({
+      email: `mgr2-${randomUUID().slice(0, 8)}@test.flagstorm`,
+      passwordHash: '$argon2id$fake-hash-for-test',
+      displayName: 'Test Manager 2',
+      role: 'admin',
+    });
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: {
+        email: `${local}@test.flagstorm`,
+        password: 'Password123!',
+        displayName: 'Role Check',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as { user: { role: string } };
+    expect(body.user.role).toBe('player');
+    // DB 영속 확인 — 부트스트랩 역할이 컬럼에 반영되었는지
+    const [row] = await ctx.db
+      .select({ role: users.role })
+      .from(users)
+      .where(eq(users.email, `${local}@test.flagstorm`));
+    expect(row.role).toBe('player');
   });
 
   it('login — argon2 검증 왕복 (성공/실패)', async () => {

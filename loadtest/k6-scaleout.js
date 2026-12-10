@@ -74,6 +74,15 @@ const CHALLENGE_DEFS = [
 
 /** 시드: organizer + 이벤트(live) + 문제 10개 + 플레이어 TEAMS명(팀 생성) */
 export function setup() {
+  // 0) 준비 대기 — 기동/마이그레이션 경합으로 인한 초기 5xx를 피한다
+  //    (최대 ~2분 대기 후 진행 — 실패해도 시드가 진행되므로 fail-loud는
+  //    후속 check들이 담당).
+  for (let i = 0; i < 60; i++) {
+    const ready = http.get(`${BASE}/readyz`);
+    if (ready.status === 200) break;
+    sleep(2);
+  }
+
   const stamp = new Date()
     .toISOString()
     .replace(/[-:]/g, '')
@@ -230,6 +239,10 @@ function scenarios() {
 }
 
 export const options = {
+  // 1000팀 시드(등록 argon2 해시 × 1000 + 팀 생성)는 k6 기본 setupTimeout
+  // 60s를 크게 초과한다 — runF에서 "setup() execution timed out after
+  // 60 seconds"로 VU 기동 없이 종료된 사례의 직접 수정.
+  setupTimeout: '15m',
   scenarios: scenarios(),
   thresholds: {
     // NFR-1: p95 제출 응답 < 150ms (스케일아웃 구성에서도 유지 목표)

@@ -464,20 +464,20 @@
     {
       "agent_id": "adeploy-scale-09b1829d7ded4d9f",
       "agent_type": "deploy-scale",
-      "started_at": "2026-12-10T14:23:40.358Z",
+      "started_at": "2026-12-10T17:06:24.278Z",
       "parent_mode": "autopilot",
       "status": "completed",
-      "completed_at": "2026-12-10T14:24:06.280Z",
-      "duration_ms": 25922
+      "completed_at": "2026-12-10T17:06:50.045Z",
+      "duration_ms": 25767
     },
     {
       "agent_id": "aserver-ops-backend-ae10f99ac336dd83",
       "agent_type": "server-ops-backend",
-      "started_at": "2026-12-10T14:28:39.578Z",
+      "started_at": "2026-12-10T15:48:13.660Z",
       "parent_mode": "autopilot",
       "status": "completed",
-      "completed_at": "2026-12-10T14:31:52.452Z",
-      "duration_ms": 192874
+      "completed_at": "2026-12-10T15:55:48.903Z",
+      "duration_ms": 455243
     },
     {
       "agent_id": "aadmin-ui-87a9dfde5b728e2a",
@@ -530,10 +530,252 @@
       "synthetic": true,
       "telemetry_status": "unmatched_stop",
       "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "areview-engines-88cf7c77360e29ea",
+      "agent_type": "review-engines",
+      "started_at": "2026-12-10T16:44:48.305Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:47:25.924Z",
+      "duration_ms": 157619
+    },
+    {
+      "agent_id": "areview-ledger-realtime-bee405c93d2fb05a",
+      "agent_type": "review-ledger-realtime",
+      "started_at": "2026-12-10T16:47:29.192Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:50:49.990Z",
+      "duration_ms": 200798
+    },
+    {
+      "agent_id": "areview-api-121ee9cbfccf48ab",
+      "agent_type": "review-api",
+      "started_at": "2026-12-10T16:44:49.312Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:52:50.527Z",
+      "duration_ms": 481215
+    },
+    {
+      "agent_id": "areview-infra-bbec7028d4ad1782",
+      "agent_type": "review-infra",
+      "started_at": "2026-12-10T16:33:23.239Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:35:40.203Z",
+      "duration_ms": 136964
+    },
+    {
+      "agent_id": "areview-frontend-ea0c538b62b05475",
+      "agent_type": "review-frontend",
+      "started_at": "2026-12-10T16:44:50.288Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:47:17.993Z",
+      "duration_ms": 147705
+    },
+    {
+      "agent_id": "areview-testing-87e495db0dcdec82",
+      "agent_type": "review-testing",
+      "started_at": "2026-12-10T16:44:25.123Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:49:42.004Z",
+      "duration_ms": 316881
+    },
+    {
+      "agent_id": "areview-devops-7d6c4267e7c2ca3a",
+      "agent_type": "review-devops",
+      "started_at": "2026-12-10T15:51:40.900Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T15:56:25.362Z",
+      "duration_ms": 284462
+    },
+    {
+      "agent_id": "areview-docs-product-3dd37b6526a26402",
+      "agent_type": "review-docs-product",
+      "started_at": "2026-12-10T16:10:25.555Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:13:23.763Z",
+      "duration_ms": 178208
+    },
+    {
+      "agent_id": "areview-security-a652442b670ee7a3",
+      "agent_type": "review-security",
+      "started_at": "2026-12-10T15:51:50.390Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:06:18.484Z",
+      "duration_ms": 868094
+    },
+    {
+      "agent_id": "areview-performance-7e799ec1ba2c9c70",
+      "agent_type": "review-performance",
+      "started_at": "2026-12-10T15:51:56.319Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T15:55:41.874Z",
+      "duration_ms": 225555
+    },
+    {
+      "agent_id": "areview-scoring-b-652b0044722dc230",
+      "agent_type": "review-scoring-b",
+      "started_at": "2026-12-10T15:56:41.217Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:06:26.978Z",
+      "duration_ms": 585761
+    },
+    {
+      "agent_id": "areview-api-authz-b-b1f48723433bf23d",
+      "agent_type": "review-api-authz-b",
+      "started_at": "2026-12-10T15:56:43.636Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:02:27.351Z",
+      "duration_ms": 343715
+    },
+    {
+      "agent_id": "areview-frontend-state-b-e0af73dca697af67",
+      "agent_type": "review-frontend-state-b",
+      "started_at": "2026-12-10T15:56:46.239Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:05:26.053Z",
+      "duration_ms": 519814
+    },
+    {
+      "agent_id": "areview-infra-resilience-b-8263d800d7eb7f91",
+      "agent_type": "review-infra-resilience-b",
+      "started_at": "2026-12-10T15:56:49.138Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:02:20.534Z",
+      "duration_ms": 331396
+    },
+    {
+      "agent_id": "areview-data-integrity-b-8c611a30f7c8e58f",
+      "agent_type": "review-data-integrity-b",
+      "started_at": "2026-12-10T15:56:52.111Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:03:24.528Z",
+      "duration_ms": 392417
+    },
+    {
+      "agent_id": "areview-contracts-fbf3c247c3e98821",
+      "agent_type": "review-contracts",
+      "started_at": "2026-12-10T15:56:55.903Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:06:16.008Z",
+      "duration_ms": 560105
+    },
+    {
+      "agent_id": "areview-concurrency-cd8643a51ff94e64",
+      "agent_type": "review-concurrency",
+      "started_at": "2026-12-10T15:57:00.830Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:05:41.151Z",
+      "duration_ms": 520321
+    },
+    {
+      "agent_id": "areview-a11y-88642a115afa4cec",
+      "agent_type": "review-a11y",
+      "started_at": "2026-12-10T15:57:03.447Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:01:35.470Z",
+      "duration_ms": 272023
+    },
+    {
+      "agent_id": "areview-code-quality-a50805575327a5f5",
+      "agent_type": "review-code-quality",
+      "started_at": "2026-12-10T16:06:37.692Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:06:52.024Z",
+      "duration_ms": 14332
+    },
+    {
+      "agent_id": "areview-requirements-traceability-a933df388497bdd0",
+      "agent_type": "review-requirements-traceability",
+      "started_at": "2026-12-10T15:57:09.438Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:05:24.280Z",
+      "duration_ms": 494842
+    },
+    {
+      "agent_id": "areview-observability-d68d12008c382d41",
+      "agent_type": "review-observability",
+      "started_at": "2026-12-10T15:57:15.978Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:03:35.581Z",
+      "duration_ms": 379603
+    },
+    {
+      "agent_id": "areview-perf-loadtest-631754e00f1b0cd4",
+      "agent_type": "review-perf-loadtest",
+      "started_at": "2026-12-10T15:57:22.987Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:05:10.168Z",
+      "duration_ms": 467181
+    },
+    {
+      "agent_id": "af2363bdd1a998a72",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T16:19:53.091Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:19:53.091Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "a9a419674ca81f6ec",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T16:24:54.852Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:24:54.852Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "a355e1241c5accf04",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T16:40:52.859Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:40:52.859Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "adb4980a921b80c32",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-10T16:56:12.585Z",
+      "parent_mode": "autopilot",
+      "status": "completed",
+      "completed_at": "2026-12-10T16:56:12.585Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
     }
   ],
-  "total_spawned": 61,
-  "total_completed": 80,
-  "total_failed": 17,
-  "last_updated": "2026-12-10T14:33:13.490Z"
+  "total_spawned": 100,
+  "total_completed": 123,
+  "total_failed": 21,
+  "last_updated": "2026-12-10T17:06:50.052Z"
 }

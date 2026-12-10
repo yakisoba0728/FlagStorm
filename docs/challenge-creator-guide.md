@@ -1,7 +1,9 @@
 # FlagStorm 문제 제작자 가이드 (Challenge Creator Guide)
 
-> 버전: 1.1.0 · 2026-12-10 · 대상: 문제 제작자 (author 역할 이상)
+> 버전: 1.2.0 · 2026-12-11 · 대상: 문제 제작자 (author 역할 이상)
 > 근거: `docs/02-spec.md` §3 (FR-J/A/K/C/T/CU), `shared/src/types.ts`, `server/src/api/challenges.ts`
+> 변경: 1.2.0 — 코드 정합 재검증: 정규화 실제 구현(trim/caseInsensitive),
+> 미구현 필드(백로그) 표시, 언락 게이트 구현 상태, 일괄 가져오기 엔드포인트/컬럼.
 > 관련 문서: [관리자/운영자 가이드](admin-guide.md) · [운영 가이드](operations.md)
 
 이 문서는 FlagStorm에서 CTF 문제를 제작·등록하는 전체 과정을 다룬다:
@@ -27,8 +29,11 @@ REST API 기본 경로는 `/api/events/{slug}/challenges`이고, 스키마는 Zo
 | `config` | object | 아니오 | 채점 설정 (`ChallengeConfig` — §3~§6) |
 | `bundle` | object | 아니오 | 파일/서비스 번들 (`ServiceBundle` — §7) |
 
-작성 시 `config`를 생략하면 이벤트 기본값과 병합된 합리적 기본값이 적용된다
-(`withChallengeConfigDefaults`).
+작성 시 `config`를 생략하면 합리적 기본값이 적용된다
+(`withChallengeConfigDefaults` — static 플래그 `FLAGSTORM{changeme}`, 빈 힌트,
+`immediate` 언락). 이벤트 수준 기본값과의 병합은 부분적: 퍼스트 블러드 보너스는
+문제별 → 이벤트 `jeopardy.firstBloodBonus` 순으로 폴백되지만, 감쇠는 문제별
+`config.decay`만 읽는다 (이벤트 `decayDefault` 폴백은 백로그).
 
 ### 1.1 상태 라이프사이클
 
@@ -67,15 +72,16 @@ draft ──게시──▶ published ──숨김──▶ hidden ──보관�
 }
 ```
 
-정규화 규칙 (검증 전 적용):
-- **NFC 유니스트 정규화** 기본 적용.
+정규화 규칙 (검증 전 적용 — `normalizeFlag`):
 - 이벤트 설정 `jeopardy.flagNormalization`의 `trim`(공백 제거) /
-  `caseInsensitive`(대소문자 무시) 옵션.
-- 이벤트 프리픽스 정책 `prefix: 'event' | 'challenge' | 'none'` — 제출 플래그에서
-  프리픽스 유무를 허용할지 결정.
-- 원본과 정규화 형태를 분리 저장: 검증은 정규화 형태, 참가자에게 표시는 원본.
-- **멀티 플래그**(집합 멤버십 검증): 하나의 문제 안에 복수 정답 문자열을 둘 수 있으며,
-  어느 멤버와 일치해도 성공으로 처리된다.
+  `caseInsensitive`(대소문자 무시) 옵션. 기대 플래그와 제출 플래그에
+  동일하게 적용 후 비교 (`normalize(normalize(x)) === normalize(x)` 멱등).
+- 원본과 정규화 형태를 분리 저장: 검증은 정규화 형태, 제출 원문(`submissions.payload`)은
+  원본 보존.
+
+백로그 (미구현 — `docs/decisions.md`): NFC 유니스트 정규화 기본 적용,
+멀티 플래그(집합 멤버십 검증), 이벤트 프리픽스 정책
+(`prefix: 'event'|'challenge'|'none'`) — FR-J14.
 
 제출은 `POST /api/events/{slug}/challenges/{challengeSlug}/submit`이며
 (team, challenge)당 성공 채점은 1회(멱등) — 중복 제출은 추가 점수를 주지 않는다.
@@ -93,10 +99,15 @@ draft ──게시──▶ published ──숨김──▶ hidden ──보관�
 | `cost` | 구매 시 차감 점수 (문제 배점에서 차감) |
 | `revealAt` | 공개 시점 — `{type: 'time', at: ISO}` 또는 `{type: 'manual'}` (미지정 시 항상 구매 가능) |
 
-- 힌트 구매: `POST /api/events/{slug}/challenges/{challengeSlug}/hints/{hintId}/buy`.
+- 힌트 구매: `POST /api/events/{slug}/challenges/{challengeSlug}/hints/{hintId}/buy`
+  — 차감은 원장 `HINT_COST` 이벤트(음수 delta)로 기록된다.
 - 힌트는 **구매 후 문제를 안 풀어도 비용이 차감된다** (기본 환불 없음).
-  이벤트별 `hintRefundPolicy: 'none' | 'full'`로 환불 정책 변경 가능.
-- 이벤트 기본 힌트 비용: `jeopardy.hintDefaultCost`.
+- `revealAt` 게이트: `time` 타입 힌트는 공개 시각 이전 구매 불가(409),
+  `manual` 타입은 항상 구매 가능(구매 자체가 공개 메커니즘).
+- 힌트 비용은 힌트별 `cost` 필드가 결정한다. 이벤트 설정 `jeopardy.hintDefaultCost`는
+  스키마에 존재하나(기본 0) 구매 경로에서 자동 적용되지는 않는다.
+- 백로그 (미구현 — `docs/decisions.md`): 이벤트별 `hintRefundPolicy: 'none'|'full'`
+  환불 정책 (FR-J10).
 
 ```json
 {
@@ -113,10 +124,13 @@ draft ──게시──▶ published ──숨김──▶ hidden ──보관�
 | 설정 | 위치 | 설명 |
 |---|---|---|
 | 기본 배점 | `points` | 문제 배점 |
-| 퍼스트 블러드 | `config.firstBloodBonus` 또는 이벤트 `jeopardy.firstBloodBonus` | 첫 풀이 보너스 (문제별 오버라이드 가능) |
-| 슬로블러드 | 이벤트 `jeopardy.secondBloodBonus` | 2등 풀이 보너스 (옵션) |
-| 점수 감쇠 | `config.decay` (문제별) 또는 `jeopardy.decayDefault` (이벤트 기본) | 시간 기반 감쇠 |
-| 풀이 수 기반 감쇠 | 이벤트 `decayModel: 'time' \| 'solve' \| 'none'` | `points = max(floor, base − decay × solves)` |
+| 퍼스트 블러드 | `config.firstBloodBonus` 또는 이벤트 `jeopardy.firstBloodBonus` | 첫 풀이 보너스 (문제별 오버라이드 가능, 원장 `FIRST_BLOOD`) |
+| 슬로블러드 | 이벤트 `jeopardy.secondBloodBonus` | 2등 풀이 보너스 (옵션, 원장 `SECOND_BLOOD`) |
+| 점수 감쇠 | `config.decay` (문제별) | 시간 기반 감쇠 (linear/step). 이벤트 `jeopardy.decayDefault`는 스키마에 존재하나 엔진이 읽지 않음 (폴백은 백로그) — 문제별 설정 필수 |
+
+백로그 (미구현 — `docs/decisions.md`): 풀이 수 기반 감쇠
+`decayModel: 'time'|'solve'|'none'`, `points = max(floor, base − decay × solves)`
+(FR-J13).
 
 감쇠 설정 (`DecayConfig`) 3종:
 
@@ -126,15 +140,21 @@ draft ──게시──▶ published ──숨김──▶ hidden ──보관�
 { "decay": { "type": "step",   "params": { "stepPoints": 20, "intervalMin": 30 } } }
 ```
 
-- 문제별 `config.decay`가 이벤트 `decayDefault`를 오버라이드한다.
-- 풀이 시점 점수 스냅샷이 보존되어(FR-J11) 소급 재계산 시점별 점수를 감사할 수 있다.
-- 동점 처리 체인: 총점 → 제출 수 최소 → 최초 달성 시간 → 퍼스트 블러드 수 (FR-G3).
+- 문제별 `config.decay`가 감쇠 설정의 단일 진실 원천이다 (이벤트
+  `decayDefault` 폴백은 백로그 — §4 표 참조).
+- 풀이 시점 점수는 원장 `FLAG_SOLVED` 행의 `points_delta`에 보존되어(FR-J11)
+  점수 변화의 원인 추적이 가능하다. 소급 재계산 엔진은 백로그.
+- 동점 처리 체인 (구현 기준): 총점 → 제출 수(많을수록 우선) → 최초 달성
+  시간(빠를수록 우선) → 퍼스트 블러드 수 → teamId (FR-G3,
+  `engines/hybrid.ts` `compareFRG3`). 동점 팀은 경쟁 순위("1224")를 공유한다.
 
 ## 5. 공개 게이트 (FR-J6)
 
-`config.unlock` (`UnlockConfig`) 4종:
+`config.unlock` (`UnlockConfig`) 4종 — **스키마에 정의되며 저장은 되나,
+게이트 판정(비공개 문제 필터링/제출 차단)은 미구현 (백로그)**. 현재 모든
+`published` 문제는 게이트 타입과 무관하게 즉시 노출·제출 가능하다.
 
-| 타입 | 의미 |
+| 타입 | 의미 (목표 동작) |
 |---|---|
 | `immediate` | 즉시 전체 공개 (기본) |
 | `time` | 지정 시각까지 비공개 — `{ "type": "time", "params": { "at": "2026-12-20T10:00:00Z" } }` |
@@ -223,9 +243,11 @@ A&D에서는 이벤트 설정이 채점의 중심이다 (`events.config.attackDe
   등록·운영한다. 헬스 성공 시 초당 방어 점수가 누적된다 (`defenseRatePerSec` × 가중치).
 - 헬스 판정은 K-of-N 연속 규칙(기본 2-of-3)으로 플래키를 대응한다 (FR-A10).
 - 공격 제출은 `POST /api/events/{slug}/services/{id}/attacks` —
-  (공격팀, 대상팀, 대상서비스) 튜플로 귀속 기록되며, `attackEvidenceRegex`가
-  있으면 자동 검증, 없으면 운영자 승인 큐로 간다 (FR-A3).
-- 자사 서비스 플래그 제출 정책: 이벤트 설정 `ownServiceFlagPolicy: 'reject' | 'half_points'` (FR-A11).
+  (공격팀, 대상팀, 대상서비스) 튜플로 귀속 기록되며 즉시 채점된다 (FR-A3/A4).
+  `attackEvidenceRegex`가 있으면 payload가 정규식 매칭해야 채점되고,
+  미지정시면 검증 없이 자동 승인된다. 수동 승인/분쟁 큐(FR-A12)는 백로그.
+- 백로그 (미구현 — `docs/decisions.md`): 자사 서비스 플래그 제출 정책
+  `ownServiceFlagPolicy: 'reject' | 'half_points'` (FR-A11).
 - 문제 제작자 관점에서는 A&D용 "문제"는 공격 target이 되는 서비스 번들(§7) +
   공격 증거 검증 규칙(`attackEvidenceRegex`)의 조합으로 이해하면 된다.
 
@@ -245,7 +267,9 @@ A&D에서는 이벤트 설정이 채점의 중심이다 (`events.config.attackDe
 ```
 
 - `POST /api/events/{slug}/hills` — 언덕 생성 (이름, 소유권 조건, 동시 소유자 수 기본 1).
-- 소유 조건: 서비스 헬스 / 플래그 제출 / 커스텀 (FR-K1).
+- 소유 조건 2종 (FR-K1): `service_healthy` (참조 서비스의 소유 팀이 캡처) /
+  `flag_submit` (캡처 요청 시 플래그 제출 — 조건이 참조하는 문제의 플래그).
+  커스텀 소유 조건은 백로그.
 - 홀딩 점수: 소유 팀에 초당 점수 누적 (`holdRatePerSec`, FR-K2).
 - 캡처 토큰: TTL 내 유지 시 보너스, 만료 시 소유권 이전 가능 (FR-K3). 토큰은
   발급 팀에 바인딩 — 타 팀 토큰 사용 거부 (FR-K7).
@@ -323,32 +347,37 @@ Training 문제는 경쟁 이벤트와 동일하게 저작하되, **학습 경�
 다수의 문제를 한 번에 등록할 때 사용한다. 가져오기는 **멱등**이다 —
 같은 `slug`의 문제가 이미 있으면 갱신(업서트), 신규면 생성. 중복 등록되지 않는다.
 
-- API: `POST /api/events/{slug}/challenges/bulk` (본문: JSON 배열 또는 CSV 업로드).
-- 관리 콘솔의 문제 목록에서 CSV/JSON 파일로 가져오기도 제공한다.
+- API: `POST /api/events/{slug}/challenges/import` (본문
+  `{ "challenges": [...] }`, 최대 500문서/호출). 감사 기록 `challenges.imported`.
+- 관리 콘솔(`AdminPage`의 BulkChallengeImport)에서 CSV/JSON 파일로 가져오기를
+  제공한다 — **CSV 파싱은 클라이언트에서 수행** 후 JSON으로 변환해 동일 API를
+  호출한다.
 
-### CSV 형식
+### CSV 형식 (클라이언트 파싱)
 
-헤더 행 필수. 컬럼:
+헤더 행 필수. 큰따옴표 필드(쉼표/따옴표 포함, `""` 이스케이프) 지원.
+매핑되는 컬럼:
 
 ```csv
-slug,title,description,category,points,status,flag_type,flag_value,flags_pattern,hints_json,decay_type,first_blood_bonus
-sqli-101,SQL Injection 101,기본 SQLi Exploration을 찾아보세요,web,100,published,static,FLAG{sqli_101},,[],none,50
-xss-stored,Stored XSS,저장형 XSS로 관리자 플래그,web,200,published,regex,,FLAG\{[a-z0-9]+\},[{"id":"h1","text":"쿠키를 확인","cost":25}],"linear",100
+slug,title,description,category,points,status
+sqli-101,SQL Injection 101,기본 SQLi Exploration을 찾아보세요,web,100,published
+xss-stored,Stored XSS,저장형 XSS로 관리자 플래그를 확보,web,200,draft
 ```
 
 | 컬럼 | 대응 필드 |
 |---|---|
-| `slug` / `title` / `description` / `category` / `points` / `status` | §1 필드 그대로 |
-| `flag_type` | `static` \| `regex` \| `dynamic_hmac` |
-| `flag_value` | static 플래그 원문 |
-| `flags_pattern` | regex 패턴 |
-| `hints_json` | 힌트 배열 JSON 문자열 |
-| `decay_type` | `none` \| `linear` \| `step` |
-| `first_blood_bonus` | 퍼스트 블러드 보너스 |
+| `slug` | §1 `slug` |
+| `title` / `description` / `category` | §1 동일명 필드 |
+| `points` | §1 `points` (숫자) |
+| `status` | §1 `status` (유효 enum 값만 수용) |
+
+그 외 컬럼은 무시된다 — 플래그/힌트/감쇠 등 부가 설정이 필요한 문제는
+JSON 형식(`config` 포함)으로 가져온다.
 
 ### JSON 형식
 
-배열 각 원소는 §1의 문제 필드 + `config`를 그대로 받는다:
+배열 각 원소는 §1의 문제 필드 + `config`를 그대로 받는다
+(`{challenges: [...]}` 래핑 또는 배열 모두 허용 — 클라이언트가 정규화):
 
 ```json
 [
@@ -362,8 +391,10 @@ xss-stored,Stored XSS,저장형 XSS로 관리자 플래그,web,200,published,reg
 ]
 ```
 
-가져오기 결과는 문제별 생성/갱신 요약(신규 N, 갱신 M, 실패 목록)으로 반환된다.
-실패한 행은 나머지 행의 등록을 막지 않는다 (부분 성공).
+가져오기 결과는 `{ imported, skipped, upserted }`로 반환된다 —
+`imported`: 신규 생성 수, `upserted`: `[{slug, action: 'created'|'updated'}]`,
+`skipped`: 검증 실패 항목 수. 실패한 항목은 나머지 등록을 막지 않는다
+(부분 성공 — 재호출로 수렴). 단일 트랜잭션이므로 쓰기 단계 실패 시 전체 롤백.
 
 ## 10. API 요약
 
@@ -373,12 +404,13 @@ xss-stored,Stored XSS,저장형 XSS로 관리자 플래그,web,200,published,reg
 | POST | `/api/events/{slug}/challenges` | 이벤트 작성자 | 문제 생성 (§1 스키마) |
 | GET | `/api/events/{slug}/challenges/{challengeSlug}` | 공개 읽기 | 상세 |
 | PATCH | `/api/events/{slug}/challenges/{challengeSlug}` | 이벤트 작성자 | 부분 갱신 (제목/배점/상태/config/bundle) |
-| DELETE | `/api/events/{slug}/challenges/{challengeSlug}` | 이벤트 작성자 | 삭제 (감사 기록) |
-| POST | `/api/events/{slug}/challenges/{challengeSlug}/submit` | 팀 멤버 | 플래그 제출 (멱등) |
+| DELETE | `/api/events/{slug}/challenges/{challengeSlug}` | 이벤트 작성자 | 소프트 삭제 (`status='archived'`, 감사 기록) |
+| POST | `/api/events/{slug}/challenges/{challengeSlug}/submit` | 팀 멤버 | 플래그 제출 (멱등, 레이트 리밋) |
 | POST | `/api/events/{slug}/challenges/{challengeSlug}/hints/{hintId}/buy` | 팀 멤버 | 힌트 구매 (점수 차감) |
-| POST | `/api/events/{slug}/challenges/bulk` | 이벤트 작성자 | CSV/JSON 일괄 가져오기 (멱등 업서트) |
+| POST | `/api/events/{slug}/challenges/import` | author/organizer/admin | JSON 일괄 가져오기 (멱등 업서트, §9) |
 
 "이벤트 작성자" = organizer / admin / 이벤트 생성자 (`assertEventWriter`).
+CSV는 클라이언트에서 JSON으로 변환 후 `import` API로 전송된다 (§9).
 
 ## 11. 게시 전 체크리스트
 

@@ -15,7 +15,7 @@
  * 관찰한다. 순수 엔진 시맨틱은 test/engines/{rules,hybrid}.test.ts가 담당.
  */
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Redis } from 'ioredis';
 import type { InstanceKind, ProviderKind } from '@flagstorm/shared';
 import {
@@ -673,35 +673,39 @@ class ScriptedProbeProvider implements RunnerProvider {
 
 describe('T7 통합: 헬스체크 규칙 트리거 (service_check_ok/fail)', () => {
   it('결정적 전환에서만 onRuleTrigger 발화 — up→ok, down→fail', async () => {
-    const triggers: Array<{ name: string; state: string; teamId: string | null }> = [];
-    const worker = new HealthCheckWorker({
-      provider: new ScriptedProbeProvider([
-        true, true, true, true, false, false, false, false,
-      ]),
-    });
-    worker.start('ev-x', {
-      // 인터벌 타이머는 테스트 중 발화하지 않게 넉넉히 (수동 runOnce로 구동)
-      checkIntervalSec: 3600,
-      onRuleTrigger: (info) => {
-        triggers.push({ name: info.name, state: info.state, teamId: info.teamId });
-      },
-    });
-    // 수동 틱 — K-of-N(2-of-3): 2연속 성공 → up 결정적, 2연속 실패 → down 결정적
-    await worker.runOnce();
-    await worker.runOnce();
-    await worker.runOnce();
-    await worker.runOnce();
-    await worker.runOnce();
-    await worker.runOnce();
-    worker.stop();
+    // 가짜 타이머로 구동 — start()의 즉시틱 + H-2 재진입 가드(ticking) 때문에
+    // 수동 runOnce는 이전 틱 진행 시 틱이 조용히 스킵될 수 있어 결정적이지
+    // 않다. 워커 단위 테스트(workers/healthcheck.test.ts)와 동일한 구동 패턴.
+    vi.useFakeTimers();
+    try {
+      const triggers: Array<{ name: string; state: string; teamId: string | null }> = [];
+      const worker = new HealthCheckWorker({
+        provider: new ScriptedProbeProvider([
+          true, true, true, true, false, false, false, false,
+        ]),
+      });
+      worker.start('ev-x', {
+        checkIntervalSec: 1,
+        onRuleTrigger: (info) => {
+          triggers.push({ name: info.name, state: info.state, teamId: info.teamId });
+        },
+      });
+      // 즉시틱 + 6주기 = 7회 체크 — K-of-N(2-of-3):
+      // 체크1 성공 → flaky_up / 체크2 성공 → up(ok 발화) / 체크3-4 성공 → up 유지
+      // 체크5 실패 → flaky_down / 체크6 실패 → down(fail 발화) / 체크7 실패 → down 유지
+      await vi.advanceTimersByTimeAsync(6000);
+      worker.stop();
 
-    expect(triggers.map((t) => t.name)).toEqual([
-      'service_check_ok',
-      'service_check_fail',
-    ]);
-    expect(triggers[0]!.state).toBe('up');
-    expect(triggers[1]!.state).toBe('down');
-    expect(triggers[0]!.teamId).toBe('team-x');
+      expect(triggers.map((t) => t.name)).toEqual([
+        'service_check_ok',
+        'service_check_fail',
+      ]);
+      expect(triggers[0]!.state).toBe('up');
+      expect(triggers[1]!.state).toBe('down');
+      expect(triggers[0]!.teamId).toBe('team-x');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('createHealthRuleTriggerHandler: 규칙 평가 → RULE_EFFECT 원장 기록 (FR-CU3)', async () => {

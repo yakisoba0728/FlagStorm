@@ -105,7 +105,10 @@ describe('createWorkers 레지스트리', () => {
       instanceTtl: { idleStopMin: 5, destroyHr: 1 },
       sweepIntervalSec: 60,
     });
-    // 매니저가 공유 스토어를 사용 — 행을 심고 수동 스윕
+    // 매니저가 공유 스토어를 사용 — 행을 심고 수동 스윕.
+    // 워커 시계는 주입 없는 실제 현재 시각 — 픽사도 상대 시각(2시간 전)으로
+    // 심어 실행 날짜와 무관하게 idleStopMin(5분) 초과를 보장한다.
+    const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
     await store.insert({
       id: 'shared-row',
       eventId: 'ev-shared',
@@ -115,12 +118,13 @@ describe('createWorkers 레지스트리', () => {
       kind: 'ad_service',
       refId: null,
       status: 'running',
-      lastAccessedAt: new Date('2026-01-01T00:00:00Z'),
-      createdAt: new Date('2026-01-01T00:00:00Z'),
+      lastAccessedAt: twoHoursAgo,
+      createdAt: twoHoursAgo,
       destroyedAt: null,
     });
     const transitions = await entry.ttlWorker.runOnce();
-    // 워커 시계는 실제 현재(2026-12) → 아이들 수개월 > idleStopMin(5분) → 정지
+    // 실행 중 + 아이들 2시간 > idleStopMin(5분) → running→stopped 1건
+    // (destroyHr는 stopped 상태에만 적용되는 2단계 전이)
     expect(transitions).toHaveLength(1);
     expect(transitions[0]!.reason).toBe('idle_stop');
     registry.stopAll();

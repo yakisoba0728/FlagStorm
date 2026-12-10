@@ -153,7 +153,11 @@ export const events = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('events_slug_uid').on(t.slug)],
+  (t) => [
+    uniqueIndex('events_slug_uid').on(t.slug),
+    // FK 인덱스 (무결성 M1) — created_by 조인/cascade 조회용
+    index('events_created_by_idx').on(t.createdBy),
+  ],
 );
 
 export const teams = pgTable(
@@ -173,6 +177,8 @@ export const teams = pgTable(
     uniqueIndex('teams_event_slug_uid').on(t.eventId, t.slug),
     uniqueIndex('teams_join_code_uid').on(t.joinCode),
     index('teams_event_idx').on(t.eventId),
+    // FK 인덱스 (무결성 M1)
+    index('teams_created_by_idx').on(t.createdBy),
   ],
 );
 
@@ -217,6 +223,8 @@ export const challenges = pgTable(
   (t) => [
     uniqueIndex('challenges_event_slug_uid').on(t.eventId, t.slug),
     index('challenges_event_idx').on(t.eventId),
+    // FK 인덱스 (무결성 M1)
+    index('challenges_created_by_idx').on(t.createdBy),
   ],
 );
 
@@ -245,6 +253,8 @@ export const submissions = pgTable(
     uniqueIndex('submissions_idempotency_uid').on(t.teamId, t.challengeId, t.idempotencyKey),
     index('submissions_team_idx').on(t.teamId),
     index('submissions_challenge_idx').on(t.challengeId),
+    // FK 인덱스 (무결성 M1 / 성능 H-5) — 이벤트 스코프 제출 조회·cascade용
+    index('submissions_event_idx').on(t.eventId),
     // 문제당 성공 채점 1회 (FR-J8) — DB 수준 강제 (앱 계층 경합과 무관하게 불변식 보존)
     uniqueIndex('submissions_one_correct_uid')
       .on(t.teamId, t.challengeId)
@@ -276,6 +286,10 @@ export const scoringEvents = pgTable(
     uniqueIndex('scoring_events_idem_uid').on(t.idempotencyKey),
     index('scoring_events_event_idx').on(t.eventId, t.id),
     index('scoring_events_team_idx').on(t.teamId),
+    // 성능 H-5: teamTotal SUM (WHERE event_id AND team_id) 및 페이즈 리더보드
+    // 시간창 쿼리 (WHERE event_id AND created_at 범위) — 이벤트 전체 스캔 방지
+    index('scoring_events_event_team_idx').on(t.eventId, t.teamId),
+    index('scoring_events_event_created_idx').on(t.eventId, t.createdAt),
   ],
 );
 
@@ -329,15 +343,20 @@ export const hills = pgTable(
   ],
 );
 
-export const hillStates = pgTable('hill_states', {
-  hillId: uuid('hill_id')
-    .primaryKey()
-    .references(() => hills.id, { onDelete: 'cascade' }),
-  ownerTeamId: uuid('owner_team_id').references(() => teams.id),
-  heldSince: timestamp('held_since', { withTimezone: true }),
-  capturedCount: integer('captured_count').notNull().default(0),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const hillStates = pgTable(
+  'hill_states',
+  {
+    hillId: uuid('hill_id')
+      .primaryKey()
+      .references(() => hills.id, { onDelete: 'cascade' }),
+    ownerTeamId: uuid('owner_team_id').references(() => teams.id),
+    heldSince: timestamp('held_since', { withTimezone: true }),
+    capturedCount: integer('captured_count').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  // FK 인덱스 (무결성 M1) — 팀별 홀딩 상태 조회·cascade용
+  (t) => [index('hill_states_owner_idx').on(t.ownerTeamId)],
+);
 
 export const instances = pgTable(
   'instances',
@@ -368,6 +387,17 @@ export const instances = pgTable(
   (t) => [
     index('instances_event_idx').on(t.eventId),
     index('instances_team_idx').on(t.teamId),
+    // 성능 H-5: 프로바이더 역참조(onScore의 providerRef 조회) 및
+    // 서비스 역참조(refId+status 조회) seq scan 방지
+    index('instances_provider_ref_idx').on(t.providerRef),
+    index('instances_ref_idx').on(t.refId),
+    // 동시성 M5: ensureInstance의 check-then-create 경합에서 동일
+    // (event, team, kind, ref)의 살아있는 중복 인스턴스/컨테이너를 DB 수준
+    // 차단 (destroyed 행은 이력 — 제외). refId 없는 인스턴스는 NULL 허용
+    // (PG 기본 NULLS DISTINCT) — 서비스 바인딩 인스턴스의 중복이 주 목적.
+    uniqueIndex('instances_live_ref_uid')
+      .on(t.eventId, t.teamId, t.kind, t.refId)
+      .where(sql`${t.status} <> 'destroyed'`),
   ],
 );
 
@@ -390,6 +420,8 @@ export const scoreSnapshots = pgTable(
   (t) => [
     primaryKey({ columns: [t.eventId, t.teamId] }),
     index('score_snapshots_event_idx').on(t.eventId),
+    // FK 인덱스 (무결성 M1) — team_id는 복합 PK 후행 컬럼이라 별도 인덱스 필요
+    index('score_snapshots_team_idx').on(t.teamId),
   ],
 );
 
@@ -458,6 +490,8 @@ export const phaseSnapshots = pgTable(
   (t) => [
     uniqueIndex('phase_snapshots_phase_team_uid').on(t.phaseId, t.teamId),
     index('phase_snapshots_phase_idx').on(t.phaseId),
+    // FK 인덱스 (무결성 M1) — team_id는 유니크 인덱스 후행 컬럼이라 별도 필요
+    index('phase_snapshots_team_idx').on(t.teamId),
   ],
 );
 
@@ -489,7 +523,11 @@ export const announcements = pgTable(
     publishedAt: timestamp('published_at', { withTimezone: true }),
     createdBy: uuid('created_by').notNull().references(() => users.id),
   },
-  (t) => [index('announcements_event_idx').on(t.eventId)],
+  (t) => [
+    index('announcements_event_idx').on(t.eventId),
+    // FK 인덱스 (무결성 M1)
+    index('announcements_created_by_idx').on(t.createdBy),
+  ],
 );
 
 /**
@@ -556,6 +594,8 @@ export const rangeTemplates = pgTable(
   (t) => [
     uniqueIndex('range_templates_event_slug_uid').on(t.eventId, t.slug),
     index('range_templates_event_idx').on(t.eventId),
+    // FK 인덱스 (무결성 M1)
+    index('range_templates_created_by_idx').on(t.createdBy),
   ],
 );
 
@@ -589,6 +629,8 @@ export const trainingProgress = pgTable(
     // (scoreSnapshots와 동일 관례: 컬럼별 .primaryKey()는 잘못된 SQL을 낸다).
     primaryKey({ columns: [t.userId, t.pathSlug, t.challengeId] }),
     index('training_progress_user_idx').on(t.userId),
+    // FK 인덱스 (무결성 M1) — challenge_id는 복합 PK 후행 컬럼이라 별도 필요
+    index('training_progress_challenge_idx').on(t.challengeId),
   ],
 );
 
@@ -618,7 +660,12 @@ export const badges = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [uniqueIndex('badges_slug_uid').on(t.slug)],
+  (t) => [
+    uniqueIndex('badges_slug_uid').on(t.slug),
+    // FK 인덱스 (무결성 M1) — 이벤트 스코프 배지 조회·cascade용
+    index('badges_event_idx').on(t.eventId),
+    index('badges_created_by_idx').on(t.createdBy),
+  ],
 );
 
 /**
@@ -641,6 +688,8 @@ export const userBadges = pgTable(
   (t) => [
     primaryKey({ columns: [t.userId, t.badgeId] }),
     index('user_badges_user_idx').on(t.userId),
+    // FK 인덱스 (무결성 M1) — badge_id는 복합 PK 후행 컬럼 (배지 삭제 cascade용)
+    index('user_badges_badge_idx').on(t.badgeId),
   ],
 );
 
@@ -666,7 +715,11 @@ export const backupSnapshots = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (t) => [index('backup_snapshots_event_idx').on(t.eventId)],
+  (t) => [
+    index('backup_snapshots_event_idx').on(t.eventId),
+    // FK 인덱스 (무결성 M1)
+    index('backup_snapshots_created_by_idx').on(t.createdBy),
+  ],
 );
 
 // ── 타입 추출 (앱 계층에서 사용) ─────────────────────────

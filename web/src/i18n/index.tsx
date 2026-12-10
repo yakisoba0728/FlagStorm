@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -82,6 +83,12 @@ export function I18nProvider({
   const locale: Locale =
     (override && LOCALES.includes(override) ? override : null) ??
     resolveInitialLocale(userLocale);
+
+  // WCAG 3.1.1 (페이지 언어): 로케일 전환 시 <html lang>을 동기화한다 —
+  // index.html의 정적 lang="ko"가 영어 UI에서 스크린리더 발음을 왜곡한다.
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {
     const storage = safeStorage();

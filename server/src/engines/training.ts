@@ -106,27 +106,28 @@ export const trainingPathSchema: z.ZodType<TrainingPath> = z.object({
 /**
  * 문제 해결 1건에 대한 XP — 경로 xpPolicy 오버라이드 또는 challenge.points
  * (FR-T5: 감쇠 없음, 단조 지급). 비유한 challengePoints는 0.
+ * XP는 단조 게이지이므로 오버라이드/기본값 모두 0 미만으로 클램프한다.
  */
 export function solveXpForPath(
   challengePoints: number,
   path?: Pick<TrainingPath, 'xpPolicy'>,
 ): number {
   if (path?.xpPolicy && Number.isFinite(path.xpPolicy.solveXp)) {
-    return Math.floor(path.xpPolicy.solveXp);
+    return Math.max(0, Math.floor(path.xpPolicy.solveXp));
   }
   return Number.isFinite(challengePoints) ? Math.max(0, Math.floor(challengePoints)) : 0;
 }
 
 /**
  * 정답 공개 1건에 대한 XP — 경로 xpPolicy 오버라이드 또는 문제 점수의 50%
- * (§3.2.3 기본값). 비유한 challengePoints는 0.
+ * (§3.2.3 기본값). 비유한 challengePoints는 0. XP는 0 미만으로 클램프한다.
  */
 export function revealXpForPath(
   challengePoints: number,
   path?: Pick<TrainingPath, 'xpPolicy'>,
 ): number {
   if (path?.xpPolicy && Number.isFinite(path.xpPolicy.revealXp)) {
-    return Math.floor(path.xpPolicy.revealXp);
+    return Math.max(0, Math.floor(path.xpPolicy.revealXp));
   }
   return Number.isFinite(challengePoints)
     ? Math.max(0, Math.floor(challengePoints / 2))
@@ -152,6 +153,8 @@ export interface LevelResult {
  * 규칙: 커브(레벨별 하한 XP, 오름차순)에서 총 XP가 속한 구간의 마지막
  * 인덱스가 레벨. 레벨 수 = 커브 길이(기본 5 — Beginner..Master).
  * 진행률 = (xp - fromXp) / (nextXp - fromXp) × 100, 최대 레벨이면 100.
+ * 진행률은 [0, 100]으로 클램프한다 — 커브가 0이 아닌 값에서 시작하거나
+ * xp가 첫 임계값 미만인 커스텀 커브에서도 음수 진행률을 내지 않는다.
  *
  * 방어: 커브가 오름차순이 아니거나 비어있으면 기본 커브를 사용한다.
  * 비유한 총 XP는 0으로 취급. 커브 길이가 레벨 이름 수와 다르면 마지막
@@ -194,9 +197,12 @@ export function deriveLevel(
       ? 100
       : nextXp === fromXp
         ? 100
-        : Math.min(
-            100,
-            Math.floor(((xp - fromXp) / (nextXp - fromXp)) * 100),
+        : Math.max(
+            0,
+            Math.min(
+              100,
+              Math.floor(((xp - fromXp) / (nextXp - fromXp)) * 100),
+            ),
           );
   return { level, name, fromXp, nextXp, progressPercent };
 }
@@ -486,16 +492,22 @@ export interface TrainingExportJsonInput {
   badges: Array<{ userId: string; badgeSlug: string; earnedAt: string }>;
   /** 사용자별 레벨 (선택 — 미지정 시 행의 level 필드 사용) */
   levels?: Array<{ userId: string; level: LevelResult }>;
+  /**
+   * 내보내기 시각 ISO (선택). 미지정 시 현재 시각 사용 — 같은 입력에서
+   * 결정적 출력을 원하면 호출자가 고정 시각을 주입한다 (순수성 테스트 가능).
+   */
+  exportedAt?: string;
 }
 
 /**
  * 진행률 JSON 직렬화 (FR-T4) — 원시 진행률 행 + 배지 부여 + 레벨.
+ * exportedAt 미지정 시 현재 시각을 사용한다 (단, 주입 가능 — 결정적 출력).
  */
 export function serializeTrainingProgressJson(input: TrainingExportJsonInput): string {
   return JSON.stringify(
     {
       schemaVersion: TRAINING_EXPORT_SCHEMA_VERSION,
-      exportedAt: new Date().toISOString(),
+      exportedAt: input.exportedAt ?? new Date().toISOString(),
       rows: input.rows.map((r) => ({
         user: r.user,
         path: r.path,

@@ -56,6 +56,50 @@ class ScriptedProvider implements RunnerProvider {
   async touchInstance(): Promise<void> {}
 }
 
+// ── 피그 프로바이더: 인스턴스별 고정 헬스 결과 (배치 방출 테스트용) ──
+
+class MultiInstanceProvider implements RunnerProvider {
+  kind: ProviderKind = 'docker';
+  private readonly results: Record<string, boolean>;
+
+  constructor(results: Record<string, boolean>) {
+    this.results = results;
+  }
+
+  async listInstances(): Promise<InstanceHandle[]> {
+    const now = new Date();
+    const mk = (id: string): InstanceHandle => ({
+      id,
+      spec: {
+        eventId: 'ev-hc',
+        teamId: `team-${id}`,
+        kind: 'ad_service' as InstanceKind,
+        name: id,
+      },
+      status: 'running',
+      createdAt: now,
+      lastAccessedAt: now,
+    });
+    return [mk('inst-a'), mk('inst-b')];
+  }
+
+  async healthCheck(id: string): Promise<HealthProbeResult> {
+    return this.results[id] ? { ok: true, status: 200 } : { ok: false };
+  }
+
+  async createInstance(): Promise<InstanceHandle> {
+    throw new Error('unused');
+  }
+  async getInstance(): Promise<InstanceHandle | null> {
+    return null;
+  }
+  async restartInstance(): Promise<InstanceHandle> {
+    throw new Error('unused');
+  }
+  async destroyInstance(): Promise<void> {}
+  async touchInstance(): Promise<void> {}
+}
+
 const EV = 'ev-hc';
 
 function collectDrafts() {
@@ -143,6 +187,155 @@ describe('HealthCheckWorker (K-of-N 2-of-3)', () => {
     // 초안 키는 방출마다 고유 (영속화 측 엔진 틱 정렬 키가 창 dedup 담당)
     const keys = new Set(drafts.map((d) => d.idempotencyKey));
     expect(keys.size).toBe(4);
+    worker.stop();
+  });
+
+  it('batchPerTick: 한 틱의 전체 인스턴스 초안을 1회로 배칭 방출한다 (NFR-1)', async () => {
+    // 인스턴스별 고정 결과: inst-a 성공(up), inst-b 실패(down).
+    // 체크 1회차는 이력이 없어 flaky(결정적 아님) → 초안 없음,
+    // 체크 2~3회차는 결정적 → 틱당 onScore 1회 호출에 양 인스턴스 초안.
+    const provider = new MultiInstanceProvider({ 'inst-a': true, 'inst-b': false });
+    const worker = new HealthCheckWorker({ provider });
+    const calls: ScoringEventDraft[][] = [];
+    worker.start(EV, {
+      checkIntervalSec: 1,
+      scoreEveryTick: true,
+      batchPerTick: true,
+      onScore: async (batch) => {
+        calls.push([...batch]);
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(2000); // 즉시틱 + 2주기 = 3틱
+    // 틱 1회차는 flaky(초안 없음 → 호출 없음), 틱 2~3회차가 배칭 호출
+    expect(calls).toHaveLength(2);
+    for (const batch of calls) {
+      expect(batch).toHaveLength(2);
+      // 한 호출에 양 인스턴스의 초안이 모두 담긴다 (인스턴스당 호출 아님)
+      expect(new Set(batch.map((d) => String(d.subject.instanceId))).size).toBe(2);
+    }
+    // 결정적 상태가 정확히 매핑된다: up → AD_DEFENSE_POINT, down → AD_DOWNTIME_PENALTY
+    const byInstance = new Map(
+      calls[0]!.map((d) => [String(d.subject.instanceId), d.type]),
+    );
+    expect(byInstance.get('inst-a')).toBe('AD_DEFENSE_POINT');
+    expect(byInstance.get('inst-b')).toBe('AD_DOWNTIME_PENALTY');
+    worker.stop();
+  });
+
+  it('H-2: 재진입 가드 — 이전 틱 실행 중이면 다음 틱을 건너뛴다', async () => {
+    // 헬스체크가 수동 해결 프로미스를 반환 — 틱 1이 실행 중인 상태에서
+    // 주기 틱(체크 주기 1초)이 겹치지 않는지 검증한다.
+    let calls = 0;
+    let resolveProbe!: (r: HealthProbeResult) => void;
+    const slowProvider: RunnerProvider = {
+      kind: 'docker',
+      async listInstances(): Promise<InstanceHandle[]> {
+        const now = new Date();
+        return [
+          {
+            id: 'inst-s',
+            spec: {
+              eventId: 'ev-hc',
+              teamId: 'team-s',
+              kind: 'ad_service' as InstanceKind,
+              name: 's',
+            },
+            status: 'running',
+            createdAt: now,
+            lastAccessedAt: now,
+          },
+        ];
+      },
+      async healthCheck(): Promise<HealthProbeResult> {
+        calls++;
+        return new Promise((res) => {
+          resolveProbe = res;
+        });
+      },
+      async createInstance(): Promise<InstanceHandle> {
+        throw new Error('unused');
+      },
+      async getInstance(): Promise<InstanceHandle | null> {
+        return null;
+      },
+      async restartInstance(): Promise<InstanceHandle> {
+        throw new Error('unused');
+      },
+      async destroyInstance(): Promise<void> {},
+      async touchInstance(): Promise<void> {},
+    };
+    const worker = new HealthCheckWorker({ provider: slowProvider });
+    worker.start(EV, { checkIntervalSec: 1 });
+
+    await vi.advanceTimersByTimeAsync(0); // 즉시틱 시작 (프로브 대기 중)
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000); // 두 번째 틱 발화 — skip이어야 함
+    expect(calls).toBe(1);
+    resolveProbe({ ok: true }); // 첫 틱 완료
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000); // 다음 주기 틱은 정상 실행
+    expect(calls).toBe(2);
+    worker.stop();
+  });
+
+  it('H-3: unavailable 결과는 이력/상태/채점에서 제외된다 (데몬 장애 ≠ 팀 실수)', async () => {
+    const unavailableProvider: RunnerProvider = {
+      kind: 'docker',
+      async listInstances(): Promise<InstanceHandle[]> {
+        const now = new Date();
+        return [
+          {
+            id: 'inst-u',
+            spec: {
+              eventId: 'ev-hc',
+              teamId: 'team-u',
+              kind: 'ad_service' as InstanceKind,
+              name: 'u',
+            },
+            status: 'running',
+            createdAt: now,
+            lastAccessedAt: now,
+          },
+        ];
+      },
+      async healthCheck(): Promise<HealthProbeResult> {
+        return { ok: false, unavailable: true };
+      },
+      async createInstance(): Promise<InstanceHandle> {
+        throw new Error('unused');
+      },
+      async getInstance(): Promise<InstanceHandle | null> {
+        return null;
+      },
+      async restartInstance(): Promise<InstanceHandle> {
+        throw new Error('unused');
+      },
+      async destroyInstance(): Promise<void> {},
+      async touchInstance(): Promise<void> {},
+    };
+    const historyStore = new MemoryHealthHistoryStore();
+    const errorPhases: string[] = [];
+    const worker = new HealthCheckWorker({
+      provider: unavailableProvider,
+      historyStore,
+      onError: (_err, ctx) => errorPhases.push(ctx.phase),
+    });
+    const { drafts } = collectDrafts();
+    worker.start(EV, {
+      checkIntervalSec: 1,
+      scoreEveryTick: true,
+      onScore: async (batch) => {
+        drafts.push(...batch);
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(2000); // 3틱 — 모두 프로브 불가
+    // 이력 미기록, 상태 전이 없음, 채점 초안 없음, onError로 보고됨
+    expect(await historyStore.load('inst-u')).toHaveLength(0);
+    expect(worker.getHealthState('inst-u')).toBeUndefined();
+    expect(drafts).toHaveLength(0);
+    expect(errorPhases).toContain('check');
     worker.stop();
   });
 

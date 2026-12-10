@@ -1,29 +1,20 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Event } from '@flagstorm/shared';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { CreateEventModal } from '../components/CreateEventModal';
+import { STATUS_BADGE_CLASS, eventStatusLabelKey } from '../components/eventStatus';
 
 /** 목록 응답에 포함될 수 있는 파생 카운트 필드 (없으면 미표시) */
 type EventWithCounts = Event & { teamCount?: number; solveCount?: number };
 
-const STATUS_BADGE_CLASS: Record<Event['status'], string> = {
-  draft: 'badge badge-draft',
-  published: 'badge',
-  live: 'badge badge-live',
-  scoring: 'badge badge-live',
-  finished: 'badge badge-finished',
-  archived: 'badge badge-archived',
-};
-
 function EventCard({ event }: { event: EventWithCounts }) {
   const { t, locale } = useI18n();
-  const statusLabel = t(
-    `home.status${event.status.charAt(0).toUpperCase()}${event.status.slice(1)}`,
-  );
+  const nameId = useId();
+  const statusLabel = t(eventStatusLabelKey(event.status));
 
   const dateOpts: Intl.DateTimeFormatOptions = {
     year: 'numeric',
@@ -45,9 +36,15 @@ function EventCard({ event }: { event: EventWithCounts }) {
 
   return (
     <li>
-      <Link to={`/events/${event.slug}`} className="card event-card">
+      {/* 링크 이름 간소화 (P3): 이름만 accessible name으로, 모드/일정/카운트는
+          카드 내용으로 유지 (전체 텍스트가 링크 이름을 차지하지 않도록) */}
+      <Link
+        to={`/events/${event.slug}`}
+        className="card event-card"
+        aria-labelledby={nameId}
+      >
         <span className="event-meta">
-          <strong>{event.name}</strong>
+          <strong id={nameId}>{event.name}</strong>
           <span className={STATUS_BADGE_CLASS[event.status]}>{statusLabel}</span>
         </span>
         <span className="event-meta">
@@ -78,6 +75,7 @@ export default function HomePage() {
   const { t } = useI18n();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
 
   const { data: events, isPending, isError } = useQuery({
@@ -118,6 +116,8 @@ export default function HomePage() {
           onClose={() => setShowCreate(false)}
           onCreated={(created) => {
             setShowCreate(false);
+            // 홈 목록 캐시 갱신 (L5) — 복귀 시 새 대회가 즉시 보인다
+            void queryClient.invalidateQueries({ queryKey: ['events'] });
             navigate(`/events/${created.slug}`);
           }}
         />

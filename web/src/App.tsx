@@ -54,7 +54,14 @@ export function AppRoutes() {
         <Route path="events/:slug/king-of-the-hill" element={<KingOfTheHillPage />} />
         <Route path="events/:slug/range" element={<RangePage />} />
         <Route path="events/:slug/training" element={<TrainingPage />} />
-        <Route path="admin/events/:slug" element={<AdminPage />} />
+        <Route
+          path="admin/events/:slug"
+          element={
+            <AdminGate>
+              <AdminPage />
+            </AdminGate>
+          }
+        />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
@@ -65,6 +72,39 @@ export function AppRoutes() {
 function I18nBridge({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   return <I18nProvider userLocale={user?.locale}>{children}</I18nProvider>;
+}
+
+/**
+ * 관리자 라우트 role 게이트 (M6, FR-U2) — 서버 requireRole이 최종 권한을
+ * 강제하므로 UI는/player를 조기 차단해 403 왕복 없이 안내한다.
+ * author/organizer/admin 통과 (서버 writer 게이트와 동일 수준).
+ */
+function AdminGate({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const { t } = useI18n();
+  if (!user) {
+    return (
+      <div>
+        <h1 className="page-heading">{t('admin.heading')}</h1>
+        <p className="page-subheading">{t('layout.notAuthenticated')}</p>
+        <Link to="/login" className="btn btn-primary">
+          {t('nav.login')}
+        </Link>
+      </div>
+    );
+  }
+  if (user.role === 'player') {
+    return (
+      <div>
+        <h1 className="page-heading">{t('admin.heading')}</h1>
+        <p className="page-subheading">{t('admin.accessDenied')}</p>
+        <Link to="/" className="btn btn-primary">
+          {t('nav.home')}
+        </Link>
+      </div>
+    );
+  }
+  return <>{children}</>;
 }
 
 export default function App() {

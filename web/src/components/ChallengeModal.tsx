@@ -13,6 +13,14 @@ interface SubmitResult {
 export interface ChallengeModalProps {
   eventSlug: string;
   challenge: Challenge;
+  /**
+   * 이미 구매한 힌트 id 집합 — 페이지 레벨에서 lift (M5: 모달 재오픈 시
+   * 구매 상태 유실 방지). 서버가 문제 목록에 구매 힌트를 노출하지 않아
+   * 클라이언트 상태가 단일 소스이다.
+   */
+  purchasedHintIds: Set<string>;
+  /** 힌트 구매 성공 시 (페이지가 상태 갱신 + 목록 무효화 담당) */
+  onHintPurchased: (hintId: string) => void;
   onClose: () => void;
   /** 정답 제출 성공 시 (리스트 갱신용) */
   onSolved?: () => void;
@@ -22,12 +30,18 @@ export interface ChallengeModalProps {
  * 문제 상세 모달: 설명(경량 마크다운), 힌트(구매 공개), 플래그 제출.
  * 제출은 REST + 멱등성 키(crypto.randomUUID) — UX-3 즉시 시각 피드백.
  */
-export function ChallengeModal({ eventSlug, challenge, onClose, onSolved }: ChallengeModalProps) {
+export function ChallengeModal({
+  eventSlug,
+  challenge,
+  purchasedHintIds,
+  onHintPurchased,
+  onClose,
+  onSolved,
+}: ChallengeModalProps) {
   const { t } = useI18n();
   const [flag, setFlag] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<SubmitResult | null>(null);
-  const [purchasedHints, setPurchasedHints] = useState<Set<string>>(new Set());
   const [buyingHintId, setBuyingHintId] = useState<string | null>(null);
   const [hintError, setHintError] = useState<string | null>(null);
 
@@ -68,12 +82,14 @@ export function ChallengeModal({ eventSlug, challenge, onClose, onSolved }: Chal
   }
 
   async function handleBuyHint(hint: Hint) {
-    if (purchasedHints.has(hint.id) || buyingHintId !== null) return;
+    if (purchasedHintIds.has(hint.id) || buyingHintId !== null) return;
     setBuyingHintId(hint.id);
     setHintError(null);
     try {
       await api.buyHint(eventSlug, challenge.id, hint.id);
-      setPurchasedHints((prev) => new Set(prev).add(hint.id));
+      // 구매 응답(제출+채점 이벤트+팀 총점) 반영을 위해 페이지에 알림 —
+      // 페이지가 상태 갱신과 함께 문제 목록을 refetch한다 (M5)
+      onHintPurchased(hint.id);
     } catch {
       setHintError(t('challenge.hintError'));
     } finally {
@@ -106,7 +122,7 @@ export function ChallengeModal({ eventSlug, challenge, onClose, onSolved }: Chal
         ) : (
           <ul className="hint-list">
             {hints.map((hint) => {
-              const purchased = purchasedHints.has(hint.id);
+              const purchased = purchasedHintIds.has(hint.id);
               return (
                 <li key={hint.id} className="hint-item">
                   {purchased ? (
@@ -161,7 +177,8 @@ export function ChallengeModal({ eventSlug, challenge, onClose, onSolved }: Chal
         {result && (
           <p
             className={`submit-feedback submit-feedback-${result.kind}`}
-            role="status"
+            /* 성공은 polite(status), 실패는 assertive(alert) — NFR-4 */
+            role={result.kind === 'error' ? 'alert' : 'status'}
             data-testid="submit-feedback"
           >
             {result.message}

@@ -1,14 +1,19 @@
 /**
  * LedgerStore 통합 테스트 — 실제 Docker postgres 사용.
  *
- * 컨테이너: flagstorm-b-pg (postgres:16-alpine), 호스트 포트 5434.
- * 기동:
- *   docker run -d --name flagstorm-b-pg \
- *     -e POSTGRES_USER=flagstorm -e POSTGRES_PASSWORD=flagstorm \
- *     -e POSTGRES_DB=flagstorm_test -p 5434:5432 postgres:16-alpine
+ * 기본 인프라: vitest global-setup이 보장하는 공유 테스트 PG (infra.ts의
+ * TEST_DATABASE_URL — 컨테이너 flagstorm-a-pg, 호스트 포트 5433, 마이그레이션
+ * 적용 완료). 별도 컨테이너를 수동 기동할 필요가 없도록 기본값을 공유 인프라로
+ * 향하게 한다 (과거: 수동 기동 예정이던 flagstorm-b-pg/5434 — 미기동 시 전체
+ * 스위트가 조용히 skip되어 원장 통합 커버리지가 사어화되는 문제).
  *
+ * 오버라이드: FLAGSTORM_B_PG_URL 환경변수로 별도 DB 지정 가능.
  * DB 미연결 시 테스트는 skip된다 (경고 로그 출력) — 로컬 Docker 없는 환경에서도
  * 순수 단위 테스트는 계속 돌도록.
+ *
+ * 공유 DB와의 공존: 아래 SCHEMA_DDL은 CREATE TABLE/TYPE IF NOT EXISTS 기반이라
+ * 이미 마이그레이션된 공유 스키마에서는 no-op이고, 각 테스트는 매번 새 uuid
+ * 픽스처를 만들어 격리된다.
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -20,10 +25,9 @@ import type { ScoringEventType } from '@flagstorm/shared';
 import { events, teams, users } from '../../src/db/schema.js';
 import { foldScoringEvents, LedgerStore } from '../../src/ledger/store.js';
 import type { ScoringEventDraft } from '../../src/ledger/types.js';
+import { TEST_DATABASE_URL } from '../infra.js';
 
-const DATABASE_URL =
-  process.env.FLAGSTORM_B_PG_URL ??
-  'postgres://flagstorm:flagstorm@localhost:5434/flagstorm_test';
+const DATABASE_URL = process.env.FLAGSTORM_B_PG_URL ?? TEST_DATABASE_URL;
 
 let db: NodePgDatabase;
 let dbReady = false;
@@ -159,8 +163,8 @@ beforeAll(async () => {
   } catch (err) {
     console.warn(
       `[ledger integration] postgres 미연결 (${DATABASE_URL}) — 통합 테스트 skip. ` +
-        `컨테이너: docker run -d --name flagstorm-b-pg -e POSTGRES_USER=flagstorm ` +
-        `-e POSTGRES_PASSWORD=flagstorm -e POSTGRES_DB=flagstorm_test -p 5434:5432 postgres:16-alpine`,
+        `기본값은 global-setup이 보장하는 공유 테스트 PG(infra.ts TEST_DATABASE_URL)이며 ` +
+        `FLAGSTORM_B_PG_URL로 오버라이드할 수 있다.`,
       err instanceof Error ? err.message : err,
     );
     dbReady = false;

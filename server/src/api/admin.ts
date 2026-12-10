@@ -21,7 +21,12 @@ import {
   users,
 } from '../db/schema.js';
 import { mapUser } from './mappers.js';
-import { badRequest, findEventBySlug } from './helpers.js';
+import {
+  assertEventWriter,
+  badRequest,
+  findEventBySlug,
+  persistAndPublishScoringEvents,
+} from './helpers.js';
 import { requireRole } from './auth.js';
 
 const promoteRoleSchema = z.object({
@@ -73,7 +78,9 @@ async function teamBalance(
  * - POST /api/events/:slug/admin/adjust-score — 수동 점수 조정 (author/organizer/admin)
  */
 export function adminRoutes(deps: AppDeps): FastifyPluginAsync {
-  const { db, ledger, leaderboard, publisher } = deps;
+  // 점수 조정 파이프라인은 H1 공통 헬퍼(persistAndPublishScoringEvents)가
+  // deps의 ledger/leaderboard/publisher를 직접 소비한다.
+  const { db } = deps;
 
   return async function adminPlugin(app: FastifyInstance) {
     // GET /api/admin/users — 사용자 목록 (역할 관리 UI용).
@@ -128,16 +135,20 @@ export function adminRoutes(deps: AppDeps): FastifyPluginAsync {
     // ADMIN_ADJUSTMENT 원장 이벤트(source: manual) + 리더보드 반영 + 감사 기록.
     // 멱등: 같은 (team, event, reason/clientKey) 재시도는 원장 dedup으로
     // 새 행 없이 동일 이벤트를 반환한다 (ADR-004).
+    // M3/M-6(보안): 역할 게이트 외에 이벤트 스코프 쓰기 권한도 검사한다 —
+    // 임의 author가 아무 이벤트나 조정하지 못하도록 (assertEventWriter:
+    // organizer/admin 또는 이벤트 생성자).
     app.post<{ Params: { slug: string } }>(
       '/events/:slug/admin/adjust-score',
       { preHandler: requireRole(app, ['author', 'organizer', 'admin']) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        const user = req.user;
+        if (!user) throw app.httpErrors.unauthorized();
+        assertEventWriter(app, user, event);
         const parsed = adjustScoreSchema.safeParse(req.body);
         if (!parsed.success) throw badRequest(app, parsed.error);
         const body = parsed.data;
-        const user = req.user;
-        if (!user) throw app.httpErrors.unauthorized();
 
         const [team] = await db
           .select()
@@ -150,34 +161,29 @@ export function adminRoutes(deps: AppDeps): FastifyPluginAsync {
         }
 
         const idempotencyKey = `admin_adj:${team.id}:${event.id}:${adjustmentKeyHash(body.reason, body.clientKey)}`;
-        const persisted = await ledger.append([
-          {
-            eventId: event.id,
-            teamId: team.id,
-            type: 'ADMIN_ADJUSTMENT',
-            source: 'manual',
-            pointsDelta: Math.trunc(body.points),
-            idempotencyKey,
-            subject: {
-              reason: body.reason,
-              ...(body.clientKey ? { clientKey: body.clientKey } : {}),
-              adjustedBy: user.id,
+        // H1 공통 헬퍼 — 원장 append(멱등) → 리더보드 반영 → 발행 배칭
+        // (ledger.append는 공유 엔티티(ScoringEvent)를 반환한다).
+        const persisted = await persistAndPublishScoringEvents(
+          deps,
+          event.id,
+          event.slug,
+          [
+            {
+              eventId: event.id,
+              teamId: team.id,
+              type: 'ADMIN_ADJUSTMENT',
+              source: 'manual',
+              pointsDelta: Math.trunc(body.points),
+              idempotencyKey,
+              subject: {
+                reason: body.reason,
+                ...(body.clientKey ? { clientKey: body.clientKey } : {}),
+                adjustedBy: user.id,
+              },
             },
-          },
-        ]);
-        // ledger.append(LedgerStoreLike)는 이미 공유 엔티티(ScoringEvent)를
-        // 반환한다 — 행→엔티티 맵핑은 어댑터(index.ts/helpers.ts)에서 수행됨.
+          ],
+        );
         const adjustment = persisted[0];
-
-        // 리더보드 반영 + 발행 (submissions.ts와 동일 패턴 — ADR-004 내구성)
-        await leaderboard.applyScoringEvent(event.id, {
-          teamId: adjustment.teamId,
-          type: adjustment.type,
-          pointsDelta: adjustment.pointsDelta,
-          id: adjustment.id,
-        });
-        const lb = await leaderboard.getLeaderboard(event.slug);
-        await publisher.publishLeaderboard(event.slug, lb.entries);
 
         await db.insert(auditLog).values({
           eventId: event.id,

@@ -28,13 +28,14 @@ export interface CreateEventModalProps {
 
 /** 새 대회 생성 모달: 이름, 슬러그(자동), 모드 멀티셀렉트, 기본 로케일 */
 export function CreateEventModal({ onClose, onCreated }: CreateEventModalProps) {
-  const { t } = useI18n();
+  const { t, locale: currentLocale } = useI18n();
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
   const [description, setDescription] = useState('');
   const [modes, setModes] = useState<CompetitionMode[]>(['jeopardy']);
-  const [locale, setLocale] = useState<'ko' | 'en'>('ko');
+  // 이벤트 기본 로케일 = 현재 UI 로케일 (NFR-5)
+  const [locale, setLocale] = useState<'ko' | 'en'>(currentLocale);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,8 +99,12 @@ export function CreateEventModal({ onClose, onCreated }: CreateEventModalProps) 
             }}
             pattern="[a-z0-9]+(-[a-z0-9]+)*"
             required
+            aria-describedby="event-slug-hint"
           />
-          <span className="visually-hidden">{t('home.eventSlugHint')}</span>
+          {/* 힌트를 스크린리더에 연결 (aria-describedby — P3) */}
+          <span id="event-slug-hint" className="visually-hidden">
+            {t('home.eventSlugHint')}
+          </span>
         </div>
         <div className="field">
           <label htmlFor="event-description">

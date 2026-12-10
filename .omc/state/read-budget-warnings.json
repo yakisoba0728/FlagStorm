@@ -1,5 +1,6 @@
 {
   "warned": {
-    "/root/ctf-platform/shared/src/types.ts": 1796910924
+    "/root/ctf-platform/shared/src/types.ts": 1796910924,
+    "/root/ctf-platform/server/src/api/hills.ts": 1796917969
   }
 }

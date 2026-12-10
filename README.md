@@ -34,13 +34,16 @@ flagstorm/
 ├── server/          # 백엔드 (Fastify + Drizzle + WebSocket)
 │   └── src/
 │       ├── api/         # REST 라우트
-│       ├── engines/     # 모드별 채점 엔진 (jeopardy / attackdefense / koth / rules)
+│       ├── engines/     # 모드별 채점 엔진 (jeopardy / attackdefense / koth /
+│       │                #   hybrid / cyberRange / training) + 선언적 규칙(rules)
 │       ├── ledger/      # 채점 원장 (append-only, 멱등 append, 폴드)
 │       ├── realtime/    # WebSocket + 리더보드 집계 + Redis fan-out
+│       ├── workers/     # 백그라운드 워커 (헬스체크 / 페이즈 스케줄러 / TTL 회수)
 │       ├── db/          # Drizzle 스키마 + 마이그레이션
-│       └── providers/   # RunnerProvider (docker/local) — M2+
+│       └── providers/   # RunnerProvider (docker/local) + InstanceManager
 ├── web/             # 프론트엔드 (React 19 + Vite, i18n ko/en)
-├── deploy/          # docker-compose + Dockerfile + Caddyfile
+├── deploy/          # docker-compose(기본+스케일아웃) + Dockerfile + Caddyfile
+│                    #   + 백업/오프라인 스크립트
 ├── docs/            # 헌장/스펙/ADR/데이터 모델
 ├── research/        # 시장·요구사항·아키텍처·브랜딩 조사
 └── .omc/            # 작업 상태 (세션 재개 지점, 진행 상황)
@@ -52,32 +55,64 @@ flagstorm/
 
 ```bash
 npm install                  # 워크스페이스 전체 설치
-npm run build -w shared      # 공유 계약 빌드
+npm run build -w shared      # 공유 계약 빌드 (server/web이 @flagstorm/shared 의존)
+```
+
+로컬 인프라 (Postgres 5433 / Redis 6380) — 두 경로:
+
+**A. 테스트 자동 기동 (권장)**: `npm test`를 한 번 실행하면 vitest
+globalSetup이 `flagstorm-a-pg`(postgres:16-alpine, 사용자/DB `flagstorm`)
+와 `flagstorm-a-redis`(redis:7-alpine)를 기동·재사용한다. 개발 서버가 같은
+컨테이너를 향하면 별도 설치 없이된다.
+
+**B. 수동 기동** (테스트 없이 개발 서버만 돌릴 때):
+
+```bash
+docker run -d --name flagstorm-dev-pg -p 5433:5432 \
+  -e POSTGRES_USER=flagstorm -e POSTGRES_PASSWORD=flagstorm -e POSTGRES_DB=flagstorm \
+  postgres:16-alpine
+docker run -d --name flagstorm-dev-redis -p 6380:6379 redis:7-alpine
+```
+
+> 주의: 수동 컨테이너가 5433/6380을 점유한 상태에서 `npm test`를 실행하면
+> 테스트 인프라 컨테이너가 같은 포트 바인딩으로 실패한다 — 테스트 전에
+> 수동 컨테이너를 정지할 것 (`docker stop flagstorm-dev-pg flagstorm-dev-redis`).
+
+서버 기동 (환경 변수 필수 — `deploy/.env.example` 참조, 서버는 .env 파일을
+자동 로드하지 않음):
+
+```bash
+export DATABASE_URL='postgres://flagstorm:flagstorm@localhost:5433/flagstorm'
+export REDIS_URL='redis://localhost:6380'
+export SESSION_SECRET='dev-session-secret-at-least-16-chars'
+export EVENT_FLAG_SECRET='dev-flag-secret-at-least-16-chars'
+
 npm run dev:server           # 백엔드 (포트 3000)
 npm run dev:web              # 프론트엔드 (포트 5173, /api /ws 프록시)
 ```
 
-로컬 테스트 인프라 (Postgres 5433 / Redis 6380):
-
-```bash
-docker run -d --name flagstorm-dev-pg -p 5433:5432 \
-  -e POSTGRES_PASSWORD=dev postgres:16-alpine
-docker run -d --name flagstorm-dev-redis -p 6380:6379 redis:7-alpine
-```
+개발 DB 마이그레이션: `npm run db:migrate -w server` (drizzle-kit —
+`npm test`의 globalSetup도 마이그레이션을 자동 적용한다).
 
 테스트:
 
 ```bash
-npm test                     # shared + server + web 전체
+npm test                     # shared + server + web 전체 (인프라 자동 기동)
 npm run lint                 # tsc --noEmit 전체
+npm run test:e2e -w web      # Playwright E2E (별도 — 서버/인프라 필요)
 ```
 
 ## 배포 (단일 호스트)
 
 ```bash
-cp deploy/.env.example deploy/.env   # 시크릿 교체 필수
+cp deploy/.env.example deploy/.env   # 필수 시크릿 교체:
+                                     # FLAGSTORM_DB_PASSWORD / FLAGSTORM_SESSION_SECRET
+                                     # / FLAGSTORM_EVENT_FLAG_SECRET
 FLAGSTORM_DOMAIN=ctf.example.com docker compose -f deploy/docker-compose.yml up -d
 ```
+
+스케일아웃(레플리카 N)은 `deploy/docker-compose.scaleout.yml` 오버라이드를
+겹쳐 사용한다 (`-f` 중복 지정, §5 운영 가이드).
 
 자세한 운영 가이드는 [docs/operations.md](docs/operations.md) 참조 (백업, 복구, 스케일아웃, 관측성).
 
@@ -92,4 +127,5 @@ FLAGSTORM_DOMAIN=ctf.example.com docker compose -f deploy/docker-compose.yml up 
 | M4 | 하이브리드 + 선언적 커스텀 채점 규칙 | ✅ 완료 |
 | M5 | Cyber Range/교육 고도화, 배포 완성, 문서 | ✅ 완료 |
 
-각 마일스톤의 완료 판정 기준(증거 요건)은 [docs/01-charter.md](docs/01-charter.md) §5 참조.
+각 마일스톤의 완료 판정 기준(증거 요건)은 [docs/01-charter.md](docs/01-charter.md) §5,
+M2-M5 검증 결과 요약은 [docs/decisions.md](docs/decisions.md) 참조.

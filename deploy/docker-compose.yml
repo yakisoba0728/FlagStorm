@@ -57,6 +57,20 @@ services:
       SESSION_SECRET: ${FLAGSTORM_SESSION_SECRET:?FLAGSTORM_SESSION_SECRET 필요}
       EVENT_FLAG_SECRET: ${FLAGSTORM_EVENT_FLAG_SECRET:?FLAGSTORM_EVENT_FLAG_SECRET 필요}
       WEBHOOK_SECRET_KEY: ${FLAGSTORM_WEBHOOK_SECRET_KEY:-}
+      # 브라우저 세션 쿠키 Secure 플래그. 기본값은 서버 NODE_ENV=production
+      # 기본(true)과 동일하게 명시 — HTTP로 서비스하는 비-localhost 도메인
+      #에서는 Secure 쿠키가 브라우저에 저장되지 않을 수 있으므로
+      # FLAGSTORM_COOKIE_SECURE=false로 오버라이드한다 (.env.example 참조).
+      COOKIE_SECURE: ${FLAGSTORM_COOKIE_SECURE:-true}
+      # CORS 허용 출처 (쉼표 구분, 정확 일치). 와일드카드 팀 서브도메인에서
+      # 교차 출처 API 호출이 필요한 경우 설정 — 미설정 시 서버 config.ts
+      # 기본값과 동일한 기본값 사용.
+      CORS_ORIGINS: ${FLAGSTORM_CORS_ORIGINS-http://localhost:5173}
+      # 전역 IP 레이트 리밋 (서버 config.ts 기본값과 동일). 부하 테스트/스케일아웃
+      # 검증 시 Caddy 뒤 단일 소스 IP라 기본값(300/분)이 병목이 된다 —
+      # M1 근거: RATE_LIMIT_MAX=30000 오버라이드로 측정 (.env.example 참조).
+      RATE_LIMIT_MAX: ${FLAGSTORM_RATE_LIMIT_MAX:-300}
+      RATE_LIMIT_WINDOW_SEC: ${FLAGSTORM_RATE_LIMIT_WINDOW_SEC:-60}
       # DockerProvider가 데몬에 도달하기 위한 소켓 경로 (기본값 — 오버라이드 가능)
       DOCKER_HOST: ${FLAGSTORM_DOCKER_HOST:-unix:///var/run/docker.sock}
     volumes:
@@ -108,6 +122,8 @@ services:
     environment:
       FLAGSTORM_DOMAIN: ${FLAGSTORM_DOMAIN:-localhost}
       FLAGSTORM_AUTO_HTTPS: ${FLAGSTORM_AUTO_HTTPS:-off}
+      # Caddy 사이트 스킴 (기본 http:// → :80 HTTP. 빈 값 + auto_https → 자동 HTTPS)
+      FLAGSTORM_SITE_SCHEME: ${FLAGSTORM_SITE_SCHEME-http://}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data

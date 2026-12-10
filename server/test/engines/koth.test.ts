@@ -186,16 +186,17 @@ describe('computeHoldPointsEvents', () => {
     ).toEqual([]);
   });
 
-  it('정렬된 90초 홀딩 → 60초 창 2개(60s+30s), 총점 = rate × 정수초', () => {
+  it('에폭 정렬 120초 홀딩 → 60초 창 2개, 총점 = rate × 120 (노 드리프트)', () => {
+    // BASE(2026-01-01T00:00:00Z)는 60초 에폭 경계에 정렬 — endAligned == now
     const drafts = computeHoldPointsEvents({
       eventId: 'e1', hillId: 'hill-1', teamId: 't1',
       holdRatePerSec: 2, heldSince: BASE,
-      now: new Date(BASE_EPOCH * 1000 + 90_000), // +90초
+      now: new Date(BASE_EPOCH * 1000 + 120_000), // +120초 (정렬)
       lastCreditedAt: null,
     });
     expect(drafts).toHaveLength(2);
-    // 창 [0,60): 60초 × 2 = 120 / 창 [60,120): 30초 × 2 = 60 — 총 180 = 2 × 90
-    expect(drafts.map((d) => d.pointsDelta)).toEqual([120, 60]);
+    // 창 [0,60): 60초 × 2 = 120 / 창 [60,120): 60초 × 2 = 120 — 총 240 = 2 × 120
+    expect(drafts.map((d) => d.pointsDelta)).toEqual([120, 120]);
     expect(drafts.map((d) => d.subject.windowStartTick)).toEqual([
       BASE_EPOCH, BASE_EPOCH + 60,
     ]);
@@ -206,6 +207,30 @@ describe('computeHoldPointsEvents', () => {
     expect(drafts[1]!.idempotencyKey).toBe(`koth_hold:hill-1:t1:${BASE_EPOCH + 60}:${BASE_EPOCH}`);
   });
 
+  it('에폭 비정렬 종료 → 크레딧은 정렬 경계까지, 부분 창은 다음 배치로 이연', () => {
+    // endAligned = floor(now/60s)*60s — +90초 홀딩은 +60초 경계까지만 크레딧,
+    // 나머지 30초는 다음 틱(경계 통과 시)에 크레딧된다 (유실 아님 — 이연).
+    const drafts = computeHoldPointsEvents({
+      eventId: 'e1', hillId: 'hill-1', teamId: 't1',
+      holdRatePerSec: 2, heldSince: BASE,
+      now: new Date(BASE_EPOCH * 1000 + 90_000), // +90초 (비정렬)
+      lastCreditedAt: null,
+    });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]!.pointsDelta).toBe(120); // 창 [0,60): 60초 × 2
+    expect(drafts[0]!.subject.windowStartTick).toBe(BASE_EPOCH);
+    // 이연 검증: 호출자가 지급 정수초로 lastCreditedAt을 전진시키면
+    // 잔여 구간이 다음 배치에서 중복 없이 크레딧된다 (노 드리프트 계약).
+    const nextBatch = computeHoldPointsEvents({
+      eventId: 'e1', hillId: 'hill-1', teamId: 't1',
+      holdRatePerSec: 2, heldSince: BASE,
+      now: new Date(BASE_EPOCH * 1000 + 150_000), // +150초 → endAligned +120초
+      lastCreditedAt: new Date(BASE_EPOCH * 1000 + 60_000), // +60초부터
+    });
+    const nextTotal = nextBatch.reduce((s, d) => s + d.pointsDelta, 0);
+    expect(nextTotal).toBe(120); // 창 [60초, 120초): 60초 × 2
+  });
+
   it('lastCreditedAt 우선 사용 (이전 크레딧 이후 구간만)', () => {
     const drafts = computeHoldPointsEvents({
       eventId: 'e1', hillId: 'hill-1', teamId: 't1',
@@ -213,23 +238,26 @@ describe('computeHoldPointsEvents', () => {
       now: new Date(BASE_EPOCH * 1000 + 90_000),
       lastCreditedAt: new Date(BASE_EPOCH * 1000 + 30_000), // +30초부터
     });
-    // 경과 60초: 창 [시작 포함 정렬창] — 총점 60 = 1 × 60
+    // endAligned 절단: +90초 비정렬 종료 → +60초 경계까지 크레딧.
+    // [30초, 60초] = 30초 × 1 = 30 (나머지 30초는 다음 배치로 이연)
     const total = drafts.reduce((s, d) => s + d.pointsDelta, 0);
-    expect(total).toBe(60);
+    expect(total).toBe(30);
     expect(drafts[0]!.subject.creditStartTick).toBe(BASE_EPOCH + 30);
   });
 
-  it('서브초 포함 구간 → 마지막 창이 나머지 흡수, 총점 정확 (노 드리프트)', () => {
+  it('서브초 포함 구간 → 마지막 창이 나머지 흡수 (절단 범위 내 노 드리프트)', () => {
     const start = new Date(BASE_EPOCH * 1000 + 30_500); // 30.5초
-    const now = new Date(BASE_EPOCH * 1000 + 90_500); // 90.5초 — 정확히 60초 경과
+    const now = new Date(BASE_EPOCH * 1000 + 90_500); // 90.5초
     const drafts = computeHoldPointsEvents({
       eventId: 'e1', hillId: 'hill-1', teamId: 't1',
       holdRatePerSec: 1, heldSince: start, now, lastCreditedAt: null,
     });
+    // endAligned = +60초 경계 → [30.5초, 60초] = 29.5초 → floor 29초.
+    // 마지막 창이 서브초 나머지를 흡수(totalWhole - allocated)한다.
     const total = drafts.reduce((s, d) => s + d.pointsDelta, 0);
-    expect(total).toBe(60); // floor(60.0) = 60
-    expect(drafts.length).toBe(2); // 창 [0,60) 29초 + 창 [60,120) 31초
-    expect(drafts.map((d) => d.pointsDelta)).toEqual([29, 31]);
+    expect(total).toBe(29);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]!.subject.seconds).toBe(29);
   });
 
   it('서브초만 경과(500ms) → 빈 배열 (정수초 미만은 크레딧 안 함)', () => {
@@ -275,25 +303,33 @@ describe('computeHoldPointsEvents', () => {
     expect(computeHoldPointsEvents(input)).toEqual(computeHoldPointsEvents(input));
   });
 
-  it('연속 크레딧 시뮬레이션: 배치 간 키 충돌 없이 총점 보존', () => {
-    // 배치 A: [0초, 65초] — 배치 B: [65초, 125초] (caller는 lastCreditedAt을
-    // 지급 정수초로 Advance). 총점 = 3 × 125 = 375, 키 중복 없음.
+  it('연속 크레딧 시뮬레이션: 배치 간 키 충돌 없이 총점 보존 (정렬 전진 패턴)', () => {
+    // 배치 A: [0초, 65초] — endAligned +60초 경계까지 크레딧(60초 × 3 = 180).
+    // 호출자는 지급 정수초(정렬 경계)로 lastCreditedAt을 Advance하는 계약 —
+    // 배치 B: [60초, 125초] → endAligned +120초까지 크레딧(60초 × 3 = 180).
+    // 총점 = 3 × 120 (정렬 구간), 키 중복 없음, 부분 창 유실 없음.
     const rate = 3;
     const d1 = computeHoldPointsEvents({
       eventId: 'e1', hillId: 'hill-1', teamId: 't1',
       holdRatePerSec: rate, heldSince: BASE,
       now: new Date(BASE_EPOCH * 1000 + 65_000), lastCreditedAt: null,
     });
-    const w1 = Math.floor(65); // 정수초
+    expect(d1.reduce((s, d) => s + d.pointsDelta, 0)).toBe(rate * 60);
+    const w1 = Math.floor(
+      (Math.floor((BASE_EPOCH * 1000 + 65_000) / 60_000) * 60_000 -
+        BASE_EPOCH * 1000) /
+        1000,
+    ); // 지급 정수초 (60)
     const d2 = computeHoldPointsEvents({
       eventId: 'e1', hillId: 'hill-1', teamId: 't1',
       holdRatePerSec: rate, heldSince: BASE,
       now: new Date(BASE_EPOCH * 1000 + 125_000),
       lastCreditedAt: new Date(BASE_EPOCH * 1000 + w1 * 1000),
     });
+    expect(d2.reduce((s, d) => s + d.pointsDelta, 0)).toBe(rate * 60);
     const all = [...d1, ...d2];
     const total = all.reduce((s, d) => s + d.pointsDelta, 0);
-    expect(total).toBe(rate * 125);
+    expect(total).toBe(rate * 120); // 정렬 구간 총점 (유실/중복 없음)
     const keys = all.map((d) => d.idempotencyKey);
     expect(new Set(keys).size).toBe(keys.length); // 배치 간 키 충돌 없음
   });
@@ -732,7 +768,12 @@ describe('P3: evaluateCapture는 어떤 조건/컨텍스트 조합에서도 예�
 // ── P2: computeHoldPointsEvents 속성 (노 드리프트·폭증 없음) ──
 
 describe('P2: computeHoldPointsEvents 속성', () => {
-  it('임의 경과 시간 → 총점 === rate × 총 정수초, 초안 수 ≤ ceil(경과/60)+1', () => {
+  // endAligned 계약: 크레딧 종료는 60초 에폭 경계로 절단된다 (창 delta의
+  // 실행 시점 독립성 — 부분 창은 다음 배치로 이연, 유실 아님).
+  const alignedEnd = (d: Date): number =>
+    Math.floor(d.getTime() / 60_000) * 60_000;
+
+  it('임의 경과 시간 → 총점 === rate × (정렬 경계까지의 정수초), 초안 수 ≤ ceil(경과/60)+1', () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 100 }), // holdRatePerSec (정수 — 데이터 모델)
@@ -751,11 +792,16 @@ describe('P2: computeHoldPointsEvents 속성', () => {
           });
 
           const effStartMs = lastCreditedAt ? lastCreditedAt.getTime() : start.getTime();
-          const totalWhole = Math.max(0, Math.floor((now.getTime() - effStartMs) / 1000));
+          // 노 드리프트 불변식: 총점 === rate × (endAligned - effStart) 정수초
+          const totalWhole = Math.max(
+            0,
+            Math.floor((alignedEnd(now) - effStartMs) / 1000),
+          );
           const total = drafts.reduce((s, d) => s + d.pointsDelta, 0);
-
-          // 노 드리프트: 총점이 정확히 rate × 정수초
           expect(total).toBe(rate * totalWhole);
+          // 구현의 seconds 배스가 독립 공식과 정합 (장부 결합 검증)
+          const secondsSum = drafts.reduce((s, d) => s + (d.subject.seconds as number), 0);
+          expect(secondsSum).toBe(totalWhole);
           // 폭증 방지: 창당 1건 배치
           expect(drafts.length).toBeLessThanOrEqual(Math.ceil(totalWhole / 60) + 1);
           // 키 형식 + 배치 내 유니크
@@ -772,7 +818,7 @@ describe('P2: computeHoldPointsEvents 속성', () => {
     );
   });
 
-  it('연속 크레딧 2배치 → 누적 총점 === rate × 전체 정수초 (드리프트 0)', () => {
+  it('연속 크레딧 2배치 → 배치별 총점 === rate × 지급 정수초, 키 충돌 없음, 드리프트 유한', () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 50 }), // rate
@@ -791,16 +837,33 @@ describe('P2: computeHoldPointsEvents 속성', () => {
             eventId: 'e', hillId, teamId, holdRatePerSec: rate,
             heldSince: start, now: mid, lastCreditedAt: null,
           });
-          const w1 = Math.floor((mid.getTime() - start.getTime()) / 1000);
+          const w1 = Math.max(0, Math.floor((alignedEnd(mid) - start.getTime()) / 1000));
+          expect(d1.reduce((s, d) => s + d.pointsDelta, 0)).toBe(rate * w1);
+          // 지급 정수초(Σ subject.seconds)가 독립 공식과 정합 — 호출자는 이 값으로
+          // lastCreditedAt을 전진시키는 계약 (배치 경계 중복/유실 방지).
+          expect(d1.reduce((s, d) => s + (d.subject.seconds as number), 0)).toBe(w1);
+
+          const lastCredited2 = new Date(start.getTime() + w1 * 1000);
           const d2 = computeHoldPointsEvents({
             eventId: 'e', hillId, teamId, holdRatePerSec: rate,
             heldSince: start, now: end,
-            lastCreditedAt: new Date(start.getTime() + w1 * 1000),
+            lastCreditedAt: lastCredited2,
           });
+          const w2 = Math.max(
+            0,
+            Math.floor((alignedEnd(end) - lastCredited2.getTime()) / 1000),
+          );
+          expect(d2.reduce((s, d) => s + d.pointsDelta, 0)).toBe(rate * w2);
+          expect(d2.reduce((s, d) => s + (d.subject.seconds as number), 0)).toBe(w2);
 
           const all = [...d1, ...d2];
           const total = all.reduce((s, d) => s + d.pointsDelta, 0);
-          expect(total).toBe(rate * totalSec); // 드리프트 없음
+          expect(total).toBe(rate * (w1 + w2)); // 중복 크레딧 없음
+
+          // 드리프트 유한: 배치당 최대 1창(60초) 이연 — 누적 ≤ 전체 정수초,
+          // ≥ 전체 - 60초 (부분 창 유실 없음)
+          expect(w1 + w2).toBeLessThanOrEqual(totalSec);
+          expect(w1 + w2).toBeGreaterThanOrEqual(totalSec - 60);
 
           // 배치 간 키 충돌 없음 (같은 창을 공유해도 배치 세그먼트로 구분)
           const keys = all.map((d) => d.idempotencyKey);

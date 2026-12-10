@@ -1,0 +1,263 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: loadtest/k6-scaleout.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 1000 max VUs, 17m30s max duration (incl. graceful stop):
+              * submit: Up to 1000 looping VUs for 17m0s over 3 stages (gracefulRampDown: 30s, gracefulStop: 30s)
+
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✗ 'rate>0.95' rate=7.14%
+
+    http_req_duration{endpoint:submit}
+    ✓ 'p(95)<150' p(95)=0s
+    ✓ 'p(99)<400' p(99)=0s
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 14     0.233294/s
+    checks_succeeded...: 7.14%  1 out of 14
+    checks_failed......: 92.85% 13 out of 14
+
+    ✓ setup: register organizer 201
+    ✗ setup: create event 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: event published 200
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: event live 200
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge warmup 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge crypto-basic 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge crypto-hard 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge web-basic 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge web-hard 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge pwn-basic 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge pwn-hard 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge forensics-basic 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge rev-basic 201
+      ↳  0% — ✓ 0 / ✗ 1
+    ✗ setup: challenge misc-final 201
+      ↳  0% — ✓ 0 / ✗ 1
+
+    HTTP
+    http_req_duration..............: avg=411.72ms min=3.59ms  med=375.21ms max=1.18s p(90)=714.34ms p(95)=807.49ms
+      { endpoint:submit }..........: avg=0s       min=0s      med=0s       max=0s    p(90)=0s       p(95)=0s      
+      { expected_response:true }...: avg=418.37ms min=83.45ms med=378.85ms max=1.18s p(90)=715.36ms p(95)=809.45ms
+    http_req_failed................: 1.61%  14 out of 868
+    http_reqs......................: 868    14.464213/s
+
+    EXECUTION
+    vus............................: 0      min=0         max=0   
+    vus_max........................: 1000   min=1000      max=1000
+
+    NETWORK
+    data_received..................: 1.1 MB 18 kB/s
+    data_sent......................: 432 kB 7.2 kB/s
+
+
+
+
+Run      [ 100% ] setup()
+submit   [   0% ]
+time="2026-12-11T00:51:41+09:00" level=error msg="setup() execution timed out after 60 seconds" hint="You can increase the time limit via the setupTimeout option"
+K6_EXIT=100

@@ -7,8 +7,8 @@
  *  b. (라우트 책임) Redis 레이트 리밋 `rl:{eventId}:{teamId}:submits`
  *  c. 멱등성 INSERT (teamId, challengeId, idempotencyKey) — 충돌 시 기존 결과 반환
  *  d. 플래그 검증 + 퍼스트 블러드/팀 첫 풀이 판정 → 엔진 초안 + 규칙 오버레이
- *  e. 원장 append (멱등)
- *  f. 제출 결과/점수 갱신
+ *  e. 제출 결과/점수 갱신 (원장 append 전 — 동시 정답 경합에서 이중 채점 방지)
+ *  f. 원장 append (멱등)
  *  g. 피드/리더보드 발행
  *  h. SubmitFlagResponse 반환
  */
@@ -30,16 +30,34 @@ import {
   submissions,
   type ChallengeRow,
   type EventRow,
+  type SubmissionRow,
 } from '../db/schema.js';
 import type { Db } from '../db/client.js';
 import type { ScoringEventDraft } from '../ledger/types.js';
 import type { AppDeps, AppOptions } from '../app.js';
 import { mapSubmission } from './mappers.js';
-import { badRequest, findEventBySlug, findUserTeamsInEvent } from './helpers.js';
+import {
+  badRequest,
+  findEventBySlug,
+  findUserTeamsInEvent,
+  isEventWriter,
+  isSubmittableStatus,
+  persistAndPublishScoringEvents,
+  rateLimitHit,
+} from './helpers.js';
+import {
+  findPreviousPublishedChallenge,
+  isChallengeUnlocked,
+  teamSolveStats,
+} from './challenges.js';
 import { requireAuth } from './auth.js';
 import { scoringEventsTotal, submissionsTotal } from './metrics.js';
 
-const submitSchema = z.object({
+/**
+ * 제출 본문 스키마 — REST(POST /submissions)와 WS submit이 공유한다
+ * (realtime/ws.ts가 import — 동일 검증으로 채널 간 갭 제거).
+ */
+export const submitSchema = z.object({
   idempotencyKey: z.string().min(1).max(200),
   payload: z.string().min(1).max(5000),
   kind: z
@@ -48,13 +66,14 @@ const submitSchema = z.object({
   meta: z.record(z.string(), z.unknown()).optional(),
 });
 
-/** pointsAwarded에 합산할 양수 델타 타입 (FLAG_SOLVED 계열 + 규칙/페이즈 보너스) */
+/** pointsAwarded에 합산할 양수 델타 타입 (FLAG_SOLVED 계열 + 규칙/페이즈 보너스 + 힌트 환불) */
 const FLAG_POINT_TYPES: ScoringEventType[] = [
   'FLAG_SOLVED',
   'FIRST_BLOOD',
   'SECOND_BLOOD',
   'RULE_EFFECT',
   'PHASE_BONUS',
+  'HINT_REFUND',
 ];
 
 /** statusCodeattached Error — 프레임워크 독립 계층에서 HTTP 의미 전달용 */
@@ -62,11 +81,6 @@ function httpError(statusCode: number, message: string): Error & { statusCode: n
   const err = new Error(message) as Error & { statusCode: number };
   err.statusCode = statusCode;
   return err;
-}
-
-/** 제출/힌트 구매가 허용되는 이벤트 상태 */
-function isSubmittableStatus(status: string): boolean {
-  return status === 'live' || status === 'published';
 }
 
 /** 팀의 현재 총점 (원장 폴드) */
@@ -93,15 +107,17 @@ export interface SubmitFlagInput {
 }
 
 /**
- * 플래그 제출 채점 코어 — 단계 c~h. 멱등 (같은 입력 재호출 시 동일 결과).
- * 레이트 리밋(단계 b)은 호출자(라우트) 책임이다.
+ * 플래그 제출 채점 코어 — 단계 a~c(게이트+멱등 INSERT)와 채점 코어
+ * (scoreSubmission, 단계 d~h)로 분리된 진입점. 멱등 (같은 입력 재호출 시
+ * 동일 결과; pending 행은 채점 재개 — M-4). 레이트 리밋(단계 b)은 호출자
+ * (라우트) 책임이다.
  */
 export async function submitFlag(
   deps: AppDeps,
   options: AppOptions,
   input: SubmitFlagInput,
 ): Promise<SubmitFlagResponse> {
-  const { db, ledger, jeopardyEngine, rulesEvaluator, publisher, leaderboard } = deps;
+  const { db } = deps;
   const { event, challenge, team } = input;
 
   // a. 이벤트 상태 게이트
@@ -113,7 +129,6 @@ export async function submitFlag(
   }
   // NFR-7 관측성: 게이트를 통과한 제출만 카운트한다 (거부는 미집계)
   submissionsTotal.inc({ event: event.slug });
-  const eventConfig = event.config as EventConfig;
 
   // c. 멱등성 INSERT — 충돌 시 기존 결과 반환 (재채점 없음)
   const inserted = await db
@@ -147,13 +162,38 @@ export async function submitFlag(
         'Submission with this idempotency key is in flight — retry',
       );
     }
-    return {
-      submission: mapSubmission(existing),
-      scoringEvents: [],
-      teamScoreAfter: await teamTotal(db, event.id, team.id),
-    };
+    if (existing.result !== 'pending') {
+      // 이미 채점 완료된 재전송 — 기존 결과 반환 (재채점 없음)
+      return {
+        submission: mapSubmission(existing),
+        scoringEvents: [],
+        teamScoreAfter: await teamTotal(db, event.id, team.id),
+      };
+    }
+    // M-4(보안) / 동시성 M2 — 첫 요청이 INSERT 후 채점 완료 전에 종료된
+    // 경우(크래시/프로세스 종료), 같은 멱등성 키 재시도가 채점을 재개한다.
+    // 원장 append는 결정적 키 멱등이라 부분 실행 후 재개도 안전하다 (ADR-004):
+    // 크래시 시점에 따라 (초안 계산 전 | 원장 append 후) 어느 지점이든
+    // 재개 시 같은 키로 dedup되어 점수 유실/이중 지급이 없다.
+    return scoreSubmission(deps, options, input, existing);
   }
-  const submission = inserted[0];
+  return scoreSubmission(deps, options, input, inserted[0]);
+}
+
+/**
+ * submitFlag 단계 d~h 채점 코어 — 신규 INSERT 경로와 멱등 재개 경로(M-4)가
+ * 공유한다. 이미 영속된 제출 행을 받아 검증 → 결과 갱신 → 원장 append →
+ * 발행 → 응답을 수행한다. 레이트 리밋(단계 b)은 호출자(라우트) 책임이다.
+ */
+async function scoreSubmission(
+  deps: AppDeps,
+  options: AppOptions,
+  input: SubmitFlagInput,
+  submission: SubmissionRow,
+): Promise<SubmitFlagResponse> {
+  const { db, jeopardyEngine, rulesEvaluator, publisher } = deps;
+  const { event, challenge, team } = input;
+  const eventConfig = event.config as EventConfig;
 
   // d. 플래그 검증 (정규화는 이벤트 설정 기준)
   const normalization = eventConfig.jeopardy?.flagNormalization ?? {
@@ -248,15 +288,55 @@ export async function submitFlag(
     },
   });
 
-  // e. 원장 append (멱등)
-  const allDrafts: ScoringEventDraft[] = [...drafts, ...rulesResult.events];
-  const persisted = await ledger.append(allDrafts);
-  // NFR-7 관측성: 원장에 append된 채점 이벤트 타입별 카운터
-  for (const se of persisted) {
-    scoringEventsTotal.inc({ type: se.type });
+  // e. 제출 결과 갱신 — 원장 append 전에 수행한다 (경합 순서 수정).
+  //    부분 유니크 인덱스 submissions_one_correct_uid가 (team, challenge)당
+  //    정답 1회를 DB 수준에서 강제한다: 동시 정답 제출(다른 멱등성 키)이
+  //    들어오면 먼저 커밋된 쪽만 result='correct'로 갱신되고, 나중 쪽은
+  //    23505 → 409로 거부된다. 갱신이 선행되면 패배한 요청은 원장에
+  //    채점 이벤트를 남기기 전에 끝나서 (team, challenge)당 채점 이벤트
+  //    세트가 정확히 하나만 원장에 기록된다 (이전 순서: append → update는
+  //    양쪽 모두 append 후 패배한 쪽이 409를 받아도 원장에 중복 세트가
+  //    남아 같은 팀에게 이중 점수를 줄 수 있었다).
+  // J10 힌트 환불 (FR-J10) — hintRefundPolicy='full'일 때 정답 솔브 시 해당
+  // (팀, 문제)의 HINT_COST 합을 환불한다. 멱등 키는 팀·문제당 1회
+  // (`hint_refund:{teamId}:{challengeId}`) — 환불 이후의 추가 힌트 구매는
+  // 재환불되지 않는다 (문서화된 한계; 세션 단위 환불이 필요하면 키 확장).
+  const refundDrafts: ScoringEventDraft[] = [];
+  if (validation.correct && eventConfig.jeopardy?.hintRefundPolicy === 'full') {
+    const [{ refundTotal }] = await db
+      .select({
+        refundTotal: sql<number>`COALESCE(SUM(-${scoringEvents.pointsDelta}), 0)::int`,
+      })
+      .from(scoringEvents)
+      .where(
+        and(
+          eq(scoringEvents.eventId, event.id),
+          eq(scoringEvents.teamId, team.id),
+          eq(scoringEvents.type, 'HINT_COST'),
+          sql`${scoringEvents.subject} ->> 'challengeSlug' = ${challenge.slug}`,
+        ),
+      );
+    if (refundTotal > 0) {
+      refundDrafts.push({
+        eventId: event.id,
+        teamId: team.id,
+        type: 'HINT_REFUND',
+        source: 'native',
+        pointsDelta: refundTotal,
+        idempotencyKey: `hint_refund:${team.id}:${challenge.id}`,
+        subject: {
+          challengeSlug: challenge.slug,
+          reason: 'hintRefundPolicy=full',
+        },
+      });
+    }
   }
 
-  // f. 제출 결과 갱신
+  const allDrafts: ScoringEventDraft[] = [
+    ...drafts,
+    ...refundDrafts,
+    ...rulesResult.events,
+  ];
   const pointsAwarded = allDrafts
     .filter((d) => FLAG_POINT_TYPES.includes(d.type) && d.pointsDelta > 0)
     .reduce((sum, d) => sum + d.pointsDelta, 0);
@@ -279,7 +359,22 @@ export async function submitFlag(
     throw err;
   }
 
-  // g. 발행 — 피드(정답 시) + 규칙 알림 + 리더보드 반영(제출당 1회 배칭, NFR-1)
+  // f. 원장 append (멱등) + 리더보드 반영/발행 — 갱신 성공 후 수행된다.
+  //    H1: append → applyScoringEvent → 스냅샷 발행 시퀀스를 공통 헬퍼로
+  //    배칭한다 (제출당 리더보드 발행 1회, NFR-1).
+  const persisted = await persistAndPublishScoringEvents(
+    deps,
+    event.id,
+    event.slug,
+    allDrafts,
+  );
+  // NFR-7 관측성: 원장에 append된 채점 이벤트 타입별 카운터
+  for (const se of persisted) {
+    scoringEventsTotal.inc({ type: se.type });
+  }
+
+  // g. 발행 — 피드(정답 시) + 규칙 알림 (리더보드 반영/발행은 위 헬퍼에서
+  //    채점 이벤트와 배칭 처리됨 — 제출당 리더보드 발행 1회, NFR-1)
   if (validation.correct) {
     await publisher.publishFeedItem(event.slug, {
       at: new Date().toISOString(),
@@ -310,19 +405,6 @@ export async function submitFlag(
       });
     }
   }
-  // 리더보드: 채점 이벤트 모두 반영 후 스냅샷 1회 조회 + 브로드캐스트 1회
-  // (이전: 이벤트당 재조회/재발행 — 정답 1건에 최대 3회)
-  for (const se of persisted) {
-    await leaderboard.applyScoringEvent(event.id, {
-      teamId: se.teamId,
-      type: se.type,
-      pointsDelta: se.pointsDelta,
-      id: se.id,
-    });
-  }
-  const lb = await leaderboard.getLeaderboard(event.slug);
-  await publisher.publishLeaderboard(event.slug, lb.entries);
-
   // h. 응답
   return {
     submission: mapSubmission(updated),
@@ -388,21 +470,49 @@ export function submissionRoutes(
         }
         const team = userTeams[0].team;
 
-        // b. 레이트 리밋 (Redis INCR + EXPIRE 60s, 초과 시 429 + Retry-After)
+        // FR-J6 — 비라이터는 공개 게이트 미통과 문제의 제출이 차단된다
+        // (라이터는 테스트 제출 가능). 게이트 판정/의미는 challenges.ts
+        // isChallengeUnlocked — 목록 비공개 필터링과 제출 차단이 일관된다.
+        if (!isEventWriter(user, event)) {
+          const { solvedIds, countByCategory } = await teamSolveStats(
+            db,
+            team.id,
+          );
+          const previousId = await findPreviousPublishedChallenge(
+            db,
+            event.id,
+            challenge,
+          );
+          const unlocked = isChallengeUnlocked(
+            (challenge.config as ChallengeConfig).unlock,
+            {
+              now: new Date(),
+              solvedChallengeIds: solvedIds,
+              solvedCountByCategory: countByCategory,
+              previousChallengeId: previousId,
+            },
+          );
+          if (!unlocked) {
+            throw app.httpErrors.conflict(
+              `Challenge is not yet unlocked: ${challenge.slug}`,
+            );
+          }
+        }
+
+        // b. 레이트 리밋 (H2 공통 헬퍼 rateLimitHit — Redis INCR + EXPIRE 60s,
+        //    초과 시 429 + Retry-After + 감사 기록)
         const eventConfig = event.config as EventConfig;
         const rlKey = `rl:${event.id}:${team.id}:submits`;
-        const count = await redis.incr(rlKey);
-        if (count === 1) await redis.expire(rlKey, 60);
         const limit = eventConfig.rateLimits?.submissionsPerMinPerTeam ?? 60;
-        if (count > limit) {
-          const ttl = await redis.ttl(rlKey);
+        const rl = await rateLimitHit(redis, rlKey, limit);
+        if (!rl.allowed) {
           await db.insert(auditLog).values({
             eventId: event.id,
             actor: { type: 'user', id: user.id, name: user.displayName },
             action: 'submission.rate_limited',
-            after: { teamId: team.id, count, limit },
+            after: { teamId: team.id, count: rl.count, limit },
           });
-          reply.header('Retry-After', String(ttl > 0 ? ttl : 60));
+          reply.header('Retry-After', String(rl.retryAfterSec));
           throw app.httpErrors.tooManyRequests('Submission rate limit exceeded');
         }
 
@@ -492,7 +602,13 @@ export function submissionRoutes(
             },
           },
         ];
-        const persisted = await deps.ledger.append(drafts);
+        // H1 공통 헬퍼 — 원장 append → 리더보드 반영 → 발행 배칭 (제출과 동일 패턴)
+        const persisted = await persistAndPublishScoringEvents(
+          deps,
+          event.id,
+          event.slug,
+          drafts,
+        );
         const pointsAwarded = drafts.reduce((sum, d) => sum + d.pointsDelta, 0);
         const [updated] = await db
           .update(submissions)
@@ -512,18 +628,6 @@ export function submissionRoutes(
             submissionId: submission.id,
           },
         });
-
-        // 리더보드 배칭 — 이벤트 모두 반영 후 조회/발행 1회 (제출과 동일 패턴)
-        for (const se of persisted) {
-          await deps.leaderboard.applyScoringEvent(event.id, {
-            teamId: se.teamId,
-            type: se.type,
-            pointsDelta: se.pointsDelta,
-            id: se.id,
-          });
-        }
-        const lb = await deps.leaderboard.getLeaderboard(event.slug);
-        await deps.publisher.publishLeaderboard(event.slug, lb.entries);
 
         return reply.code(201).send({
           submission: mapSubmission(updated),

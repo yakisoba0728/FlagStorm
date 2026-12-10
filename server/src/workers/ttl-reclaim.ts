@@ -21,6 +21,14 @@ export interface TtlReclaimWorkerDeps {
   onStateChange?: (transition: TtlTransition) => Promise<void> | void;
   /** 테스트 주입용 시계 */
   now?: () => Date;
+  /**
+   * 오류 보고 콜백 (L4 규약, HealthCheckWorker.onError와 동일) — 스윕 실패나
+   * 상태 전이 콜백 실패 시 호출된다. 미지정 시 오류는 삼켜진다(fail-open).
+   */
+  onError?: (
+    err: unknown,
+    context: { phase: 'sweep' | 'state_change'; instanceId?: string },
+  ) => void;
 }
 
 export interface TtlReclaimStartOptions {
@@ -82,14 +90,17 @@ export class TtlReclaimWorker {
     let transitions: TtlTransition[] = [];
     try {
       transitions = await this.manager.reapIdle(this.ttl, at);
-    } catch {
-      return []; // 스윕 실패는 다음 주기에서 재시도
+    } catch (err) {
+      // 스윕 실패는 다음 주기에서 재시도 — onError로 보고 (L4)
+      this.deps.onError?.(err, { phase: 'sweep' });
+      return [];
     }
     for (const t of transitions) {
       try {
         await this.deps.onStateChange?.(t);
-      } catch {
-        // 콜백 실패가 스윕 전체를 중단시키지 않는다
+      } catch (err) {
+        // 콜백 실패가 스윕 전체를 중단시키지 않는다 — onError로 보고 (L4)
+        this.deps.onError?.(err, { phase: 'state_change', instanceId: t.instanceId });
       }
     }
     return transitions;

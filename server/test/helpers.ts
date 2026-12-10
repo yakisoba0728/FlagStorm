@@ -2,6 +2,7 @@
  * Stream A 통합 테스트 헬퍼 — 실제 Postgres/Redis + fake 엔진 조립.
  */
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
@@ -229,4 +230,25 @@ export async function createChallenge(
     throw new Error(`create challenge failed: ${res.statusCode} ${res.body}`);
   }
   return res.json();
+}
+
+/**
+ * OS에게 사용 가능한 에페메럴 포트를 할당받는다 (프로바이더 테스트용).
+ * `30000 + Math.random() * 10000` 방식은 테스트 간/타 프로세스와의 포트
+ * 충돌(EADDRINUSE)이 flake 원인이다 — listen(0)은 OS가 충돌 없는 포트를
+ * 고르게 하므로 충돌 확률이 크게 낮다. 반환 후 close하므로 재사용 가능.
+ */
+export async function pickFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      srv.close((err) => {
+        if (err) reject(err);
+        else if (addr && typeof addr === 'object') resolve(addr.port);
+        else reject(new Error('pickFreePort: no port assigned'));
+      });
+    });
+  });
 }

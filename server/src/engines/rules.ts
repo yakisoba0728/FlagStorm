@@ -239,7 +239,8 @@ function effectToDraft(
         teamId,
         type: 'RULE_EFFECT',
         source: 'rule',
-        pointsDelta: effect.points,
+        // 비유한 포인트는 0 (방어적 기본값 — zod 경계 밖 호출 대비, 스펙 §7 NaN)
+        pointsDelta: Number.isFinite(effect.points) ? effect.points : 0,
         idempotencyKey,
         subject: baseSubject,
       };
@@ -248,7 +249,9 @@ function effectToDraft(
         effect.applyTo === 'team_total'
           ? asNumber(subject.teamTotal) ?? 0
           : asNumber(subject.points) ?? 0;
-      const delta = Math.floor(base * (effect.factor - 1));
+      // 비유한 factor는 1 (무변환 승수)로 취급 — NaN delta 방지
+      const factor = Number.isFinite(effect.factor) ? effect.factor : 1;
+      const delta = Math.floor(base * (factor - 1));
       return {
         eventId,
         teamId,
@@ -269,7 +272,8 @@ function effectToDraft(
         teamId,
         type: 'RULE_EFFECT',
         source: 'rule',
-        pointsDelta: effect.points,
+        // 비유한 포인트는 0 (방어적 기본값 — add_points와 동일)
+        pointsDelta: Number.isFinite(effect.points) ? effect.points : 0,
         idempotencyKey,
         subject: { ...baseSubject, bonus: effect.bonus },
       };
@@ -394,20 +398,23 @@ function evalChain(
     if (!allConditionsPass) continue;
 
     // 한계 검사 (FR-CU6) — 계획 양수 점수는 채점 효과의 delta 합에서 파생
-    // (multiply는 effectToDraft와 동일한 시맨틱스: floor(base × (factor − 1)))
+    // (multiply는 effectToDraft와 동일한 시맨틱스: floor(base × (factor − 1))).
+    // 비유한 포인트/팩터는 effectToDraft와 동일한 폴백(0/1)으로 가드한다 —
+    // NaN 합이 한계 비교를 무력화하지 않도록 (스펙 §7 NaN 엣지 케이스).
     const teamId = asString(trigger.subject.teamId) ?? '';
     const plannedPositivePoints = rule.effects.reduce((sum, effect) => {
       switch (effect.type) {
         case 'add_points':
-          return sum + Math.max(0, effect.points);
+          return sum + Math.max(0, Number.isFinite(effect.points) ? effect.points : 0);
         case 'set_bonus':
-          return sum + Math.max(0, effect.points);
+          return sum + Math.max(0, Number.isFinite(effect.points) ? effect.points : 0);
         case 'multiply': {
           const base =
             effect.applyTo === 'team_total'
               ? asNumber(trigger.subject.teamTotal) ?? 0
               : asNumber(trigger.subject.points) ?? 0;
-          return sum + Math.max(0, Math.floor(base * (effect.factor - 1)));
+          const factor = Number.isFinite(effect.factor) ? effect.factor : 1;
+          return sum + Math.max(0, Math.floor(base * (factor - 1)));
         }
         default:
           // decay_apply / notify / emit_trigger — 점수 기여 없음

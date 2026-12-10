@@ -6,14 +6,19 @@
  * 보안 커버리지: 미인증 401, 잘못된/만료 서명 401, submit 레이트 리밋,
  * onSubmit 인증 컨텍스트 전달, 메시지당/연결당 채널 상한, 슬러그 패턴, maxPayload.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { get as httpGet } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import { WebSocket as WsClient } from 'ws';
-import type { LeaderboardEntry, LeaderboardService, SubmitFlagRequest } from '@flagstorm/shared';
+import type {
+  Announcement,
+  LeaderboardEntry,
+  LeaderboardService,
+  SubmitFlagRequest,
+} from '@flagstorm/shared';
 import {
   maskTokenInUrl,
   registerWs,
@@ -21,7 +26,7 @@ import {
   type RegisterWsOptions,
   type WsAuthContext,
 } from '../../src/realtime/ws.js';
-import { createRedisPublisher } from '../../src/realtime/redis-publisher.js';
+import { createRedisPublisher, rtChannel } from '../../src/realtime/redis-publisher.js';
 import { isRedisUp, makeTestRedis, uniqueSlug, waitFor } from './infra.js';
 
 const redisUp = await isRedisUp();
@@ -106,6 +111,40 @@ function rawGet(port: number, path: string): Promise<number> {
     req.on('error', reject);
     req.setTimeout(3000, () => req.destroy(new Error('timeout')));
   });
+}
+
+/**
+ * 서버 WS 구독자가 rt 채널을 Redis에서 실제 구독할 때까지 폴링한다.
+ * 고정 sleep(100~150ms)은 부하 시 SUBSCRIBE 왕복보다 일찍 깨어나
+ * publish가 구독 반영 전에 유실되는 flake 원인이 된다 — PUBSUB CHANNELS
+ * 관측으로 경합을 제거한다 (서버는 공유 redis를 duplicate한 전용 구독자로
+ * 구독하므로, 테스트 클라이언트에서 전역 채널 상태가 관측된다).
+ */
+async function waitForServerSubscription(
+  redis: Redis,
+  channel: string,
+  timeoutMs = 5000,
+): Promise<void> {
+  await waitFor(
+    async () => (await redis.pubsub('channels')) as string[],
+    (channels) => channels.includes(channel),
+    timeoutMs,
+    25,
+  );
+}
+
+/** unsubscribe 처리 완료(채널 구독 해제)까지 폴링 — 재구독 경합 제거용 */
+async function waitForServerUnsubscription(
+  redis: Redis,
+  channel: string,
+  timeoutMs = 5000,
+): Promise<void> {
+  await waitFor(
+    async () => (await redis.pubsub('channels')) as string[],
+    (channels) => !channels.includes(channel),
+    timeoutMs,
+    25,
+  );
 }
 
 describe.skipIf(!redisUp)('ws gateway (integration)', () => {
@@ -196,7 +235,7 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
     c.ws.send(
       JSON.stringify({ type: 'subscribe', channels: [{ kind: 'feed', eventSlug: slug }] }),
     );
-    await new Promise((r) => setTimeout(r, 100));
+    await waitForServerSubscription(redis, rtChannel(slug, 'feed'));
     await pub.publishFeedItem(slug, {
       at: new Date().toISOString(),
       kind: 'system',
@@ -326,7 +365,8 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
     cOrg.ws.send(
       JSON.stringify({ type: 'subscribe', channels: [{ kind: 'admin', eventSlug: slug }] }),
     );
-    await new Promise((r) => setTimeout(r, 150)); // 구독 반영 대기
+    // 구독 반영 대기 (고정 sleep 대신 Redis 구독 상태 관측)
+    await waitForServerSubscription(redis, rtChannel(slug, 'announcement'));
     await pub.publishAnnouncement(slug, {
       id: 'ann-gate',
       eventId: 'ev',
@@ -424,8 +464,8 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
         channels: [{ kind: 'feed', eventSlug: slug }],
       }),
     );
-    // 구독 반영 후 발행
-    await new Promise((r) => setTimeout(r, 100));
+    // 구독 반영 후 발행 (고정 sleep 대신 Redis 구독 상태 관측)
+    await waitForServerSubscription(redis, rtChannel(slug, 'feed'));
     await pub.publishFeedItem(slug, {
       at: new Date().toISOString(),
       kind: 'flag_solved',
@@ -459,7 +499,7 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
         channels: [{ kind: 'feed', eventSlug: slug }],
       }),
     );
-    await new Promise((r) => setTimeout(r, 100));
+    await waitForServerSubscription(redis, rtChannel(slug, 'feed'));
     await pub.publishFeedItem(slug, {
       at: new Date().toISOString(),
       kind: 'system',
@@ -476,13 +516,17 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
         channels: [{ kind: 'feed', eventSlug: slug }],
       }),
     );
-    await new Promise((r) => setTimeout(r, 100));
+    // 구독 해제 처리 완료까지 대기 후 발행 — 해제를 기다리지 않으면
+    // 'after-unsub'가 해제 전에 도착해 flake가 된다.
+    await waitForServerUnsubscription(redis, rtChannel(slug, 'feed'));
     await pub.publishFeedItem(slug, {
       at: new Date().toISOString(),
       kind: 'system',
       text: 'after-unsub',
     });
-    await new Promise((r) => setTimeout(r, 400));
+    // Negative 단정 전용 settle 창 — 로컬 Redis pubsub은 밀리초 내 전달되므로
+    // 300ms면 충분 (구독 상태 자체는 위에서 결정적으로 확인됨).
+    await new Promise((r) => setTimeout(r, 300));
     const feeds = c.messages.filter((m) => m.type === 'feed');
     expect(feeds).toHaveLength(1);
     expect((feeds[0].item as Record<string, unknown>).text).toBe('before-unsub');
@@ -603,6 +647,306 @@ describe.skipIf(!redisUp)('ws gateway (integration)', () => {
     );
     expect(ack.ok).toBe(false);
     expect((ack.error as Record<string, unknown>).code).toBe('rate_limited');
+    await c.close();
+  });
+
+  it('보안 M1: submit 본문 submitSchema 검증 — 필수 키 누락 → validation_error ack (onSubmit 미호출)', async () => {
+    const slug = uniqueSlug('ws-valid');
+    let onSubmitCalls = 0;
+    await startApp({
+      onSubmit: async () => {
+        onSubmitCalls += 1;
+        return { ok: true, submission: { id: 's' } };
+      },
+    });
+    const c = await newClient(slug);
+    await waitForSnapshot(c);
+    // idempotencyKey 누락 — shallow check는 통과하지만 submitSchema에서 차단
+    c.ws.send(
+      JSON.stringify({
+        type: 'submit',
+        requestId: 'v-1',
+        challengeSlug: 'ch-1',
+        submission: { payload: 'flag{x}' },
+      }),
+    );
+    const ack = await waitFor(() => c.messages.find((m) => m.type === 'ack'), (m) => m !== undefined);
+    expect(ack.ok).toBe(false);
+    expect((ack.error as Record<string, unknown>).code).toBe('validation_error');
+    expect(onSubmitCalls).toBe(0); // 검증 실패는 onSubmit 호출 전 차단
+    // 유효 본문은 통과 — onSubmit 호출됨
+    c.ws.send(
+      JSON.stringify({
+        type: 'submit',
+        requestId: 'v-2',
+        challengeSlug: 'ch-1',
+        submission: { idempotencyKey: 'v-2-key', payload: 'flag{x}' },
+      }),
+    );
+    const ack2 = await waitFor(() => c.messages.filter((m) => m.type === 'ack')[1], (m) => m !== undefined);
+    expect(ack2.ok).toBe(true);
+    expect(onSubmitCalls).toBe(1);
+    await c.close();
+  });
+
+  it('보안 M-3: loadUserRole 제공 시 토큰 role 클레임 대신 DB 역할로 게이팅 (강등: admin→player)', async () => {
+    const slug = uniqueSlug('ws-role-down');
+    // DB 재확인 결과 'player' — 토큰은 role:'admin'이지만 게이팅은 DB 역할 기준
+    await startApp({ loadUserRole: async () => 'player' });
+    const c = await newClient(slug, signWsToken(TEST_SECRET, { sub: 'user-d', role: 'admin' }));
+    await waitForSnapshot(c);
+    c.ws.send(
+      JSON.stringify({ type: 'subscribe', channels: [{ kind: 'admin', eventSlug: slug }] }),
+    );
+    const err = await waitFor(
+      () =>
+        c.messages.find(
+          (m) => m.type === 'error' && String(m.message).includes('admin channel'),
+        ),
+      (m) => m !== undefined,
+    );
+    expect(String(err.message)).toContain('organizer');
+    await c.close();
+  });
+
+  it('보안 M-3: loadUserRole 제공 시 토큰 role 클레임 대신 DB 역할로 게이팅 (승격: player→organizer)', async () => {
+    const slug = uniqueSlug('ws-role-up');
+    // DB 재확인 결과 'organizer' — 토큰은 role:'player'이지만 admin 채널 허용
+    await startApp({ loadUserRole: async () => 'organizer' });
+    const c = await newClient(slug, signWsToken(TEST_SECRET, { sub: 'user-u', role: 'player' }));
+    await waitForSnapshot(c);
+    c.ws.send(
+      JSON.stringify({ type: 'subscribe', channels: [{ kind: 'admin', eventSlug: slug }] }),
+    );
+    // 구독 성공 = 공지 채널 수신 가능 (거부 에러 없음 + 공지 왕복)
+    await waitForServerSubscription(redis, rtChannel(slug, 'announcement'));
+    await pub.publishAnnouncement(slug, {
+      id: randomUUID(),
+      eventId: randomUUID(),
+      title: 'role test',
+      body: 'b',
+      priority: 'info',
+      publishedAt: new Date().toISOString(),
+      createdBy: 'u',
+    } as Announcement);
+    const msg = await waitFor(
+      () => c.messages.find((m) => m.type === 'announcement'),
+      (m) => m !== undefined,
+    );
+    expect(msg.type).toBe('announcement');
+    await c.close();
+  });
+
+  it('보안 M-1: 토큰 추출 쿠키 우선 — ?token=과 쿠키가 다르면 쿠키(flagstorm_session) 신원', async () => {
+    const slug = uniqueSlug('ws-cookie');
+    // resolver가 userId로 역할 구분: 쿠키 토큰(user-admin)→admin, 쿼리 토큰(user-player)→player
+    await startApp({
+      loadUserRole: async (userId) => (userId === 'user-admin' ? 'admin' : 'player'),
+    });
+    const adminToken = signWsToken(TEST_SECRET, { sub: 'user-admin', role: 'player' });
+    const playerToken = signWsToken(TEST_SECRET, { sub: 'user-player', role: 'player' });
+    // 쿼리 ?token=은 player, 쿠키 flagstorm_session은 admin — 쿠키 우선이면 admin 신원
+    const ws = new WsClient(`ws://127.0.0.1:${port}/ws?event=${slug}&token=${playerToken}`, {
+      headers: { Cookie: `flagstorm_session=${adminToken}` },
+    });
+    const messages: Array<Record<string, unknown>> = [];
+    ws.on('message', (data) => {
+      messages.push(JSON.parse(String(data)) as Record<string, unknown>);
+    });
+    const client: TestClient = {
+      ws: ws as unknown as WebSocket,
+      messages,
+      // 이중 close 안전 — 이미 닫힌 소켓은 'close' 이벤트가 재발화하지 않으므로
+      // 타임아웃 폴백으로 후속 close 후킹(테스트 끝 정리의 이중 close)이 행잉하지 않는다
+      close: () =>
+        new Promise((resolve) => {
+          const t = setTimeout(resolve, 1000);
+          t.unref?.();
+          ws.on('close', () => {
+            clearTimeout(t);
+            resolve();
+          });
+          ws.close();
+        }),
+    };
+    openClients.push(client);
+    await new Promise<void>((resolve, reject) => {
+      ws.on('open', () => resolve());
+      ws.on('error', () => reject(new Error('ws connect error (upgrade rejected)')));
+    });
+    await waitForSnapshot(client);
+    // admin 채널 구독 성공 = 쿠키 신원(user-admin → role admin) 사용
+    ws.send(
+      JSON.stringify({ type: 'subscribe', channels: [{ kind: 'admin', eventSlug: slug }] }),
+    );
+    await waitForServerSubscription(redis, rtChannel(slug, 'announcement'));
+    await pub.publishAnnouncement(slug, {
+      id: randomUUID(),
+      eventId: randomUUID(),
+      title: 'cookie test',
+      body: 'b',
+      priority: 'info',
+      publishedAt: new Date().toISOString(),
+      createdBy: 'u',
+    } as Announcement);
+    const msg = await waitFor(
+      () => messages.find((m) => m.type === 'announcement'),
+      (m) => m !== undefined,
+    );
+    expect(msg.type).toBe('announcement');
+    // 부정 확인: admin 채널 거부 에러 없음 (쿼리 신원 player였다면 에러 ack 도착)
+    expect(
+      messages.find((m) => m.type === 'error' && String(m.message).includes('admin channel')),
+    ).toBeUndefined();
+    await client.close();
+  });
+
+  it('보안 M2: resolveRateLimitIdentity 결과가 레이트 리밋 키 신원 — 연결당 1회 캐시', async () => {
+    const slug = uniqueSlug('ws-rlid');
+    let resolverCalls = 0;
+    await startApp({
+      submissionsPerMin: 60,
+      resolveRateLimitIdentity: async () => {
+        resolverCalls += 1;
+        return 'team-fixed-1';
+      },
+      onSubmit: async () => ({ ok: true, submission: { id: 's' } }),
+    });
+    const c = await newClient(slug); // 기본 토큰: sub user-1, teamId team-1
+    await waitForSnapshot(c);
+    const send = (requestId: string) =>
+      c.ws.send(
+        JSON.stringify({
+          type: 'submit',
+          requestId,
+          challengeSlug: 'ch-1',
+          submission: { idempotencyKey: requestId, payload: 'flag{x}' },
+        }),
+      );
+    send('m2-1');
+    let ack = await waitFor(() => c.messages.find((m) => m.type === 'ack'), (m) => m !== undefined);
+    expect(ack.ok).toBe(true);
+    send('m2-2');
+    ack = await waitFor(() => c.messages.filter((m) => m.type === 'ack')[1], (m) => m !== undefined);
+    expect(ack.ok).toBe(true);
+    // 연결당 1회 해석·캐시 — 두 번째 제출에서 재해석 없음
+    expect(resolverCalls).toBe(1);
+    // 레이트 리밋 키 관측: 신원 = resolver 반환값 (REST와 동일 팀 버킷), 폴백 아님
+    const keys = (await redis.keys(`rl:${slug}:*`)) as string[];
+    expect(keys).toContain(`rl:${slug}:team-fixed-1:submits`);
+    expect(keys).not.toContain(`rl:${slug}:user-1:submits`);
+    expect(keys).not.toContain(`rl:${slug}:team-1:submits`);
+    await c.close();
+  });
+
+  it('FR-R2: subscribe fromSeq — seq >= fromSeq인 피드 항목만 seq 오름차순 재생', async () => {
+    const slug = uniqueSlug('ws-gap');
+    await startApp({});
+    const c = await newClient(slug);
+    await waitForSnapshot(c);
+    // 사전 발행 3건 (연결 시 스트림이 비어 있었으므로 seq 1, 2, 3) —
+    // 미구독 상태의 발행이라 클라이언트는 아직 못 받음 (갭 충전 대상)
+    for (let i = 1; i <= 3; i++) {
+      await pub.publishFeedItem(slug, {
+        at: new Date().toISOString(),
+        kind: 'system',
+        text: `gap-${i}`,
+      });
+    }
+    // 재연결 시뮬레이션: 클라이언트가 seq 1까지 확인 → fromSeq = lastSeenSeq+1 = 2.
+    // 리더보드+피드 복합 구독 — 재생은 feed 채널에서 발동해야 한다.
+    c.ws.send(
+      JSON.stringify({
+        type: 'subscribe',
+        channels: [
+          { kind: 'leaderboard', eventSlug: slug },
+          { kind: 'feed', eventSlug: slug },
+        ],
+        fromSeq: 2,
+      }),
+    );
+    // seq >= 2 항목만 재생: gap-2, gap-3 (gap-1 제외), seq 오름차순
+    const feeds = await waitFor(
+      () => c.messages.filter((m) => m.type === 'feed'),
+      (m) => m.length >= 2,
+    );
+    expect(feeds.map((m) => m.seq)).toEqual([2, 3]);
+    expect(feeds.map((m) => (m.item as { text?: string }).text)).toEqual(['gap-2', 'gap-3']);
+    await c.close();
+  });
+
+  it('FR-R2: fromSeq 미지정 — 현행 동작 유지 (재생 없음, 라이브 수신만)', async () => {
+    const slug = uniqueSlug('ws-nogap');
+    await startApp({});
+    const c = await newClient(slug);
+    await waitForSnapshot(c);
+    // 구독 전 발행 — 미구독이라 유실 (갭 충전 요청이 없으므로 재생도 없음)
+    await pub.publishFeedItem(slug, {
+      at: new Date().toISOString(),
+      kind: 'system',
+      text: 'before-sub',
+    });
+    c.ws.send(
+      JSON.stringify({
+        type: 'subscribe',
+        channels: [{ kind: 'feed', eventSlug: slug }],
+      }),
+    );
+    await waitForServerSubscription(redis, rtChannel(slug, 'feed'));
+    // 구독 후 발행 — 라이브 수신
+    await pub.publishFeedItem(slug, {
+      at: new Date().toISOString(),
+      kind: 'system',
+      text: 'after-sub',
+    });
+    const msg = await waitFor(
+      () => c.messages.find((m) => m.type === 'feed'),
+      (m) => m !== undefined,
+    );
+    expect((msg.item as { text?: string }).text).toBe('after-sub');
+    // 재생 없음: 구독 전 항목 미수신
+    expect(
+      c.messages.some(
+        (m) => m.type === 'feed' && (m.item as { text?: string }).text === 'before-sub',
+      ),
+    ).toBe(false);
+    await c.close();
+  });
+
+  it('FR-R2: 비정수/0 이하 fromSeq는 무시 — 재생 없음 (현행과 동일)', async () => {
+    const slug = uniqueSlug('ws-badseq');
+    await startApp({});
+    const c = await newClient(slug);
+    await waitForSnapshot(c);
+    await pub.publishFeedItem(slug, {
+      at: new Date().toISOString(),
+      kind: 'system',
+      text: 'pre-c',
+    });
+    // fromSeq 0 (양수 정수 아님) — 재생 무시, 구독+라이브는 정상
+    c.ws.send(
+      JSON.stringify({
+        type: 'subscribe',
+        channels: [{ kind: 'feed', eventSlug: slug }],
+        fromSeq: 0,
+      }),
+    );
+    await waitForServerSubscription(redis, rtChannel(slug, 'feed'));
+    await pub.publishFeedItem(slug, {
+      at: new Date().toISOString(),
+      kind: 'system',
+      text: 'live-c',
+    });
+    const msg = await waitFor(
+      () => c.messages.find((m) => m.type === 'feed'),
+      (m) => m !== undefined,
+    );
+    expect((msg.item as { text?: string }).text).toBe('live-c');
+    expect(
+      c.messages.some(
+        (m) => m.type === 'feed' && (m.item as { text?: string }).text === 'pre-c',
+      ),
+    ).toBe(false);
     await c.close();
   });
 

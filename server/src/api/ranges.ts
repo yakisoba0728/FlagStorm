@@ -50,6 +50,7 @@ import type { Db } from '../db/client.js';
 import type { AppDeps } from '../app.js';
 import type { InstanceManager, InstanceSpec, RunnerProvider } from '../providers/index.js';
 import {
+  assertEventReadable,
   assertEventWriter,
   badRequest,
   findEventBySlug,
@@ -425,6 +426,8 @@ export function rangesRoutes(deps: RangesDeps): FastifyPluginAsync {
       '/events/:slug/range/templates',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
         const rows = await db
           .select()
           .from(rangeTemplates)
@@ -655,6 +658,8 @@ export function rangesRoutes(deps: RangesDeps): FastifyPluginAsync {
       '/events/:slug/range/environments',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const rows = await db
           .select({
             instance: instances,
@@ -707,6 +712,8 @@ export function rangesRoutes(deps: RangesDeps): FastifyPluginAsync {
           .from(events)
           .where(eq(events.id, row.eventId));
         if (!event) throw app.httpErrors.notFound('Event not found for environment');
+        // M4 — draft 이벤트는 비라이터에게 404 (상세 조회 게이트)
+        assertEventReadable(app, user, event);
         await assertCanManageEnvironment(db, app, user, event, row.teamId);
 
         const endpoint = await resolveEndpoint(deps, row.providerRef);

@@ -23,7 +23,7 @@
  * 감사 로그: action='phase.transition' (before/after status), actor는 사용자 또는
  * 시스템(스케줄러 워커). 목록 교체는 action='phase.list_replaced'.
  */
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import type {
@@ -71,10 +71,12 @@ import {
 } from '../realtime/helpers.js';
 import { aggregateLeaderboard, applyQualifierCutoff } from '../engines/hybrid.js';
 import {
+  assertEventReadable,
   assertEventWriter,
   badRequest,
   findEventBySlug,
   findUserTeamsInEvent,
+  persistAndPublishScoringEvents,
 } from './helpers.js';
 import { requireAuth } from './auth.js';
 
@@ -392,12 +394,25 @@ async function performStart(
 ): Promise<PhaseTransitionResult> {
   const { db } = deps;
   const startedAt = phase.startedAt ?? now; // skipped→active 재개 시 원본 시작 유지
+  // 조건부 갱신 — 동시 전이 직렬화 (API 라우트 + 스케줄러 워커 경합): 페이즈가
+  // 여전히 허용 원본 상태일 때만 전이한다. 0행이면 이미 전이된 것 — 409.
   const [updated] = await db
     .update(phases)
     .set({ status: 'active', startedAt, updatedAt: now })
-    .where(eq(phases.id, phase.id))
+    .where(
+      and(
+        eq(phases.id, phase.id),
+        inArray(phases.status, [...PHASE_ACTION_FROM_STATUS.start]),
+      ),
+    )
     .returning();
-  const newPhase = updated ?? { ...phase, status: 'active' as const, startedAt, updatedAt: now };
+  if (!updated) {
+    throw new PhaseTransitionError(
+      409,
+      `Phase transition conflict: "${phase.slug}" already left a startable state (${phase.status})`,
+    );
+  }
+  const newPhase = updated;
 
   // FR-H3: 공지 자동 생성 + 브로드캐스트 (시스텀 전이는 이벤트 createdBy로 FK 충족)
   const copy = phaseAnnouncementCopy(event, newPhase, 'start');
@@ -472,19 +487,9 @@ async function performStart(
   });
   drafts.push(...rulesResult.events);
 
-  if (drafts.length > 0) {
-    const persisted = await deps.ledger.append(drafts);
-    for (const se of persisted) {
-      await deps.leaderboard.applyScoringEvent(event.id, {
-        teamId: se.teamId,
-        type: se.type,
-        pointsDelta: se.pointsDelta,
-        id: se.id,
-      });
-    }
-    const lb = await deps.leaderboard.getLeaderboard(event.slug);
-    await deps.publisher.publishLeaderboard(event.slug, lb.entries);
-  }
+  // H1 공통 헬퍼 — 원장 append → 리더보드 반영 → 발행 배칭
+  // (빈 초안이면 noop — 이전의 drafts.length>0 가드와 동일 의미)
+  await persistAndPublishScoringEvents(deps, event.id, event.slug, drafts);
 
   // 규칙 알림 전달 (feed → 피드, announcement → WS 브로드캐스트 — submissions.ts 동일 패턴)
   for (const notification of rulesResult.notifications) {
@@ -538,12 +543,24 @@ async function performComplete(
 ): Promise<PhaseTransitionResult> {
   const { db } = deps;
   const startedAt = phase.startedAt ?? phase.createdAt;
+  // 조건부 갱신 — performStart와 동일 패턴 (동시 전이 직렬화, 0행 = 409).
   const [updated] = await db
     .update(phases)
     .set({ status: 'completed', endedAt: now, updatedAt: now })
-    .where(eq(phases.id, phase.id))
+    .where(
+      and(
+        eq(phases.id, phase.id),
+        inArray(phases.status, [...PHASE_ACTION_FROM_STATUS.complete]),
+      ),
+    )
     .returning();
-  const newPhase = updated ?? { ...phase, status: 'completed' as const, endedAt: now, updatedAt: now };
+  if (!updated) {
+    throw new PhaseTransitionError(
+      409,
+      `Phase transition conflict: "${phase.slug}" is no longer completable (${phase.status})`,
+    );
+  }
+  const newPhase = updated;
 
   // ── 불변 스냅샷 (FR-H6): 시간 창 [startedAt, now] 원장 폴드가 진실 원천 ──
   const eventRows = await db
@@ -735,12 +752,24 @@ async function performSkip(
   now: Date,
 ): Promise<PhaseTransitionResult> {
   const { db } = deps;
+  // 조건부 갱신 — performStart와 동일 패턴 (동시 전이 직렬화, 0행 = 409).
   const [updated] = await db
     .update(phases)
     .set({ status: 'skipped', endedAt: phase.endedAt ?? now, updatedAt: now })
-    .where(eq(phases.id, phase.id))
+    .where(
+      and(
+        eq(phases.id, phase.id),
+        inArray(phases.status, [...PHASE_ACTION_FROM_STATUS.skip]),
+      ),
+    )
     .returning();
-  const newPhase = updated ?? { ...phase, status: 'skipped' as const, updatedAt: now };
+  if (!updated) {
+    throw new PhaseTransitionError(
+      409,
+      `Phase transition conflict: "${phase.slug}" cannot be skipped (${phase.status})`,
+    );
+  }
+  const newPhase = updated;
   await db.insert(auditLog).values({
     eventId: event.id,
     actor,
@@ -796,6 +825,8 @@ export function phasesRoutes(deps: AppDeps, _options: AppOptions): FastifyPlugin
       '/events/:slug/phases',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
         const rows = await db
           .select()
           .from(phases)
@@ -841,56 +872,61 @@ export function phasesRoutes(deps: AppDeps, _options: AppOptions): FastifyPlugin
         const existingBySlug = new Map(existing.map((p) => [p.slug, p]));
         const now = new Date();
 
-        for (const input of inputs) {
-          const config = input.config ?? {};
-          const existingPhase = existingBySlug.get(input.slug);
-          if (existingPhase) {
-            // 런타임 필드(status/startedAt/endedAt) 보존 — 설정 필드만 갱신
-            await db
-              .update(phases)
-              .set({
+        // 전체 교체를 단일 트랜잭션으로 래핑한다 (원자성) — 루프 중 실패
+        // (예: 런타임 상태 페이즈 삭제 거부 409) 시 이전 루프의 부분 쓰기가
+        // 롤백되어 "교체" 계약이 성립한다 (멱등 재시도로 수렴).
+        await db.transaction(async (tx) => {
+          for (const input of inputs) {
+            const config = input.config ?? {};
+            const existingPhase = existingBySlug.get(input.slug);
+            if (existingPhase) {
+              // 런타임 필드(status/startedAt/endedAt) 보존 — 설정 필드만 갱신
+              await tx
+                .update(phases)
+                .set({
+                  name: input.name,
+                  mode: input.mode,
+                  order: input.order,
+                  config,
+                  scheduledStartAt: input.scheduledStartAt
+                    ? new Date(input.scheduledStartAt)
+                    : null,
+                  scheduledEndAt: input.scheduledEndAt
+                    ? new Date(input.scheduledEndAt)
+                    : null,
+                  updatedAt: now,
+                })
+                .where(eq(phases.id, existingPhase.id));
+            } else {
+              await tx.insert(phases).values({
+                eventId: event.id,
+                slug: input.slug,
                 name: input.name,
                 mode: input.mode,
                 order: input.order,
                 config,
+                status: 'upcoming',
                 scheduledStartAt: input.scheduledStartAt
                   ? new Date(input.scheduledStartAt)
                   : null,
                 scheduledEndAt: input.scheduledEndAt
                   ? new Date(input.scheduledEndAt)
                   : null,
-                updatedAt: now,
-              })
-              .where(eq(phases.id, existingPhase.id));
-          } else {
-            await db.insert(phases).values({
-              eventId: event.id,
-              slug: input.slug,
-              name: input.name,
-              mode: input.mode,
-              order: input.order,
-              config,
-              status: 'upcoming',
-              scheduledStartAt: input.scheduledStartAt
-                ? new Date(input.scheduledStartAt)
-                : null,
-              scheduledEndAt: input.scheduledEndAt
-                ? new Date(input.scheduledEndAt)
-                : null,
-            });
+              });
+            }
           }
-        }
 
-        // 페이로드에 없는 기존 페이즈: upcoming만 삭제 허용 (런타임 상태 보존)
-        for (const existingPhase of existing) {
-          if (seen.has(existingPhase.slug)) continue;
-          if (existingPhase.status !== 'upcoming') {
-            throw app.httpErrors.conflict(
-              `Phase "${existingPhase.slug}" has runtime status "${existingPhase.status}" and cannot be removed by replacement (include it in the payload or complete/skip it first)`,
-            );
+          // 페이로드에 없는 기존 페이즈: upcoming만 삭제 허용 (런타임 상태 보존)
+          for (const existingPhase of existing) {
+            if (seen.has(existingPhase.slug)) continue;
+            if (existingPhase.status !== 'upcoming') {
+              throw app.httpErrors.conflict(
+                `Phase "${existingPhase.slug}" has runtime status "${existingPhase.status}" and cannot be removed by replacement (include it in the payload or complete/skip it first)`,
+              );
+            }
+            await tx.delete(phases).where(eq(phases.id, existingPhase.id));
           }
-          await db.delete(phases).where(eq(phases.id, existingPhase.id));
-        }
+        });
 
         const rows = await db
           .select()
@@ -948,6 +984,8 @@ export function phasesRoutes(deps: AppDeps, _options: AppOptions): FastifyPlugin
       '/events/:slug/phases/:phaseId/snapshots',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const phase = await resolvePhase(event.id, req.params.phaseId);
         const rows = await db
           .select()
@@ -965,6 +1003,8 @@ export function phasesRoutes(deps: AppDeps, _options: AppOptions): FastifyPlugin
       '/events/:slug/phases/:phaseId/leaderboard',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const phase = await resolvePhase(event.id, req.params.phaseId);
         const myTeamId = req.user
           ? (await findUserTeamsInEvent(db, req.user.id, event.id))[0]?.team.id

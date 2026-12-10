@@ -7,7 +7,12 @@ import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { announcements, auditLog } from '../db/schema.js';
 import type { AppDeps, AppOptions } from '../app.js';
 import { mapAnnouncement } from './mappers.js';
-import { assertEventWriter, badRequest, findEventBySlug } from './helpers.js';
+import {
+  assertEventReadable,
+  assertEventWriter,
+  badRequest,
+  findEventBySlug,
+} from './helpers.js';
 import { requireAuth } from './auth.js';
 
 const createAnnouncementSchema = z.object({
@@ -67,6 +72,8 @@ export function announcementRoutes(
       '/events/:slug/announcements',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const rows = await db
           .select()
           .from(announcements)

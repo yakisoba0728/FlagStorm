@@ -1,15 +1,16 @@
 /**
  * LocalProvider 통합 테스트 — 실제 자식 프로세스(node -e 원라인 서버)를 spawn해
  * 검증한다. Docker 불필요 (CI에서 프로바이더 계약의 local 쪽을 증명).
+ *
+ * 프로세스 위생: afterEach가 프로바이더의 모든 잔여 프로세스를 폐기한다 —
+ * 테스트가 중간에 실패하더라도 자식 프로세스가 유출되지 않는다 (과거: 실패한
+ * 테스트의 'flagstorm-ok' 서버가 호스트에 잔존 관찰됨).
+ * 포트: OS 할당 에페메럴 포트(pickFreePort) — 랜덤 포트 방식의 충돌 flake 제거.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalProvider } from '../../src/providers/local.js';
 import type { InstanceSpec } from '../../src/providers/types.js';
-
-/** 포트 충돌 방지: 실행마다 랜덤 고(port) 선택 */
-function pickPort(): number {
-  return 30000 + Math.floor(Math.random() * 10000);
-}
+import { pickFreePort } from '../helpers.js';
 
 function httpServerCommand(port: number): string {
   return `node -e "require('http').createServer((q,s)=>s.end('flagstorm-ok')).listen(${port})"`;
@@ -42,9 +43,21 @@ const BASE_SPEC: InstanceSpec = {
 };
 
 describe('LocalProvider (실제 프로세스)', () => {
+  let provider: LocalProvider;
+
+  beforeEach(() => {
+    provider = new LocalProvider();
+  });
+
+  afterEach(async () => {
+    // 테스트 성패와 무관하게 잔여 프로세스 폐기 (유출 방지)
+    for (const p of provider.listProcesses()) {
+      await provider.destroyInstance(p.id).catch(() => undefined);
+    }
+  });
+
   it('createInstance가 프로세스를 spawn하고 healthCheck가 ok를 반환한다', async () => {
-    const provider = new LocalProvider();
-    const port = pickPort();
+    const port = await pickFreePort();
     const handle = await provider.createInstance({
       ...BASE_SPEC,
       command: httpServerCommand(port),
@@ -67,8 +80,7 @@ describe('LocalProvider (실제 프로세스)', () => {
   }, 15_000);
 
   it('destroyInstance는 프로세스를 종료시킨다 (pid 소멸 확인)', async () => {
-    const provider = new LocalProvider();
-    const port = pickPort();
+    const port = await pickFreePort();
     const handle = await provider.createInstance({
       ...BASE_SPEC,
       command: httpServerCommand(port),
@@ -87,8 +99,7 @@ describe('LocalProvider (실제 프로세스)', () => {
   }, 15_000);
 
   it('tcp 헬스체크: net 서버 프로세스에 대해 tcpConnected를 반환한다', async () => {
-    const provider = new LocalProvider();
-    const port = pickPort();
+    const port = await pickFreePort();
     const handle = await provider.createInstance({
       ...BASE_SPEC,
       command: tcpServerCommand(port),
@@ -105,13 +116,11 @@ describe('LocalProvider (실제 프로세스)', () => {
   }, 15_000);
 
   it('command 미지정 시 명시적 오류로 reject한다', async () => {
-    const provider = new LocalProvider();
     await expect(provider.createInstance({ ...BASE_SPEC })).rejects.toThrow(/command/i);
   });
 
   it('restartInstance는 새 pid로 프로세스를 교체한다', async () => {
-    const provider = new LocalProvider();
-    const port = pickPort();
+    const port = await pickFreePort();
     const handle = await provider.createInstance({
       ...BASE_SPEC,
       command: httpServerCommand(port),
@@ -134,8 +143,7 @@ describe('LocalProvider (실제 프로세스)', () => {
   it('spec.env만 자식에 전달하고 부모 process.env는 유출하지 않는다', async () => {
     process.env.FLAGSTORM_TEST_PARENT_SECRET = 'parent-secret-value';
     try {
-      const provider = new LocalProvider();
-      const port = pickPort();
+        const port = await pickFreePort();
       const handle = await provider.createInstance({
         ...BASE_SPEC,
         command: `node -e "require('http').createServer((q,s)=>s.end(JSON.stringify({custom: process.env.CUSTOM_VAR ?? 'absent', secret: process.env.FLAGSTORM_TEST_PARENT_SECRET ?? 'absent'}))).listen(${port})"`,
@@ -157,14 +165,16 @@ describe('LocalProvider (실제 프로세스)', () => {
     }
   }, 15_000);
 
-  it('미지정 id의 healthCheck는 ok:false, getInstance는 null', async () => {
-    const provider = new LocalProvider();
-    expect(await provider.healthCheck('nope')).toEqual({ ok: false });
+  it('미지정 id의 healthCheck는 ok:false+unavailable:true (평가 불가), getInstance는 null', async () => {
+    // H-3: 인스턴스가 없으면 "평가 불가" — 서비스 unhealthy(ok:false)와 구분
+    expect(await provider.healthCheck('nope')).toEqual({
+      ok: false,
+      unavailable: true,
+    });
     expect(await provider.getInstance('nope')).toBeNull();
   });
 
   it('touchInstance는 lastAccessedAt을 갱신한다', async () => {
-    const provider = new LocalProvider();
     const handle = await provider.createInstance({
       ...BASE_SPEC,
       command: 'sleep 30',
@@ -177,7 +187,6 @@ describe('LocalProvider (실제 프로세스)', () => {
   });
 
   it('listInstances는 eventId/teamId/kind/status로 필터링한다', async () => {
-    const provider = new LocalProvider();
     const a = await provider.createInstance({
       ...BASE_SPEC,
       eventId: 'ev-x',

@@ -43,16 +43,16 @@ import {
   type JeopardyEngineLike,
   type LedgerStoreLike,
 } from './app.js';
-import { challenges, events, instances, services } from './db/schema.js';
+import { auditLog, challenges, events, instances, services, users } from './db/schema.js';
 import { mapScoringEvent } from './api/mappers.js';
-import { findUserTeamsInEvent } from './api/helpers.js';
-import { submitFlag } from './api/submissions.js';
 import {
-  accrueKothCaptureTokens,
-  accrueKothHoldPoints,
-  autoReleaseKothHills,
+  findUserTeamsInEvent,
   isScoringActiveStatus,
-} from './api/hills.js';
+} from './api/helpers.js';
+import { submitFlag } from './api/submissions.js';
+import { accrueKothTick, autoReleaseKothHills } from './api/hills.js';
+import { Counter } from 'prom-client';
+import { metricsRegistry } from './api/metrics.js';
 import { LedgerStore } from './ledger/store.js';
 import {
   computeSolveEvents,
@@ -102,6 +102,18 @@ export type WsSubmitHandler = (
 ) => Promise<WsSubmitResult>;
 
 /**
+ * 관측성 H-1: 워커 오류 카운터 (worker 라벨) — /metrics의 metricsRegistry에
+ * 등록된다 (api/metrics.ts의 registerMetrics가 노출). 워커 onError 콜백에서
+ * 증가시킨다: healthcheck / ttl-reclaim / phase-scheduler.
+ */
+export const workerErrorsTotal = new Counter({
+  name: 'flagstorm_worker_errors_total',
+  help: 'Worker error reports by worker name',
+  labelNames: ['worker'],
+  registers: [metricsRegistry],
+});
+
+/**
  * WS submit 처리기 — HTTP 라우트와 동일한 채점 코어(submitFlag)를 공유한다.
  *
  * 팀 신원 해석 (CRITICAL fix): 세션 토큰에 teamId 클레임이 없으므로 REST 경로와
@@ -114,6 +126,15 @@ export type WsSubmitHandler = (
 export function createWsSubmitHandler(
   deps: AppDeps,
   options: AppOptions,
+  /**
+   * 관측성 M-1: 제출 실패 상세를 서버 로그로 보내는 콜백 (미지정 시 삼켜짐).
+   * 클라이언트에는 일반 메시지를 반환하고 내부 오류 텍스트(DB/SQL 등)는
+   * 이 콜백으로만 전달된다.
+   */
+  onError?: (
+    err: unknown,
+    context: { eventSlug: string; challengeSlug: string },
+  ) => void,
 ): WsSubmitHandler {
   const { db } = deps;
   return async (eventSlug, challengeSlug, submission, auth) => {
@@ -172,11 +193,15 @@ export function createWsSubmitHandler(
       // WsAckMessage 계약: submission?: Submission
       return { ok: true, submission: result.submission };
     } catch (err) {
+      // 관측성 M-1: 내부 오류(raw message — DB/SQL 텍스트 등)는 참가자에게
+      // 노출하지 않는다. 상세는 서버 로그(onError)로, 클라이언트에는 일반
+      // 메시지를 반환한다.
+      onError?.(err, { eventSlug, challengeSlug });
       return {
         ok: false,
         error: {
           code: 'submission_failed',
-          message: err instanceof Error ? err.message : String(err),
+          message: 'Submission failed — please retry',
         },
       };
     }
@@ -266,7 +291,14 @@ export async function start(): Promise<{
   redis: Redis;
 }> {
   const config = loadConfig();
-  const db = createDb(config.DATABASE_URL, config.DB_POOL_MAX);
+  // 복원력 H-1: pg 풀 오류 → 구조화 로그. app은 createDb 이후에 생성되므로
+  // 가변 바인딩으로 연결한다 (풀 오류는 비동기 발생 — 동기 구간 사이에도
+  // 이벤트를 놓치지 않는다). 미연결 시 createDb가 console.error로 폴백.
+  const dbLog: { log?: (obj: object, msg: string) => void } = {};
+  const db = createDb(config.DATABASE_URL, config.DB_POOL_MAX, (err) => {
+    if (dbLog.log) dbLog.log({ err }, 'db pool error');
+    else console.error('[db] pool error:', err.message);
+  });
   const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: 3 });
 
   const options: AppOptions = {
@@ -307,8 +339,13 @@ export async function start(): Promise<{
   const leaderboard = createLeaderboardService(redis, db);
   const publisher = createRedisPublisher(redis);
 
-  // A&D 인스턴스 수명주기 (M2) — servicesRoutes에 주입되는 선택적 의존
-  const instanceProvider = new DockerProvider();
+  // A&D 인스턴스 수명주기 (M2) — servicesRoutes에 주입되는 선택적 의존.
+  // H-4: 프로브 대상 호스트를 환경 변수로 — 배포 토폴로지(compose 브리지에서
+  // 서버가 별도 컨테이너)에서는 INSTANCE_PROBE_HOST로 팀 컨테이너에 도달
+  // 가능한 호스트를 지정해야 한다 (기본 'localhost'는 서버 자기 루프백).
+  const instanceProvider = new DockerProvider({
+    host: config.INSTANCE_PROBE_HOST,
+  });
   const instanceManager = new InstanceManager(
     instanceProvider,
     drizzleInstanceStore(db),
@@ -317,7 +354,26 @@ export async function start(): Promise<{
   // FR-A7: 아이들 TTL 회수 워커 (Finding 6 — 미시동 결함) — 주기적 스윕으로
   // 아이들 인스턴스를 정지(idleStopMin)→폐기(destroyHr)한다 (InstanceManager
   // .reapIdle). 전역 1개(모든 이벤트 스윕), 기본 TTL 30분/4시간.
-  const ttlWorker = new TtlReclaimWorker();
+  // FR-C2/FR-O4: 전이를 감사 로그에 기록한다 (시스템 액터) — 인스턴스
+  // 라이프사이클 조치는 모두 감사 대상이라는 명세 요건의 와이어링.
+  const ttlWorker = new TtlReclaimWorker({
+    onStateChange: async (t) => {
+      await db.insert(auditLog).values({
+        eventId: t.eventId,
+        actor: { type: 'system', name: 'ttl-reclaim' },
+        action:
+          t.reason === 'idle_stop' ? 'instance.idle_stop' : 'instance.idle_destroy',
+        before: { status: t.from },
+        after: { status: t.to, reason: t.reason, at: t.at.toISOString() },
+      });
+    },
+    // L4/관측성 H-1: 스윕/콜백 실패를 구조화 로그 + 메트릭 카운터로 보고
+    // (미배선 시 fail-silent)
+    onError: (err, ctx) => {
+      workerErrorsTotal.inc({ worker: 'ttl-reclaim' });
+      app.log.error({ err, ...ctx }, 'ttl reclaim worker error');
+    },
+  });
   ttlWorker.start(instanceProvider, instanceManager);
 
   // ADR-004 내구성 — 원장 복원(멱등) + 이벤트별 스냅샷 스케줄러 1회 등록
@@ -366,6 +422,13 @@ export async function start(): Promise<{
       const adConfig = eventConfig.attackDefense;
       const worker = new HealthCheckWorker({
         provider: instanceProvider,
+        // L4/관측성 H-1: 프로바이더 조회/개별 체크 실패를 구조화 로그 +
+        // 메트릭 카운터로 보고 — 미배선 시 오류가 조용히 삼켜져 지속 실패의
+        // 가시성이 사라진다
+        onError: (err, ctx) => {
+          workerErrorsTotal.inc({ worker: 'healthcheck' });
+          app.log.error({ err, ...ctx }, 'health check worker error');
+        },
         // 엔진 기반 상태 판정 (K-of-N 2-of-3) — services.ts 헤더 와이어링 가이드
         evaluateHealth: (history, result) =>
           evaluateHealthCheck({ type: 'http' }, result, history),
@@ -388,6 +451,9 @@ export async function start(): Promise<{
         // 같은 틱 창 중복은 엔진의 틱 정렬 멱등 키(`ad_def:{serviceId}:{tickTs}`)가
         // 차단하므로 재시작/churn 그라인딩(H-2)도 틱당 1회로 수렴한다.
         scoreEveryTick: true,
+        // NFR-1 배칭: 한 틱의 전체 인스턴스 초안을 모아 onScore를 1회 호출한다
+        // (인스턴스당 원장 append/리더보드 발행 → 틱당 1회로 수렴).
+        batchPerTick: true,
         // FR-A2 관측성 + M3 service_healthy 캡처 (Finding 3/M-4): 헬스 전이 시
         // 서비스 행을 갱신한다 — 인스턴스→서비스 역참조는 instances.refId
         // (ensureInstance가 service.id를 refId로 저장). up→running/true,
@@ -424,6 +490,8 @@ export async function start(): Promise<{
         // 결정적 전환(up/down) 틱마다 방어 점수 채점 — 워커 초안에서
         // 상태/인스턴스를 읽고 인스턴스→서비스를 역참조한 뒤, 엔진 틱 이벤트를
         // 원장 append → 리더보드 반영 → 발행(콜백당 1회 배칭)한다.
+        // batchPerTick 워커와 짝을 이뤄 틱당 쿼리 수를 O(인스턴스) → O(1)로
+        // 줄인다 (NFR-1): 역참조/서비스/팀 카운트를 inArray 배치 조회 1회씩.
         onScore: async (drafts) => {
           // L-4/M3 (Finding 12): 이벤트 종료(finished/archived) 후 채점 중단 —
           // 종료 후 리더보드 드립트 방지. 클로저 event는 갱신 전이므로 매
@@ -432,21 +500,63 @@ export async function start(): Promise<{
             where: eq(events.id, eventId),
           });
           if (!current || !isScoringActiveStatus(current.status)) return;
-          for (const draft of drafts) {
+          if (drafts.length === 0) return;
+          // 배치당 시각 1회 — tickTs는 체크 주기 경계 정렬이라(엔진 문서화)
+          // 같은 배치의 모든 초안이 동일 틱 키를 갖는다 (경계 일관성).
+          const now = new Date();
+          // 인스턴스 → 서비스 역참조는 instances.refId (ensureInstance가
+          // service.id를 refId로 저장 — providerRef = 프로바이더 핸들 id).
+          // 배치 조회: 같은 providerRef는 첫 행 우선 (기존 건별 쿼리와 동일 의미).
+          const providerRefs = [
+            ...new Set(drafts.map((d) => String(d.subject.instanceId))),
+          ];
+          const instanceRows = await db
+            .select({ providerRef: instances.providerRef, serviceId: instances.refId })
+            .from(instances)
+            .where(inArray(instances.providerRef, providerRefs));
+          const serviceIdByRef = new Map<string, string>();
+          for (const r of instanceRows) {
+            const ref = String(r.providerRef);
+            if (r.serviceId && !serviceIdByRef.has(ref)) {
+              serviceIdByRef.set(ref, r.serviceId);
+            }
+          }
+          const serviceIds = [...new Set(serviceIdByRef.values())];
+          const serviceRows =
+            serviceIds.length > 0
+              ? await db
+                  .select()
+                  .from(services)
+                  .where(inArray(services.id, serviceIds))
+              : [];
+          const serviceById = new Map(serviceRows.map((s) => [s.id, s]));
+          // FR-A13 (Finding 11/코드 리뷰 M4): 레이트 조이너 공평성 — 팀의
+          // 서비스 수로 나눈 정규화 인자(순수 엔진 함수 normalizeServiceCount
+          // = 1/max(1,count))를 틱 점수에 곱한다. 팀별 카운트도 배치 조회.
+          const teamIds = [...new Set(serviceRows.map((s) => s.teamId))];
+          const countRows =
+            teamIds.length > 0
+              ? await db
+                  .select({
+                    teamId: services.teamId,
+                    count: sql<number>`COUNT(*)::int`,
+                  })
+                  .from(services)
+                  .where(
+                    and(
+                      eq(services.eventId, event.id),
+                      inArray(services.teamId, teamIds),
+                    ),
+                  )
+                  .groupBy(services.teamId)
+              : [];
+          const countByTeam = new Map(countRows.map((r) => [r.teamId, r.count]));
+          const scaledDrafts = drafts.flatMap((draft) => {
             const state = draft.subject.state as 'up' | 'down';
-            // 인스턴스 → 서비스 역참조는 instances.refId (ensureInstance가
-            // service.id를 refId로 저장 — providerRef = 프로바이더 핸들 id)
-            const providerRef = String(draft.subject.instanceId);
-            const [managed] = await db
-              .select({ serviceId: instances.refId })
-              .from(instances)
-              .where(eq(instances.providerRef, providerRef));
-            if (!managed?.serviceId) continue;
-            const [service] = await db
-              .select()
-              .from(services)
-              .where(eq(services.id, managed.serviceId));
-            if (!service) continue;
+            const serviceId = serviceIdByRef.get(String(draft.subject.instanceId));
+            if (!serviceId) return [];
+            const service = serviceById.get(serviceId);
+            if (!service) return [];
             // 엔진의 틱 기반 방어 점수 (멱등 키 `ad_def:{serviceId}:{tickTs}` —
             // 같은 틱 창 중복 지급 차단). down + 페널티 미설정 → 빈 배열.
             const tickDrafts = computeDefenseTickEvents({
@@ -460,53 +570,48 @@ export async function start(): Promise<{
               checkIntervalSec: adConfig?.checkIntervalSec ?? 30,
               defenseRatePerSec: adConfig?.defenseRatePerSec ?? 1,
               lastCheckOk: state === 'up',
-              now: new Date(),
+              now,
               downtimePenaltyPerMin: adConfig?.downtimePenaltyPerMin,
             });
-            // FR-A13 (Finding 11/코드 리뷰 M4): 레이트 조이너 공평성 — 팀의
-            // 서비스 수로 나눈 정규화 인자(순수 엔진 함수 normalizeServiceCount
-            // = 1/max(1,count))를 틱 점수에 곱한다.
-            const [{ count: teamServiceCount }] = await db
-              .select({ count: sql<number>`COUNT(*)::int` })
-              .from(services)
-              .where(
-                and(
-                  eq(services.eventId, event.id),
-                  eq(services.teamId, service.teamId),
-                ),
-              );
-            const factor = normalizeServiceCount(teamServiceCount);
-            const scaledDrafts = tickDrafts.map((d) => ({
+            const factor = normalizeServiceCount(countByTeam.get(service.teamId) ?? 0);
+            return tickDrafts.map((d) => ({
               ...d,
               pointsDelta: Math.floor(d.pointsDelta * factor),
             }));
-            const persisted = await ledger.append(scaledDrafts);
-            for (const se of persisted) {
-              await leaderboard.applyScoringEvent(event.id, {
-                teamId: se.teamId,
-                type: se.type,
-                pointsDelta: se.pointsDelta,
-                id: se.id,
-              });
-            }
+          });
+          // 원장 append는 배칭 호출 1회 (LedgerStore.append가 키당 행 1회 보장)
+          const persisted = await ledger.append(scaledDrafts);
+          for (const se of persisted) {
+            await leaderboard.applyScoringEvent(event.id, {
+              teamId: se.teamId,
+              type: se.type,
+              pointsDelta: se.pointsDelta,
+              id: se.id,
+            });
           }
-          // 발행은 콜백당 1회 배칭 (submissions.ts와 동일 패턴, NFR-1)
+          // 발행은 콜백당 1회 배칭 (submissions.ts와 동일 패턴, NFR-1) —
+          // batchPerTick으로 인스턴스당 발행 → 틱당 발행 1회로 수렴한다.
           const lb = await leaderboard.getLeaderboard(event.slug);
           await publisher.publishLeaderboard(event.slug, lb.entries);
         },
       });
       adWorkers.set(eventId, worker);
     }
-    if (event.modes.includes('koth') && !kothTimers.has(eventId)) {
+    // 재진입 가드 (M-1/H2): kothTimers는 에폭 정렬 콜백(최대 60초 후)에서
+    // 채워지므로 가드로 부적합 — kothAlignTimers는 이 블록의 동기 경로에서
+    // 설정된다. 동시 호출(부트스트랩 vs PATCH, 겹치는 PATCH)에도 워커가
+    // 1회만 등록된다.
+    if (event.modes.includes('koth') && !kothAlignTimers.has(eventId)) {
       // M3 — 60초 틱: 홀딩 점수 누적(FR-K2) + 캡처 토큰 만료 평가(FR-K3/K7)
       // + AFK 홀더 자동 해제(FR-K8, Finding 8). 원장→리더보드→발행은 accrue
       // 내부에서 처리된다 (멱등 키로 dedup).
+      // H4 (code-quality): 홀딩+토큰 평가/영속/발행을 accrueKothTick 단일
+      // 패스로 합친다 (기존 3호출은 틱당 발행 2회). 자동 해제는 고유한
+      // 부수효과(상태 갱신/감사/피드)가 있어 같은 틱에서 별도로 호출한다
+      // (hills.ts 헤더 문서화).
       const kothTick = (): void => {
-        void accrueKothHoldPoints(deps, eventId).catch((err) => {
-          app.log.error({ err }, 'koth hold accrual failed');
-        });
-        void accrueKothCaptureTokens(deps, eventId).catch((err) => {
-          app.log.error({ err }, 'koth capture token accrual failed');
+        void accrueKothTick(deps, eventId).catch((err) => {
+          app.log.error({ err }, 'koth tick accrual failed');
         });
         void autoReleaseKothHills(deps, eventId).catch((err) => {
           app.log.error({ err }, 'koth auto-release failed');
@@ -568,13 +673,18 @@ export async function start(): Promise<{
             now,
           ),
         now: () => new Date(),
-        onError: (err, ctx) =>
-          app.log.error({ err, ...ctx }, 'phase scheduler transition failed'),
+        // 관측성 H-1: 전이 실패를 구조화 로그 + 메트릭 카운터로 보고
+        onError: (err, ctx) => {
+          workerErrorsTotal.inc({ worker: 'phase-scheduler' });
+          app.log.error({ err, ...ctx }, 'phase scheduler transition failed');
+        },
       });
       phaseScheduler.start(eventId, { sweepIntervalSec: 60 });
       phaseSchedulers.set(eventId, phaseScheduler);
     }
-    if (event.modes.includes('cyber_range') && !rangeUptimeTimers.has(eventId)) {
+    // 재진입 가드 (M-1/H2): rangeUptimeTimers는 에폭 정렬 콜백에서 채워지므로
+    // koth와 동일하게 동기 설정되는 rangeUptimeAlignTimers로 가드한다.
+    if (event.modes.includes('cyber_range') && !rangeUptimeAlignTimers.has(eventId)) {
       // M5 — 60초 에폭 정렬 틱: 직전 완료 1시간 창의 업타임 보너스 accrual
       // (accrueRangeUptimeBonus — 엔진 멱등 키 `range-up:{teamId}:{windowStart}`,
       // 팀당 시간당 1회). 헬시 판정 v1 근사는 함수 문서화 참조.
@@ -622,6 +732,11 @@ export async function start(): Promise<{
     }
   };
 
+  // 스케일아웃 준비 게이트 (성능/부하 리뷰): /readyz가 부트스트랩 완료
+  // (활성 이벤트 리더보드 복원 + 모드 워커 등록)를 반영한다. listen 직전
+  // 설정되지만, 미래의 비동기 부트스트랩 경로에서도 게이트가 유지되게 플래그로 둔다.
+  let bootstrapComplete = false;
+
   const deps: AppDeps = {
     db,
     redis,
@@ -635,9 +750,37 @@ export async function start(): Promise<{
     // 조회 — DockerProvider는 snapshotInstance 미구현 시 메타데이터 폴백)
     provider: instanceProvider,
     onEventWentLive: ensureDurable,
+    readinessChecks: [
+      {
+        // 마이그레이션 적용 확인 — 코어 도메인 테이블 존재 (마이그레이션
+        // 미적용 레플리카가 트래픽받는 것을 차단)
+        name: 'migrations',
+        check: async () => {
+          const rows = (await db.execute(
+            sql`SELECT COUNT(*)::int AS cnt FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('events', 'scoring_events', 'instances')`,
+          )) as unknown as Array<{ cnt: number }>;
+          return Number(rows[0]?.cnt ?? 0) === 3;
+        },
+      },
+      {
+        // 활성 이벤트 리더보드 복원 + 모드 워커 등록 완료
+        name: 'bootstrap',
+        check: async () => bootstrapComplete,
+      },
+    ],
   };
 
   const app = buildApp(deps, options);
+
+  // 복원력 H-1: db 풀 오류 리스너를 구조화 로거로 승격 (buildApp 이후 연결)
+  dbLog.log = (obj, msg) => app.log.error(obj, msg);
+
+  // Redis 연결 오류는 프로세스를 죽이지 않는다 (NFR-7) — ioredis는 'error'
+  // 이벤트가 리스너 없이 발생하면 unhandled EventEmitter 오류로 throw한다.
+  // 연결은 비동기이므로 buildApp 직후 리스너 부착이면 이벤트를 놓치지 않는다.
+  redis.on('error', (err) => {
+    app.log.error({ err }, 'redis connection error');
+  });
 
   // 이미 live/scoring인 이벤트에 대해 내구성 확보 + 모드 워커 시작
   const activeEvents = await db
@@ -647,13 +790,40 @@ export async function start(): Promise<{
   for (const ev of activeEvents) {
     await ensureDurable(ev.id);
   }
+  // /readyz bootstrap 게이트 열기 (복원 + 워커 등록 완료)
+  bootstrapComplete = true;
 
-  // WebSocket 제출 — HTTP 라우트와 동일한 채점 코어를 공유한다
+  // WebSocket 제출 — HTTP 라우트와 동일한 채점 코어를 공유한다.
+  // 관측성 M-1: 실패 상세는 서버 로그로 (클라이언트는 일반 메시지 수신).
   await registerWs(app, {
     redis,
     leaderboard,
     authSecret: options.sessionSecret,
-    onSubmit: createWsSubmitHandler(deps, options),
+    onSubmit: createWsSubmitHandler(deps, options, (err, ctx) =>
+      app.log.error({ err, ...ctx }, 'ws submit failed'),
+    ),
+    // 보안 M-3: WS 역할은 토큰의 role 클레임 대신 DB 사용자 행에서 재확인 —
+    // 역할 변경(admin→player 등)이 토큰 만료(TOKEN_TTL)를 기다리지 않고
+    // 다음 WS 연결부터 admin 채널 게이팅에 반영된다.
+    loadUserRole: async (userId) => {
+      const rows = await db
+        .select({ role: users.role })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      return rows[0]?.role ?? null;
+    },
+    // 보안 M2: 레이트 리밋 신원을 팀 단위로 해결 — REST의
+    // `rl:{event.id}:{team.id}:submits`와 같은 quota 버킷을 공유한다.
+    // 팀 없으면 null → ws.ts가 auth.teamId/userId로 폴백 (기존 동작).
+    resolveRateLimitIdentity: async (userId, eventSlug) => {
+      const ev = await db.query.events.findFirst({
+        where: eq(events.slug, eventSlug),
+      });
+      if (!ev) return null;
+      const userTeams = await findUserTeamsInEvent(db, userId, ev.id);
+      return userTeams[0]?.team.id ?? null;
+    },
   });
 
   await app.listen({ port: config.PORT, host: config.HOST });

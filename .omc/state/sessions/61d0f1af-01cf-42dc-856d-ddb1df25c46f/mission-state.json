@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T14:33:13.483Z",
+  "updatedAt": "2026-12-10T17:06:50.045Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,15 +125,15 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T14:33:13.483Z",
+      "updatedAt": "2026-12-10T17:06:50.045Z",
       "status": "done",
-      "workerCount": 37,
+      "workerCount": 59,
       "taskCounts": {
-        "total": 37,
+        "total": 59,
         "pending": 0,
         "blocked": 0,
         "inProgress": 0,
-        "completed": 37,
+        "completed": 59,
         "failed": 0
       },
       "agents": [
@@ -145,7 +145,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T14:33:13.483Z"
+          "updatedAt": "2026-12-10T16:56:12.585Z"
         },
         {
           "name": "stream-b-scoring:astream",
@@ -475,7 +475,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T14:24:06.280Z"
+          "updatedAt": "2026-12-10T17:06:50.045Z"
         },
         {
           "name": "server-ops-backend:aserver",
@@ -485,7 +485,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T14:31:52.452Z"
+          "updatedAt": "2026-12-10T15:55:48.903Z"
         },
         {
           "name": "admin-ui:aadmin-",
@@ -506,48 +506,260 @@
           "latestUpdate": "completed",
           "completedSummary": null,
           "updatedAt": "2026-12-10T14:18:33.732Z"
+        },
+        {
+          "name": "review-engines:areview",
+          "role": "review-engines",
+          "ownership": "areview-engines-88cf7c77360e29ea",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:47:25.924Z"
+        },
+        {
+          "name": "review-ledger-realtime:areview",
+          "role": "review-ledger-realtime",
+          "ownership": "areview-ledger-realtime-bee405c93d2fb05a",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:50:49.990Z"
+        },
+        {
+          "name": "review-api:areview",
+          "role": "review-api",
+          "ownership": "areview-api-121ee9cbfccf48ab",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:52:50.527Z"
+        },
+        {
+          "name": "review-infra:areview",
+          "role": "review-infra",
+          "ownership": "areview-infra-bbec7028d4ad1782",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:35:40.203Z"
+        },
+        {
+          "name": "review-frontend:areview",
+          "role": "review-frontend",
+          "ownership": "areview-frontend-ea0c538b62b05475",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:47:17.993Z"
+        },
+        {
+          "name": "review-testing:areview",
+          "role": "review-testing",
+          "ownership": "areview-testing-87e495db0dcdec82",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:49:42.004Z"
+        },
+        {
+          "name": "review-devops:areview",
+          "role": "review-devops",
+          "ownership": "areview-devops-7d6c4267e7c2ca3a",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T15:56:25.362Z"
+        },
+        {
+          "name": "review-docs-product:areview",
+          "role": "review-docs-product",
+          "ownership": "areview-docs-product-3dd37b6526a26402",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:13:23.763Z"
+        },
+        {
+          "name": "review-security:areview",
+          "role": "review-security",
+          "ownership": "areview-security-a652442b670ee7a3",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:06:18.484Z"
+        },
+        {
+          "name": "review-performance:areview",
+          "role": "review-performance",
+          "ownership": "areview-performance-7e799ec1ba2c9c70",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T15:55:41.874Z"
+        },
+        {
+          "name": "review-scoring-b:areview",
+          "role": "review-scoring-b",
+          "ownership": "areview-scoring-b-652b0044722dc230",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:06:26.978Z"
+        },
+        {
+          "name": "review-api-authz-b:areview",
+          "role": "review-api-authz-b",
+          "ownership": "areview-api-authz-b-b1f48723433bf23d",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:02:27.351Z"
+        },
+        {
+          "name": "review-frontend-state-b:areview",
+          "role": "review-frontend-state-b",
+          "ownership": "areview-frontend-state-b-e0af73dca697af67",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:05:26.053Z"
+        },
+        {
+          "name": "review-infra-resilience-b:areview",
+          "role": "review-infra-resilience-b",
+          "ownership": "areview-infra-resilience-b-8263d800d7eb7f91",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:02:20.534Z"
+        },
+        {
+          "name": "review-data-integrity-b:areview",
+          "role": "review-data-integrity-b",
+          "ownership": "areview-data-integrity-b-8c611a30f7c8e58f",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:03:24.528Z"
+        },
+        {
+          "name": "review-contracts:areview",
+          "role": "review-contracts",
+          "ownership": "areview-contracts-fbf3c247c3e98821",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:06:16.008Z"
+        },
+        {
+          "name": "review-concurrency:areview",
+          "role": "review-concurrency",
+          "ownership": "areview-concurrency-cd8643a51ff94e64",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:05:41.151Z"
+        },
+        {
+          "name": "review-a11y:areview",
+          "role": "review-a11y",
+          "ownership": "areview-a11y-88642a115afa4cec",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:01:35.470Z"
+        },
+        {
+          "name": "review-code-quality:areview",
+          "role": "review-code-quality",
+          "ownership": "areview-code-quality-a50805575327a5f5",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:06:52.024Z"
+        },
+        {
+          "name": "review-requirements-traceability:areview",
+          "role": "review-requirements-traceability",
+          "ownership": "areview-requirements-traceability-a933df388497bdd0",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:05:24.280Z"
+        },
+        {
+          "name": "review-observability:areview",
+          "role": "review-observability",
+          "ownership": "areview-observability-d68d12008c382d41",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:03:35.581Z"
+        },
+        {
+          "name": "review-perf-loadtest:areview",
+          "role": "review-perf-loadtest",
+          "ownership": "areview-perf-loadtest-631754e00f1b0cd4",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-10T16:05:10.168Z"
         }
       ],
       "timeline": [
         {
-          "id": "session-stop:a295550b8dec07a9e:2026-12-10T14:27:16.510Z",
-          "at": "2026-12-10T14:27:16.510Z",
+          "id": "session-stop:areview-api-121ee9cbfccf48ab:2026-12-10T16:52:50.527Z",
+          "at": "2026-12-10T16:52:50.527Z",
+          "kind": "completion",
+          "agent": "review-api:areview",
+          "detail": "completed",
+          "sourceKey": "session-stop:areview-api-121ee9cbfccf48ab"
+        },
+        {
+          "id": "session-stop:adb4980a921b80c32:2026-12-10T16:56:12.585Z",
+          "at": "2026-12-10T16:56:12.585Z",
           "kind": "completion",
           "agent": "stream-a-server-core:astream",
           "detail": "completed",
-          "sourceKey": "session-stop:a295550b8dec07a9e"
+          "sourceKey": "session-stop:adb4980a921b80c32"
         },
         {
-          "id": "session-stop:aadmin-ui-87a9dfde5b728e2a:2026-12-10T14:28:30.619Z",
-          "at": "2026-12-10T14:28:30.619Z",
-          "kind": "completion",
-          "agent": "admin-ui:aadmin-",
-          "detail": "Marked as stale during unmatched stop reconciliation - exceeded timeout",
-          "sourceKey": "session-stop:aadmin-ui-87a9dfde5b728e2a"
-        },
-        {
-          "id": "session-start:aserver-ops-backend-ae10f99ac336dd83:2026-12-10T14:28:39.578Z",
-          "at": "2026-12-10T14:28:39.578Z",
+          "id": "session-start:adeploy-scale-09b1829d7ded4d9f:2026-12-10T17:06:24.278Z",
+          "at": "2026-12-10T17:06:24.278Z",
           "kind": "update",
-          "agent": "server-ops-backend:aserver",
-          "detail": "started server-ops-backend:aserver",
-          "sourceKey": "session-start:aserver-ops-backend-ae10f99ac336dd83"
+          "agent": "deploy-scale:adeploy",
+          "detail": "started deploy-scale:adeploy",
+          "sourceKey": "session-start:adeploy-scale-09b1829d7ded4d9f"
         },
         {
-          "id": "session-stop:aserver-ops-backend-ae10f99ac336dd83:2026-12-10T14:31:52.452Z",
-          "at": "2026-12-10T14:31:52.452Z",
+          "id": "session-stop:adeploy-scale-09b1829d7ded4d9f:2026-12-10T17:06:50.045Z",
+          "at": "2026-12-10T17:06:50.045Z",
           "kind": "completion",
-          "agent": "server-ops-backend:aserver",
+          "agent": "deploy-scale:adeploy",
           "detail": "completed",
-          "sourceKey": "session-stop:aserver-ops-backend-ae10f99ac336dd83"
-        },
-        {
-          "id": "session-stop:ac0e597c7401219b1:2026-12-10T14:33:13.483Z",
-          "at": "2026-12-10T14:33:13.483Z",
-          "kind": "completion",
-          "agent": "stream-a-server-core:astream",
-          "detail": "completed",
-          "sourceKey": "session-stop:ac0e597c7401219b1"
+          "sourceKey": "session-stop:adeploy-scale-09b1829d7ded4d9f"
         }
       ]
     }

@@ -14,6 +14,7 @@ import { EventImportPanel } from '../components/EventImportPanel';
 import { UserRoleManager } from '../components/UserRoleManager';
 import { StatsDashboard } from '../components/StatsDashboard';
 import { BulkChallengeImport } from '../components/BulkChallengeImport';
+import { eventStatusLabelKey } from '../components/eventStatus';
 
 const PRIORITIES = ['info', 'important', 'urgent'] as const;
 
@@ -146,18 +147,16 @@ export default function AdminPage() {
             >
               {statusOptions.map((status) => (
                 <option key={status} value={status}>
-                  {t(
-                    `home.status${status.charAt(0).toUpperCase()}${status.slice(1)}`,
-                  )}
+                  {t(eventStatusLabelKey(status))}
                 </option>
               ))}
             </select>
           </div>
           {statusMessage && (
             <p
-              className="field-error"
-              role="status"
-              style={statusMessage.kind === 'ok' ? { color: 'var(--success)' } : undefined}
+              className={statusMessage.kind === 'ok' ? 'message-ok' : 'message-error'}
+              /* 오류는 assertive(alert), 성공은 polite(status) — TeamPanel 패턴 통일 */
+              role={statusMessage.kind === 'ok' ? 'status' : 'alert'}
             >
               {statusMessage.text}
             </p>
@@ -205,7 +204,10 @@ export default function AdminPage() {
               </select>
             </div>
             {announcementMessage && (
-              <p className="form-error" role="status" style={announcementMessage.kind === 'ok' ? { color: 'var(--success)' } : undefined}>
+              <p
+                className={announcementMessage.kind === 'ok' ? 'message-ok' : 'message-error'}
+                role={announcementMessage.kind === 'ok' ? 'status' : 'alert'}
+              >
                 {announcementMessage.text}
               </p>
             )}
@@ -260,16 +262,19 @@ export default function AdminPage() {
                 <p className="challenge-meta" style={{ margin: '0.4rem 0 0.6rem' }}>
                   <span>{challenge.category}</span>
                   <span className={`badge${challenge.status === 'published' ? ' badge-live' : ''}`}>
-                    {challenge.status}
+                    {/* NFR-5: 로케일 라벨 (admin.challengeStatusDraft/Published/Hidden/Archived) */}
+                    {t(
+                      `admin.challengeStatus${challenge.status.charAt(0).toUpperCase()}${challenge.status.slice(1)}`,
+                    )}
                   </span>
                 </p>
                 <button
                   type="button"
                   className="btn btn-small"
                   onClick={() => setEditing(challenge)}
-                  aria-label={`${t('admin.edit')} ${challenge.title}`}
+                  aria-label={`${t('common.edit')} ${challenge.title}`}
                 >
-                  {t('admin.edit')}
+                  {t('common.edit')}
                 </button>
               </li>
             ))}

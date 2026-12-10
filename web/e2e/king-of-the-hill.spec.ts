@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { promoteToOrganizer, registerViaUi } from './helpers';
 
 /**
  * FlagStorm M3 (King of the Hill) 브라우저 E2E — 헌장 §5 게이트 증거.
@@ -31,22 +32,6 @@ const EVENT_SLUG = `e2e-king-of-the-hill-${RUN}`;
 const HILL_NAME = 'Summit Hill';
 const TEAM_NAME = 'E2E Hill Team';
 const HILL_FLAG = 'FLAG{e2e_koth_hill}';
-
-/** 회원가입 (UI) — 로케일 English 고정 (어션 문구를 en 리소스로 단정) */
-async function registerViaUi(
-  page: Page,
-  displayName: string,
-  email: string,
-): Promise<void> {
-  await page.goto('/register');
-  await page.getByLabel('Display name').fill(displayName);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.locator('#register-locale').selectOption('en');
-  await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('.auth-state')).toContainText(displayName);
-}
 
 /**
  * KoTH 콘텐츠 시드 — 문제(flag_submit 조건용) + 언덕 + 팀 생성 후 live 전이.
@@ -104,8 +89,9 @@ test('KoTH flow: event → hill capture (UI) → ownership + token', async ({
 }) => {
   const email = `e2e-koth-main-${RUN}@flagstorm.test`;
 
-  // ── 1. 회원가입 (UI) ──
-  await registerViaUi(page, 'E2E KOTH Player', email);
+  // ── 1. 회원가입 (UI) — 이벤트 생성 권한(F4: organizer/admin)을 위해 승격 ──
+  await registerViaUi(page, 'E2E KOTH Player', email, PASSWORD);
+  await promoteToOrganizer(email);
 
   // ── 2. 이벤트 생성 (UI 모달 — KoTH 모드만 선택) ──
   await page.getByRole('button', { name: /\+ Create event/ }).click();
@@ -173,7 +159,10 @@ test('KoTH 홀딩 점수: 시간 기반 누적 (60초 틱 — FR-K2)', async ({ 
   test.setTimeout(240_000);
 
   const slug = `e2e-koth-hold-${RUN}`;
-  await registerViaUi(page, 'E2E KOTH Hold', `e2e-koth-hold-${RUN}@flagstorm.test`);
+  // 이벤트/API 생성 권한(F4)을 위해 승격
+  const holdEmail = `e2e-koth-hold-${RUN}@flagstorm.test`;
+  await registerViaUi(page, 'E2E KOTH Hold', holdEmail, PASSWORD);
+  await promoteToOrganizer(holdEmail);
 
   // 이벤트 생성 (API — UI 이벤트 생성은 첫 테스트에서 커버)
   const eventRes = await page.request.post('/api/events', {

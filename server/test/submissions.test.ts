@@ -42,6 +42,8 @@ describe('제출 API', () => {
         | { type: 'manual' };
     }>;
     eventStatus?: 'draft' | 'published' | 'live';
+    /** FR-J10 — 힌트 환불 정책 (미지정 시 기본 'none') */
+    hintRefundPolicy?: 'none' | 'full';
   } = {}) {
     const user = await registerUser(ctx.app);
     await promoteToOrganizer(ctx.db, user.id);
@@ -52,6 +54,12 @@ describe('제출 API', () => {
     }
     if (options.firstBloodBonus !== undefined) {
       config.jeopardy = { firstBloodBonus: options.firstBloodBonus };
+    }
+    if (options.hintRefundPolicy !== undefined) {
+      config.jeopardy = {
+        ...((config.jeopardy as Record<string, unknown> | undefined) ?? {}),
+        hintRefundPolicy: options.hintRefundPolicy,
+      };
     }
     let eventId: string;
     if (options.eventStatus && options.eventStatus !== 'live') {
@@ -228,6 +236,110 @@ describe('제출 API', () => {
       .from(submissions)
       .where(eq(submissions.idempotencyKey, key));
     expect(rows).toHaveLength(1);
+  });
+
+  it('힌트 환불 (FR-J10) — hintRefundPolicy=full이면 정답 시 HINT_COST 합을 HINT_REFUND로 환불', async () => {
+    // 정책='full' — 힌트(cost 10) 구매 후 정답 제출 → 환불 이벤트
+    const full = await freshScenario({
+      hintRefundPolicy: 'full',
+      hints: [{ id: 'h1', text: 'Hint one', cost: 10 }],
+    });
+    const buy = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${full.slug}/challenges/main-chal/hints/h1/buy`,
+      headers: full.user.headers,
+      payload: {},
+    });
+    expect(buy.statusCode).toBe(201);
+
+    const solved = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${full.slug}/challenges/main-chal/submit`,
+      headers: full.user.headers,
+      payload: { idempotencyKey: `refund-${randomUUID()}`, payload: FLAG },
+    });
+    expect(solved.statusCode).toBe(200);
+    const solvedBody = solved.json() as SubmitFlagResponse;
+    expect(solvedBody.submission.result).toBe('correct');
+    const refund = solvedBody.scoringEvents.find(
+      (e: ScoringEvent) => e.type === 'HINT_REFUND',
+    );
+    expect(refund).toBeDefined();
+    expect(refund?.pointsDelta).toBe(10);
+    // pointsAwarded = FLAG_SOLVED(100) + HINT_REFUND(10)
+    expect(solvedBody.submission.pointsAwarded).toBe(110);
+    // 팀 총점 = HINT_COST(-10) + FLAG_SOLVED(+100) + HINT_REFUND(+10) = 100
+    expect(solvedBody.teamScoreAfter).toBe(100);
+
+    // 정책 미지정(기본 'none') — 환불 이벤트 없음 (비용만 차감)
+    const none = await freshScenario({
+      hints: [{ id: 'h1', text: 'Hint one', cost: 10 }],
+    });
+    const buyNone = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${none.slug}/challenges/main-chal/hints/h1/buy`,
+      headers: none.user.headers,
+      payload: {},
+    });
+    expect(buyNone.statusCode).toBe(201);
+    const solvedNone = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${none.slug}/challenges/main-chal/submit`,
+      headers: none.user.headers,
+      payload: { idempotencyKey: `norefund-${randomUUID()}`, payload: FLAG },
+    });
+    expect(solvedNone.statusCode).toBe(200);
+    const noneBody = solvedNone.json() as SubmitFlagResponse;
+    expect(
+      noneBody.scoringEvents.some((e: ScoringEvent) => e.type === 'HINT_REFUND'),
+    ).toBe(false);
+    // 팀 총점 = HINT_COST(-10) + FLAG_SOLVED(+100) = 90
+    expect(noneBody.teamScoreAfter).toBe(90);
+  });
+
+  it('멱등 재전송 채점 재개 (M-4) — pending 행은 재시도 시 채점된다 (크래시 복구)', async () => {
+    const { user, slug, eventId, challenge, team } = await freshScenario();
+    // 첫 요청이 INSERT 후 채점 완료를 전방에 종료된 시뮬레이션 —
+    // pending 상태 제출 행을 직접 삽입한다 (크래시 잔존 행).
+    await ctx.db.insert(submissions).values({
+      eventId,
+      teamId: team.id,
+      challengeId: challenge.id,
+      kind: 'flag',
+      payload: FLAG,
+      idempotencyKey: 'resume-key-1',
+      result: 'pending',
+      pointsAwarded: 0,
+      meta: {},
+    });
+
+    // 같은 멱등성 키 재시도 — 채점 재개 (정답 플래그 → correct + 채점 이벤트)
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/main-chal/submit`,
+      headers: user.headers,
+      payload: { idempotencyKey: 'resume-key-1', payload: FLAG },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as SubmitFlagResponse;
+    expect(body.submission.result).toBe('correct');
+    expect(body.scoringEvents.length).toBeGreaterThan(0);
+    expect(
+      body.scoringEvents.some((e: ScoringEvent) => e.type === 'FLAG_SOLVED'),
+    ).toBe(true);
+    expect(body.teamScoreAfter).toBeGreaterThanOrEqual(100);
+
+    // 재개 후 같은 키 재재전송 — 이미 채점 완료 (재채점 없음)
+    const again = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/main-chal/submit`,
+      headers: user.headers,
+      payload: { idempotencyKey: 'resume-key-1', payload: FLAG },
+    });
+    expect(again.statusCode).toBe(200);
+    const againBody = again.json() as SubmitFlagResponse;
+    expect(againBody.submission.id).toBe(body.submission.id);
+    expect(againBody.scoringEvents).toHaveLength(0);
   });
 
   it('레이트 리밋 초과 — 429 + Retry-After + 감사 로그', async () => {

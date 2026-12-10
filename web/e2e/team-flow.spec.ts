@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { promoteToOrganizer, registerViaUi } from './helpers';
 
 /**
  * FlagStorm M1 갭 픽스 E2E — 팀 생성/참가 UI (FR-CU3) + 문제 상태 필드.
@@ -30,25 +31,11 @@ const TEAM_NAME = 'E2E Team UI';
 const PUBLISHED_TITLE = 'Published via UI';
 const DRAFT_TITLE = 'Draft not shown';
 
-/** 회원가입 (UI) — 로케일 English 고정 (어션 문구를 en 리소스로 단정) */
-async function registerViaUi(
-  page: Page,
-  displayName: string,
-  email: string,
-): Promise<void> {
-  await page.goto('/register');
-  await page.getByLabel('Display name').fill(displayName);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.locator('#register-locale').selectOption('en');
-  await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('.auth-state')).toContainText(displayName);
-}
-
 test('team create/join UI + published challenge visibility', async ({ page, browser }) => {
-  // ── 1. 사용자 A 회원가입 (UI) ──
-  await registerViaUi(page, 'Teams A', `e2e-teams-a-${RUN}@flagstorm.test`);
+  // ── 1. 사용자 A 회원가입 (UI) — 이벤트/API 생성 권한(F4: organizer/admin) 위해 승격 ──
+  const emailA = `e2e-teams-a-${RUN}@flagstorm.test`;
+  await registerViaUi(page, 'Teams A', emailA, PASSWORD);
+  await promoteToOrganizer(emailA);
 
   // 시드: 이벤트 생성 + published 전이 (API — 이벤트 생성 UI 커버리지는
   // jeopardy-flow.spec.ts가 담당, 여기서는 팀/문제 UI에 집중)
@@ -70,7 +57,10 @@ test('team create/join UI + published challenge visibility', async ({ page, brow
   await createForm.getByRole('button', { name: 'Create team' }).click();
 
   // 성공 피드백 + 팀 카드 (조인 코드, 멤버 수, "내 팀" 배지)
-  await expect(page.getByRole('status')).toContainText(`Team "${TEAM_NAME}" created`);
+  // 텍스트 필터 — 페이지에 status 역할 영역이 여러 개여도 견고하다.
+  await expect(
+    page.getByRole('status').filter({ hasText: `Team "${TEAM_NAME}" created` }),
+  ).toBeVisible();
   const joinCodeEl = page.getByTestId(/^team-join-code-/).first();
   await expect(joinCodeEl).toBeVisible();
   const joinCode = (await joinCodeEl.textContent())?.trim() ?? '';
@@ -141,9 +131,9 @@ test('team create/join UI + published challenge visibility', async ({ page, brow
   await expect(joinForm).toBeVisible();
   await joinForm.getByLabel('Join code').fill(joinCode.toLowerCase());
   await joinForm.getByRole('button', { name: 'Join' }).click();
-  await expect(joinerPage.getByRole('status')).toContainText(
-    `Joined team "${TEAM_NAME}"`,
-  );
+  await expect(
+    joinerPage.getByRole('status').filter({ hasText: `Joined team "${TEAM_NAME}"` }),
+  ).toBeVisible();
   // 멤버 수 2 (생성자 captain + B member) + B 뷰에 "내 팀" 배지
   await expect(joinerPage.getByText('2 members')).toBeVisible();
   await expect(joinerPage.getByText('My team')).toBeVisible();

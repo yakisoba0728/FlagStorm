@@ -146,9 +146,13 @@ import {
 import type { AppDeps } from '../app.js';
 import { mapScoringEvent, mapService } from './mappers.js';
 import {
+  assertEventReadable,
   badRequest,
   findEventBySlug,
   findUserTeamsInEvent,
+  isSubmittableStatus,
+  persistAndPublishScoringEvents,
+  rateLimitHit,
 } from './helpers.js';
 import { requireAuth } from './auth.js';
 import {
@@ -156,6 +160,7 @@ import {
   evaluateOwnServiceFlag,
   type OwnServiceFlagPolicy,
 } from '../engines/attackdefense.js';
+import { hasReDoSRisk } from '../engines/jeopardy.js';
 import type { InstanceManager, InstanceSpec } from '../providers/index.js';
 
 // ─────────────────────────────────────────────
@@ -276,11 +281,6 @@ const attackSchema = z.object({
 // ─────────────────────────────────────────────
 // 헬퍼
 // ─────────────────────────────────────────────
-
-/** 제출/공격이 허용되는 이벤트 상태 (submissions.ts와 동일 규칙) */
-function isSubmittableStatus(status: string): boolean {
-  return status === 'live' || status === 'published';
-}
 
 /** 서비스 행 → 인스턴스 스펙 (FR-A7 지연 생성). bundle이 있으면 image/command 등 반영. */
 function buildAdInstanceSpec(
@@ -497,6 +497,8 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
       '/events/:slug/services',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
         const rows = await db
           .select({
             service: services,
@@ -522,6 +524,8 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
       '/events/:slug/services/:id',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const row = await findServiceByParam(event.id, req.params.id);
         if (!row) {
           throw app.httpErrors.notFound(`Service not found: ${req.params.id}`);
@@ -653,15 +657,14 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
         }).attackDefense;
 
         // 팀당 재시작 레이트 리밋 (M-2) — 재시작 스팸(방어 점수 그라인딩,
-        // H-2 시나리오) 완화. 서비스 소유 팀 기준, 초과 시 429 + 감사 기록.
+        // H-2 시나리오) 완화. 서비스 소유 팀 기준, 초과 시 429 + 감사 기록
+        // (H2 공통 헬퍼 rateLimitHit).
         const rlKey = `rl:${event.id}:${row.teamId}:restarts`;
-        const rlCount = await deps.redis.incr(rlKey);
-        if (rlCount === 1) await deps.redis.expire(rlKey, 60);
         const rlLimit =
           adConfig?.rateLimits?.restartsPerMinPerTeam ??
           DEFAULT_RESTARTS_PER_MIN_PER_TEAM;
-        if (rlCount > rlLimit) {
-          const ttl = await deps.redis.ttl(rlKey);
+        const rl = await rateLimitHit(deps.redis, rlKey, rlLimit);
+        if (!rl.allowed) {
           await db.insert(auditLog).values({
             eventId: event.id,
             actor: { type: 'user', id: user.id, name: user.displayName },
@@ -669,11 +672,11 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
             after: {
               teamId: row.teamId,
               serviceId: row.id,
-              count: rlCount,
+              count: rl.count,
               limit: rlLimit,
             },
           });
-          reply.header('Retry-After', String(ttl > 0 ? ttl : 60));
+          reply.header('Retry-After', String(rl.retryAfterSec));
           throw app.httpErrors.tooManyRequests('Restart rate limit exceeded');
         }
 
@@ -840,19 +843,19 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
             attackWeight?: number;
             basePointsPerAttack?: number;
             attackEvidenceRegex?: string;
+            ownServiceFlagPolicy?: 'reject' | 'half_points';
             rateLimits?: { attacksPerMinPerTeam?: number };
           };
         }).attackDefense;
 
-        // b2. 팀당 레이트 리밋 (M-2 — submissions.ts Redis 패턴: INCR + EXPIRE 60s)
+        // b2. 팀당 레이트 리밋 (M-2 — H2 공통 헬퍼 rateLimitHit:
+        //     INCR + EXPIRE 60s, 초과 시 429 + Retry-After + 감사)
         const rlKey = `rl:${event.id}:${team.id}:attacks`;
-        const rlCount = await deps.redis.incr(rlKey);
-        if (rlCount === 1) await deps.redis.expire(rlKey, 60);
         const rlLimit =
           adConfig?.rateLimits?.attacksPerMinPerTeam ??
           DEFAULT_ATTACKS_PER_MIN_PER_TEAM;
-        if (rlCount > rlLimit) {
-          const ttl = await deps.redis.ttl(rlKey);
+        const rl = await rateLimitHit(deps.redis, rlKey, rlLimit);
+        if (!rl.allowed) {
           await db.insert(auditLog).values({
             eventId: event.id,
             actor: { type: 'user', id: user.id, name: user.displayName },
@@ -860,26 +863,26 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
             after: {
               teamId: team.id,
               serviceId: row.id,
-              count: rlCount,
+              count: rl.count,
               limit: rlLimit,
             },
           });
-          reply.header('Retry-After', String(ttl > 0 ? ttl : 60));
+          reply.header('Retry-After', String(rl.retryAfterSec));
           throw app.httpErrors.tooManyRequests('Attack rate limit exceeded');
         }
 
         // c. 공격 기본 배점 — 이벤트 설정에서 파생 (요청 값 아님, H-1).
-        //    자사 서비스 공격은 FR-A11 정책으로 조정 (기본 half_points).
+        //    자사 서비스 공격은 FR-A11 정책으로 조정 — 이벤트 설정
+        //    ownServiceFlagPolicy (미지정 시 기본 'half_points', A11).
         let basePoints =
           adConfig?.basePointsPerAttack !== undefined &&
           adConfig.basePointsPerAttack > 0
             ? adConfig.basePointsPerAttack
             : DEFAULT_ATTACK_BASE_POINTS;
         if (row.teamId === team.id) {
-          const own = evaluateOwnServiceFlag(
-            DEFAULT_OWN_SERVICE_FLAG_POLICY,
-            basePoints,
-          );
+          const ownPolicy: OwnServiceFlagPolicy =
+            adConfig?.ownServiceFlagPolicy ?? DEFAULT_OWN_SERVICE_FLAG_POLICY;
+          const own = evaluateOwnServiceFlag(ownPolicy, basePoints);
           if (!own.allowed) {
             throw app.httpErrors.forbidden(
               'Attacking your own service is not allowed by policy',
@@ -911,6 +914,25 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
             });
             throw app.httpErrors.unprocessableEntity(
               'Attack evidence validation failed: event attackEvidenceRegex is not a valid regular expression',
+            );
+          }
+          // security M-2 — 실행 시점 ReDoS fail-closed: 설정 시점 refine
+          // (events.ts) 이전의 레거시 설정이라도 catastrophic backtracking
+          // 위험 패턴은 synchronous test가 이벤트 루프를 블로킹할 수 있다.
+          // 판정 휴리스틱은 엔진(engines/jeopardy.ts)과 단일 진실.
+          if (hasReDoSRisk(adConfig.attackEvidenceRegex)) {
+            await db.insert(auditLog).values({
+              eventId: event.id,
+              actor: { type: 'user', id: user.id, name: user.displayName },
+              action: 'attack.evidence_regex_redos',
+              after: {
+                serviceId: row.id,
+                teamId: team.id,
+                attackEvidenceRegex: adConfig.attackEvidenceRegex,
+              },
+            });
+            throw app.httpErrors.unprocessableEntity(
+              'Attack evidence validation failed: event attackEvidenceRegex has catastrophic backtracking risk (e.g. nested quantifiers like (a+)+)',
             );
           }
           if (!evidenceRe.test(body.payload)) {
@@ -965,21 +987,16 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
           subject: { ...d.subject, payload: body.payload },
         }));
 
-        // f. 원장 append (멱등 — 충돌 시 기존 행 반환)
-        const persisted = await deps.ledger.append(drafts);
+        // f+g. 원장 append (멱등 — 충돌 시 기존 행 반환) + 리더보드 반영/발행
+        //      (H1 공통 헬퍼 — 배칭 1회, NFR-1)
+        const persisted = await persistAndPublishScoringEvents(
+          deps,
+          event.id,
+          event.slug,
+          drafts,
+        );
 
-        // g. 리더보드 반영 + 발행 (배칭 — 제출당 1회, NFR-1)
-        for (const se of persisted) {
-          await deps.leaderboard.applyScoringEvent(event.id, {
-            teamId: se.teamId,
-            type: se.type,
-            pointsDelta: se.pointsDelta,
-            id: se.id,
-          });
-        }
-        const lb = await deps.leaderboard.getLeaderboard(event.slug);
-        await deps.publisher.publishLeaderboard(event.slug, lb.entries);
-
+        // 피드 발행 (공격 — 리더보드는 위 헬퍼에서 배칭 발행됨)
         const pointsAwarded = persisted
           .filter((se) => se.type === 'AD_ATTACK_POINT' && se.pointsDelta > 0)
           .reduce((sum, se) => sum + se.pointsDelta, 0);

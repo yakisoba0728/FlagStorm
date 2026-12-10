@@ -68,6 +68,15 @@ export interface HealthProbeResult {
   body?: string;
   /** tcp: 연결 성공 여부 */
   tcpConnected?: boolean;
+  /**
+   * 프로브를 실행할 수 없었음을 의미한다 (H-3) — 예: 프로바이더 데몬 호출
+   * 예외(인스펙트 실패, 데몬 다운). `ok:false`는 "프로브가 서비스 상태를
+   * 평가해 내린 결론(unhealthy)"이고, `unavailable:true`는 "평가 자체가
+   * 불가능"이다. 워커는 unavailable인 결과를 이력/채점/규칙 트리거에서
+   * 제외해야 한다 — 데몬 장애가 팀 실수로 채점되는 것을 막는다 (fail-open을
+   * 채점 경로로 새지 않게 한다).
+   */
+  unavailable?: boolean;
 }
 
 /**

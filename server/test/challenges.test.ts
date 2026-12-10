@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Challenge } from '@flagstorm/shared';
+import { isChallengeUnlocked } from '../src/api/challenges.js';
 import {
   buildTestApp,
   createLiveEvent,
@@ -169,6 +170,51 @@ describe('문제 API', () => {
       type: 'regex',
       pattern: '^flag\\{.+\\}$',
     });
+  });
+
+  it('플래그 검증 — 잘못된 정규식 패턴은 설정 시점 400 (컴파일 검증)', async () => {
+    const { slug, headers } = await freshEvent('chalre');
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges`,
+      headers,
+      payload: {
+        slug: 'flag-bad-regex',
+        title: 'Bad Regex',
+        description: 'D',
+        category: 'misc',
+        points: 100,
+        // 닫히지 않은 그룹 — 유효하지 않은 정규식
+        config: { flag: { type: 'regex', pattern: '^(flag\\{.+' } },
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toMatch(/pattern/i);
+  });
+
+  it('슬러그 중복 — 같은 이벤트 내 중복 슬러그는 409', async () => {
+    const { slug, headers } = await freshEvent('chaldup');
+    const base = {
+      title: 'Dup',
+      description: 'D',
+      category: 'misc',
+      points: 100,
+    };
+    const first = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges`,
+      headers,
+      payload: { ...base, slug: 'same-slug' },
+    });
+    expect(first.statusCode).toBe(201);
+
+    const second = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges`,
+      headers,
+      payload: { ...base, slug: 'same-slug' },
+    });
+    expect(second.statusCode).toBe(409);
   });
 
   it('생성 검증 — points > 0, 슬러그 정규식', async () => {
@@ -571,5 +617,226 @@ describe('문제 API', () => {
       },
     });
     expect(res.statusCode).toBe(403);
+  });
+
+  // ── FR-J6 공개 게이트 (challenge-creator-guide §5 목표 동작) ──
+
+  it('FR-J6 게이트 판정 (단위) — unlock 4종 + 잘못된 params fail-open', () => {
+    const base = {
+      now: new Date('2026-06-01T00:00:00Z'),
+      solvedChallengeIds: new Set(['c1', 'c2']),
+      solvedCountByCategory: new Map([
+        ['web', 2],
+        ['pwn', 1],
+      ]),
+      previousChallengeId: 'c0',
+    };
+    // immediate / 미지정 → 항상 공개
+    expect(isChallengeUnlocked({ type: 'immediate' }, base)).toBe(true);
+    expect(isChallengeUnlocked(undefined, base)).toBe(true);
+    // time: 미래 시각 → 미공개, 과거 시각 → 공개
+    expect(
+      isChallengeUnlocked(
+        { type: 'time', params: { at: '2027-01-01T00:00:00Z' } },
+        base,
+      ),
+    ).toBe(false);
+    expect(
+      isChallengeUnlocked(
+        { type: 'time', params: { at: '2026-01-01T00:00:00Z' } },
+        base,
+      ),
+    ).toBe(true);
+    // time: 잘못된 params(비문자열 at) → fail-open (immediate 취급)
+    expect(isChallengeUnlocked({ type: 'time', params: { at: 123 } }, base)).toBe(
+      true,
+    );
+    // category: 요구 수 충족/미달/기본값(requiresSolved=1)/categoryId 누락 fail-open
+    expect(
+      isChallengeUnlocked(
+        { type: 'category', params: { categoryId: 'web', requiresSolved: 2 } },
+        base,
+      ),
+    ).toBe(true);
+    expect(
+      isChallengeUnlocked(
+        { type: 'category', params: { categoryId: 'web', requiresSolved: 3 } },
+        base,
+      ),
+    ).toBe(false);
+    expect(
+      isChallengeUnlocked({ type: 'category', params: { categoryId: 'pwn' } }, base),
+    ).toBe(true); // 기본 요구 1, pwn은 1개 풀림
+    expect(
+      isChallengeUnlocked({ type: 'category', params: { categoryId: 'forensics' } }, base),
+    ).toBe(false); // 0개 풀림
+    expect(isChallengeUnlocked({ type: 'category' }, base)).toBe(true);
+    // sequential: 선행 문제 풀림 → 공개, 미풀림 → 미공개, 첫 문제(null) → 공개
+    expect(
+      isChallengeUnlocked({ type: 'sequential' }, { ...base, previousChallengeId: 'c1' }),
+    ).toBe(true);
+    expect(
+      isChallengeUnlocked({ type: 'sequential' }, { ...base, previousChallengeId: 'c9' }),
+    ).toBe(false);
+    expect(
+      isChallengeUnlocked({ type: 'sequential' }, { ...base, previousChallengeId: null }),
+    ).toBe(true);
+  });
+
+  it('FR-J6 통합 — 비라이터 목록 게이트 필터링 + 상세 404 + 제출 차단 + 선행 풀이 해제', async () => {
+    const { slug, headers } = await freshEvent('j6');
+    const now = new Date();
+    const past = new Date(now.getTime() - 3600_000).toISOString();
+    const future = new Date(now.getTime() + 3600_000).toISOString();
+    const mk = (payload: Record<string, unknown>) =>
+      ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/challenges`,
+        headers,
+        payload: {
+          title: 'T',
+          description: 'D',
+          category: 'misc',
+          points: 100,
+          // 비라이터 목록은 published만 노출 — 게이트 테스트는 published로 생성
+          status: 'published',
+          ...payload,
+        },
+      });
+    // 게이트 4종 + 선행 문제 시퀀스 (sortOrder 순서대로 생성)
+    expect(
+      (await mk({ slug: 'j6-immediate', sortOrder: 1 })).statusCode,
+    ).toBe(201);
+    expect(
+      (
+        await mk({
+          slug: 'j6-time-future',
+          sortOrder: 2,
+          config: { unlock: { type: 'time', params: { at: future } } },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect(
+      (
+        await mk({
+          slug: 'j6-time-past',
+          sortOrder: 3,
+          config: { unlock: { type: 'time', params: { at: past } } },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect(
+      (
+        await mk({
+          slug: 'j6-cat',
+          sortOrder: 4,
+          config: {
+            unlock: {
+              type: 'category',
+              params: { categoryId: 'misc', requiresSolved: 1 },
+            },
+          },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect(
+      (await mk({ slug: 'j6-seq-1', sortOrder: 5 })).statusCode,
+    ).toBe(201);
+    expect(
+      (
+        await mk({
+          slug: 'j6-seq-2',
+          sortOrder: 6,
+          config: { unlock: { type: 'sequential' } },
+        })
+      ).statusCode,
+    ).toBe(201);
+
+    // 참가자(비라이터) — 팀 생성 (게이트 평가의 팀 스코프)
+    const player = await registerUser(ctx.app);
+    const team = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/teams`,
+      headers: player.headers,
+      payload: { name: 'J6 Team' },
+    });
+    expect(team.statusCode).toBe(201);
+
+    // 비라이터 목록 — 미해제 게이트 문제(time-future/cat/seq-2) 필터링
+    const list = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/challenges`,
+      headers: player.headers,
+    });
+    expect(list.statusCode).toBe(200);
+    let slugs = (list.json() as { challenges: Challenge[] }).challenges.map(
+      (c) => c.slug,
+    );
+    expect(slugs).toContain('j6-immediate');
+    expect(slugs).toContain('j6-time-past');
+    expect(slugs).toContain('j6-seq-1');
+    expect(slugs).not.toContain('j6-time-future');
+    expect(slugs).not.toContain('j6-cat');
+    expect(slugs).not.toContain('j6-seq-2');
+
+    // 상세 — 미해제 게이트 문제는 비라이터에게 404
+    const lockedDetail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/challenges/j6-cat`,
+      headers: player.headers,
+    });
+    expect(lockedDetail.statusCode).toBe(404);
+
+    // 제출 차단 — 게이트 미통과 문제 제출 409 (seq-2: 선행 미풀이)
+    const blockedSubmit = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/j6-seq-2/submit`,
+      headers: player.headers,
+      payload: {
+        idempotencyKey: `j6-${randomUUID()}`,
+        payload: 'FLAGSTORM{x}',
+      },
+    });
+    expect(blockedSubmit.statusCode).toBe(409);
+
+    // 선행 문제 풀이 — 기본 static 플래그 'FLAGSTORM{changeme}' 정답 제출
+    const solve = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/challenges/j6-seq-1/submit`,
+      headers: player.headers,
+      payload: {
+        idempotencyKey: `j6-${randomUUID()}`,
+        payload: 'FLAGSTORM{changeme}',
+      },
+    });
+    expect(solve.statusCode).toBe(200);
+    expect(
+      (solve.json() as { submission: { result: string } }).submission.result,
+    ).toBe('correct');
+
+    // 해제 확인 — sequential(선행 풀림) + category('misc' 1개 풀림) 모두 노출
+    const list2 = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/challenges`,
+      headers: player.headers,
+    });
+    slugs = (list2.json() as { challenges: Challenge[] }).challenges.map(
+      (c) => c.slug,
+    );
+    expect(slugs).toContain('j6-seq-2');
+    expect(slugs).toContain('j6-cat');
+    // time-future은 여전히 미해제 (미래 시각)
+    expect(slugs).not.toContain('j6-time-future');
+
+    // 라이터(생성자) — 게이트와 무관하게 전체 6개 노출 (편집 관점)
+    const writerList = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}/challenges`,
+      headers,
+    });
+    const writerSlugs = (writerList.json() as { challenges: Challenge[] }).challenges.map(
+      (c) => c.slug,
+    );
+    expect(writerSlugs).toHaveLength(6);
   });
 });

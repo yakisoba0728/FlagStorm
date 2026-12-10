@@ -54,8 +54,13 @@ export const DEFAULT_CYBER_RANGE_CONFIG: CyberRangeConfig = {
 /**
  * 이벤트 설정에서 cyberRange 섹션을 추출해 기본값과 병합한다.
  * 공유 EventConfig에 cyberRange가 아직 없으므로 unknown 입력을 받는다
- * (호출자는 event.config를 그대로 전달). 프로토타입 오염 키는 무시된다
- * (deepMergeConfig의 DANGEROUS_KEYS 가드).
+ * (호출자는 event.config를 그대로 전달).
+ *
+ * 프로토타입 오염: 입력은 이벤트 config JSONB(DB 직격)라 `__proto__` 키를
+ * 가질 수 있다. 객체 스프레드는 `__proto__`를 프로토타입 setter가 아닌
+ * 일반 own 데이터 프로퍼티로 복사(CreateDataProperty 시맨틱)하므로
+ * 오염하지 않는다. 구조적 클론(structuredClone)은 DEFAULT 상수의 중첩
+ * 객체를 공유하지 않도록 보호한다.
  */
 export function getCyberRangeConfig(eventConfig: unknown): CyberRangeConfig {
   const raw = (eventConfig as { cyberRange?: Partial<CyberRangeConfig> } | null)
@@ -264,10 +269,11 @@ export interface UptimeBonusInput {
 /**
  * 업틱 보너스 채점 이벤트 초안 (§3.1.4).
  *
- * 생성 규칙: 헬시 시간이 1분 이상일 때 RANGE_UPTIME_BONUS 1건.
+ * 생성 규칙: 계산된 보너스(delta)가 1점 이상일 때 RANGE_UPTIME_BONUS 1건.
  * - delta = floor(uptimeBonusPerHour × healthyMinutes / 60)
+ *   (예: 10/시간 요율이면 헬시 6분 이상이어야 1점 — 짧은 윈도우는 무음)
  * - 키 `range-up:{teamId}:{windowStartIso}` — 같은 윈도우 재플러시는 멱등.
- * - 헬시 시간 0 이하 / 비유한 값 / Invalid Date면 빈 배열.
+ * - 헬시 시간 0 이하 / 비유한 값 / Invalid Date / delta ≤ 0이면 빈 배열.
  */
 export function computeUptimeBonusEvents(
   input: UptimeBonusInput,

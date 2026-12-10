@@ -234,7 +234,7 @@ describe('운영자 도구 + 관측성', () => {
         entries: Array<{
           id: number;
           createdAt: string;
-          actor: { id: string };
+          actor: string;
           action: string;
           entityType: string;
           entityId: string | null;
@@ -248,7 +248,9 @@ describe('운영자 도구 + 관측성', () => {
       const entry = body.entries[0];
       expect(entry.id).toBeGreaterThan(0);
       expect(entry.createdAt).toMatch(/^\d{4}-/);
-      expect(entry.actor).toBeTruthy();
+      // actor는 문자열로 정규화된다 (보안 라운드3 픽스 — 프론트 ReactNode 렌더)
+      expect(typeof entry.actor).toBe('string');
+      expect(entry.actor).toBe('Test User');
       expect(entry.action).toBeTruthy();
       expect(entry.entityType).toBeTruthy();
       expect('entityId' in entry).toBe(true);
@@ -267,16 +269,21 @@ describe('운영자 도구 + 관측성', () => {
         expect(e.action).toContain('announcement');
       }
 
-      // actor 필터 (사용자 id)
+      // actor 필터 (사용자 id) — 이 이벤트의 모든 감사는 organizer가 쓴 것이므로
+      // 필터 결과 총점이 무필터 총점과 일치해야 한다
       const byActor = await ctx.app.inject({
         method: 'GET',
         url: `/api/events/${slug}/audit?actor=${userId}`,
         headers,
       });
-      const byActorBody = byActor.json() as { entries: Array<{ actor: { id: string } }> };
+      const byActorBody = byActor.json() as {
+        entries: Array<{ actor: string }>;
+        total: number;
+      };
+      expect(byActorBody.total).toBe(body.total);
       expect(byActorBody.entries.length).toBeGreaterThanOrEqual(1);
       for (const e of byActorBody.entries) {
-        expect(e.actor.id).toBe(userId);
+        expect(typeof e.actor).toBe('string');
       }
 
       // 페이지네이션
@@ -290,14 +297,23 @@ describe('운영자 도구 + 관측성', () => {
       expect(pageBody.entries[0].id).not.toBe(body.entries[0].id);
     });
 
-    it('미인증 → 401, 없는 이벤트 → 404', async () => {
+    it('미인증 → 401, 비라이터 → 403, 없는 이벤트 → 404', async () => {
       const anon = await ctx.app.inject({
         method: 'GET',
         url: `/api/events/${randomUUID().slice(0, 8)}/audit`,
       });
       expect(anon.statusCode).toBe(401);
 
-      const { headers } = await freshEvent('aud2');
+      const { slug, headers } = await freshEvent('aud2');
+      // 보안 라운드3 픽스 #1 — 감사 조회는 organizer/admin 전용
+      const player = await registerUser(ctx.app);
+      const forbidden = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/events/${slug}/audit`,
+        headers: player.headers,
+      });
+      expect(forbidden.statusCode).toBe(403);
+
       const missing = await ctx.app.inject({
         method: 'GET',
         url: `/api/events/no-such-event-${randomUUID().slice(0, 6)}/audit`,
@@ -459,6 +475,78 @@ describe('운영자 도구 + 관측성', () => {
       expect(auditRows.length).toBe(2);
     });
 
+    it('백업 v2 (H2) — 채점 원장/제출 행을 payload에 캡처하고 복원한다', async () => {
+      const { slug, headers } = await freshEvent('bakv2');
+      await createChallenge(ctx.app, headers, slug, {
+        slug: 'v2-chal',
+        title: 'V2 Challenge',
+        description: 'Challenge with a static flag',
+        category: 'web',
+        points: 100,
+        config: { flag: { type: 'static', value: 'FLAGSTORM{v2-backup}' } },
+      });
+      await createTeam(ctx.app, headers, slug, 'V2 Team');
+
+      // 정답 제출 — 제출 행 + 채점 이벤트(원장) 생성
+      const submit = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/challenges/v2-chal/submit`,
+        headers,
+        payload: {
+          idempotencyKey: 'v2-sub-1',
+          payload: 'FLAGSTORM{v2-backup}',
+        },
+      });
+      expect(submit.statusCode).toBe(200);
+
+      // 백업 — payload에 채점 데이터 포함 (schemaVersion 2)
+      const backup = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/backup`,
+        headers,
+        payload: {},
+      });
+      expect(backup.statusCode).toBe(201);
+      const snapshot = (
+        backup.json() as {
+          snapshot: {
+            id: string;
+            payload: {
+              schemaVersion: number;
+              scoringEvents: Array<{ type: string; idempotencyKey: string }>;
+              submissions: Array<{ idempotencyKey: string }>;
+            };
+          };
+        }
+      ).snapshot;
+      expect(snapshot.payload.schemaVersion).toBe(2);
+      expect(snapshot.payload.scoringEvents.length).toBeGreaterThanOrEqual(1);
+      expect(
+        snapshot.payload.scoringEvents.some((se) => se.type === 'FLAG_SOLVED'),
+      ).toBe(true);
+      expect(snapshot.payload.submissions).toHaveLength(1);
+
+      // 복원 — 멱등 수렴 (채점 데이터는 기존 행 보존: existing/imported 집계)
+      const restore = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/restore`,
+        headers,
+        payload: { snapshotId: snapshot.id },
+      });
+      expect(restore.statusCode).toBe(200);
+      const restored = restore.json() as {
+        scoringEvents: { imported: number; existing: number; skipped: number };
+        submissions: { imported: number; existing: number; skipped: number };
+      };
+      expect(
+        restored.scoringEvents.imported + restored.scoringEvents.existing,
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        restored.submissions.imported + restored.submissions.existing,
+      ).toBe(1);
+      expect(restored.submissions.skipped).toBe(0);
+    });
+
     it('권한 — 미승격 사용자 403, 다른 이벤트 스냅샷 404', async () => {
       const { slug, headers } = await freshEvent('bak2');
       const backup = await ctx.app.inject({
@@ -568,6 +656,133 @@ describe('운영자 도구 + 관측성', () => {
         .from(teams)
         .where(eq(teams.eventId, (await ctx.db.query.events.findFirst({ where: eq(events.slug, slug) }))!.id));
       expect(teamRows.some((t) => t.slug === 'imported-team')).toBe(true);
+    });
+
+    it('스키마 강화 — 잘못된 event.modes는 400, 잘못된 문제 슬러그는 skipped', async () => {
+      const { slug, headers } = await freshEvent('imp-val');
+
+      // event.modes가 CompetitionMode 열거형이 아니면 400 (전체 거부)
+      const badModes = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/import`,
+        headers,
+        payload: {
+          json: { event: { modes: ['jeopardy', 'not_a_real_mode'] } },
+        },
+      });
+      expect(badModes.statusCode).toBe(400);
+
+      // 문제 슬러그가 API 계약 정규식(^[a-z0-9-]{1,60}$)에 맞지 않으면
+      // 항목 단위 스킵 (나머지는 import됨 — 부분 수렴)
+      const mixed = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/import`,
+        headers,
+        payload: {
+          json: {
+            challenges: [
+              { slug: 'valid-slug', title: 'Valid', category: 'web' },
+              { slug: 'Invalid Slug!', title: 'Bad', category: 'web' },
+              { slug: 'UPPERCASE', title: 'Bad', category: 'web' },
+            ],
+          },
+        },
+      });
+      expect(mixed.statusCode).toBe(200);
+      const mixedBody = mixed.json() as {
+        imported: number;
+        skipped: number;
+        upserted: Array<{ slug: string }>;
+      };
+      expect(mixedBody.imported).toBe(1);
+      expect(mixedBody.skipped).toBe(2);
+      expect(mixedBody.upserted.map((u) => u.slug)).toEqual(['valid-slug']);
+    });
+
+    it('제공된 joinCode — 유니크면 수용, 충돌은 400 + 트랜잭션 롤백', async () => {
+      const { slug, headers } = await freshEvent('imp-jc');
+      // 테스트 DB는 실행 간 공유된다 — 고정 코드는 이전 실행 잔여 데이터와
+      // 충돌할 수 있으므로 실행별 랜덤 코드를 사용한다 (join_code 전역 유니크).
+      const run = randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+      const codeA = `${run}A`;
+      const codeB = `${run}B`;
+      const codeC = `${run}C`;
+      const codeEF = `${run}D`;
+
+      // 제공 joinCode 2건 import — 수용 + 영속 확인
+      const first = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/import`,
+        headers,
+        payload: {
+          json: {
+            teams: [
+              { name: 'Code Team A', joinCode: codeA },
+              { name: 'Code Team B', joinCode: codeB },
+            ],
+          },
+        },
+      });
+      expect(first.statusCode).toBe(200);
+      expect(
+        (first.json() as { teamUpserts: { created: number } }).teamUpserts
+          .created,
+      ).toBe(2);
+
+      const eventRow = await ctx.db.query.events.findFirst({
+        where: eq(events.slug, slug),
+      });
+      const teamA = await ctx.db.query.teams.findFirst({
+        where: and(
+          eq(teams.eventId, eventRow!.id),
+          eq(teams.slug, 'code-team-a'),
+        ),
+      });
+      expect(teamA!.joinCode).toBe(codeA); // 제공 코드가 그대로 영속
+
+      // 기존 코드 충돌 + 페이로드 내 신규 팀 → 400, 전체 롤백 (Team C 미생성)
+      const second = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/import`,
+        headers,
+        payload: {
+          json: {
+            teams: [
+              { name: 'Code Team C', joinCode: codeC }, // 신규 — OK
+              { name: 'Code Team D', joinCode: codeA }, // Team A와 충돌 → 400
+            ],
+          },
+        },
+      });
+      expect(second.statusCode).toBe(400);
+
+      // 페이로드 내 중복 코드 (같은 코드로 신규 팀 2개) → 400
+      const third = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/import`,
+        headers,
+        payload: {
+          json: {
+            teams: [
+              { name: 'Dup Team E', joinCode: codeEF },
+              { name: 'Dup Team F', joinCode: codeEF }, // 페이로드 내 중복
+            ],
+          },
+        },
+      });
+      expect(third.statusCode).toBe(400);
+
+      // 롤백 확인 — 충돌/중복 시도의 팀(C/D/E/F)은 아무것도 생성되지 않음
+      const teamSlugs = await ctx.db
+        .select({ slug: teams.slug })
+        .from(teams)
+        .where(eq(teams.eventId, eventRow!.id));
+      const slugs = teamSlugs.map((t) => t.slug);
+      expect(slugs).toContain('code-team-a');
+      expect(slugs).toContain('code-team-b');
+      for (const missing of ['code-team-c', 'code-team-d', 'dup-team-e', 'dup-team-f']) {
+        expect(slugs).not.toContain(missing);
+      }
     });
 
     it('문자열 json Accept + 잘못된 입력 400', async () => {

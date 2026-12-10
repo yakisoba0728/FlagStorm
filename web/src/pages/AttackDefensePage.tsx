@@ -1,29 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, newIdempotencyKey } from '../api/client';
 import { adApi, type AdService, type CreateServiceInput } from '../api/servicesClient';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
+import { useEventSocket } from '../hooks/useEventSocket';
 import { LeaderboardTable } from '../components/LeaderboardTable';
 import { AttackDefenseServiceCard } from '../components/AttackDefenseServiceCard';
 import { AttackDefenseCreateForm } from '../components/AttackDefenseCreateForm';
 import { AttackSubmitForm } from '../components/AttackSubmitForm';
-
-/** 이벤트 상태 배지 스타일 (EventBoardPage와 동일 매핑) */
-const STATUS_BADGE_CLASS: Record<string, string> = {
-  draft: 'badge badge-draft',
-  published: 'badge',
-  live: 'badge badge-live',
-  scoring: 'badge badge-live',
-  finished: 'badge badge-finished',
-  archived: 'badge badge-archived',
-};
-
-/** 서버 액션 게이트(services.ts isSubmittableStatus)와 동일 — live/published만 쓰기 허용 */
-function isActionableStatus(status: string): boolean {
-  return status === 'live' || status === 'published';
-}
+import {
+  STATUS_BADGE_CLASS,
+  eventStatusLabelKey,
+  isActionableStatus,
+} from '../components/eventStatus';
 
 /**
  * Attack & Defense 모드 페이지 (FR-A6~A9):
@@ -37,7 +28,7 @@ function isActionableStatus(status: string): boolean {
 export default function AttackDefensePage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const queryClient = useQueryClient();
 
   const [attackTargetId, setAttackTargetId] = useState('');
@@ -60,18 +51,41 @@ export default function AttackDefensePage() {
     queryKey: ['ad-services', slug],
     queryFn: () => adApi.listServices(slug),
     enabled: slug.length > 0,
+    // 헬스 상태는 서버 헬스체크 워커가 갱신 — WS 푸시 채널이 없으므로
+    // 폴링으로 카드 상태(헬스/재시작 횟수)를 라이브 유지한다 (M4)
+    refetchInterval: 15_000,
   });
+
+  // A&D 리더보드 실시간 채널 (M4 — 기존 leaderboard/feed WS 채널 재사용)
+  const socket = useEventSocket(slug, { token });
+  const useSocketData = socket.connected && socket.leaderboard !== null;
 
   const lbQuery = useQuery({
     queryKey: ['leaderboard', slug],
     queryFn: () => api.getLeaderboard(slug),
     enabled: slug.length > 0,
-    refetchInterval: 5000,
+    // WS 연결 중에는 REST 폴링 중단 (M3) — WS 해제 시 5초 폴백으로 복귀
+    refetchInterval: useSocketData ? false : 5000,
   });
 
   const services: AdService[] = servicesQuery.data ?? [];
   const event = eventQuery.data;
   const myTeamId = lbQuery.data?.myTeam?.teamId ?? null;
+  // WS 스냅샷 우선, 없으면 REST 폴백 (LeaderboardPage와 동일 전략)
+  const entries = useSocketData ? (socket.leaderboard ?? []) : (lbQuery.data?.entries ?? []);
+
+  // 내 팀 순위 변경 추적 → aria-live 알림 (섹션 전체 낭독 대신 변경분만, P2)
+  const [rankAnnouncement, setRankAnnouncement] = useState('');
+  const prevRankRef = useRef<number | null>(null);
+  const myRank = lbQuery.data?.myTeam?.rank ?? null;
+
+  useEffect(() => {
+    if (myRank == null) return;
+    if (prevRankRef.current !== null && prevRankRef.current !== myRank) {
+      setRankAnnouncement(t('leaderboard.myTeamRankChanged', { rank: myRank }));
+    }
+    prevRankRef.current = myRank;
+  }, [myRank, t]);
 
   async function refreshAll(): Promise<void> {
     await Promise.all([
@@ -184,11 +198,7 @@ export default function AttackDefensePage() {
   // 이벤트 상태 반사 (리뷰 MEDIUM): live/published에서만 쓰기 액션 허용 —
   // 서버 게이트(services.ts isSubmittableStatus)와 동일 조건
   const actionsEnabled = event != null && isActionableStatus(event.status);
-  const statusLabel = event
-    ? t(
-        `home.status${event.status.charAt(0).toUpperCase()}${event.status.slice(1)}`,
-      )
-    : '';
+  const statusLabel = event ? t(eventStatusLabelKey(event.status)) : '';
 
   return (
     <div>
@@ -202,7 +212,7 @@ export default function AttackDefensePage() {
             {t('ad.subheading')}
             {event && (
               <span
-                className={STATUS_BADGE_CLASS[event.status] ?? 'badge'}
+                className={STATUS_BADGE_CLASS[event.status]}
                 style={{ marginLeft: '0.4rem' }}
               >
                 {statusLabel}
@@ -284,13 +294,20 @@ export default function AttackDefensePage() {
         )}
       </section>
 
-      <section aria-label={t('ad.leaderboard.heading')} aria-live="polite">
+      {/* 내 팀 순위 변경 알림 (변경분만 announce — 섹션 전체 낭독 방지, P2) */}
+      <div role="status" aria-live="polite" className="visually-hidden">
+        {rankAnnouncement}
+      </div>
+
+      <section aria-label={t('ad.leaderboard.heading')}>
         <h2 className="category-title">{t('ad.leaderboard.heading')}</h2>
-        {lbQuery.isPending && <p>{t('common.loading')}</p>}
-        {lbQuery.isError && <p className="form-error">{t('common.error')}</p>}
-        {lbQuery.isSuccess && (
+        {lbQuery.isPending && !useSocketData && <p>{t('common.loading')}</p>}
+        {lbQuery.isError && !useSocketData && (
+          <p className="form-error">{t('common.error')}</p>
+        )}
+        {(useSocketData || lbQuery.isSuccess) && (
           <LeaderboardTable
-            entries={lbQuery.data.entries}
+            entries={entries}
             myTeamId={myTeamId}
             modes={event?.modes ?? ['attack_defense']}
           />

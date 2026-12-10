@@ -7,8 +7,10 @@
 #
 # 스케일아웃 경로 (m1-loadtest-evidence.md §7):
 #  1. 상태 없는 API — HMAC 세션 + Redis pub/sub WS fan-out이 레플리카 간
-#     상태를 공유한다. Caddy는 `server` 서비스 DNS가 반환하는 모든 IP로
-#     요청을 라운드신분 분배한다 (세션 스티키 불필요).
+#     상태를 공유한다 (세션 스티키 불필요). Caddy는 레플리카별 DNS 별칭을
+#     별도 업스트림으로 열거해 요청마다 라운드신분 분배한다 — Caddy는 단일
+#     호스트네임의 DNS 다중 레코드를 요청별로 RR하지 않으므로 열거가 필수다.
+#     레플리카 수를 바꾸면 FLAGSTORM_SERVER_UPSTREAM의 별칭 목록도 맞출 것.
 #  2. DB 풀 — 레플리카당 DB_POOL_MAX (기본 10 → 스케일아웃 시 20-50 권장).
 #     합계(레플리카 수 × DB_POOL_MAX)가 postgres max_connections 안인지 확인.
 #  3. 마이그레이션 — 각 레플리카의 entrypoint가 멱등 migrate를 실행하며
@@ -17,9 +19,13 @@ name: flagstorm
 
 services:
   server:
+    # 스케일아웃 기본 레플리카 수 (operations.md §5). `--scale server=N`으로
+    # 오버라이드 가능 — 지정하지 않으면 모든 `up`에서 이 값이 유지된다.
+    scale: 3
     environment:
-      # 레플리카당 DB 풀 최대 연결 (서버 config.ts가 읽음 — 미설정 시 기본 10)
-      DB_POOL_MAX: ${FLAGSTORM_DB_POOL_MAX:-30}
+      # 레플리카당 DB 풀 최대 연결 (서버 config.ts가 읽음 — 미설정 시 기본 10).
+      # 기본 20 × 3 레플리카 = 60 ≤ postgres 기본 max_connections(100).
+      DB_POOL_MAX: ${FLAGSTORM_DB_POOL_MAX:-20}
     deploy:
       resources:
         limits:
@@ -28,3 +34,10 @@ services:
           cpus: "1.5"
         reservations:
           memory: 512M
+
+  caddy:
+    environment:
+      # 레플리카별 업스트림 열거 (Caddy가 요청마다 라운드신분).
+      # 컨테이너명 = <프로젝트>-<서비스>-<인덱스> (compose 기본 네이밍).
+      # 레플리카 수 변경 시 목록과 `scale`을 함께 갱신할 것.
+      FLAGSTORM_SERVER_UPSTREAM: "flagstorm-server-1:3000 flagstorm-server-2:3000 flagstorm-server-3:3000"

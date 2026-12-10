@@ -1,6 +1,6 @@
 /**
- * Cyber Range API 클라이언트 — client.ts와 별도 파일 (통합 충돌 방지).
- * 요청 전송/오류 정규화는 client.ts의 내보낸 헬퍼(normalizeError)를 재사용한다.
+ * Cyber Range API 클라이언트 — client.ts의 공용 jsonRequest/rawRequest를
+ * 사용한다 (상대 `/api` 경로, 쿠키 세션, JSON 본문, 오류 정규화).
  *
  * 서버 계약 (server/src/api/ranges.ts):
  * - GET  /api/events/:slug/range/templates        → {templates:[...]}
@@ -11,7 +11,7 @@
  * - GET  /api/range/environments/:id              → RangeEnvironment
  * - POST /api/range/environments/:id/actions      → RangeActionResponse
  */
-import { normalizeError } from './client';
+import { jsonRequest } from './client';
 
 // ── 도메인 타입 (서버 m5-types.ts 미러 — Wave 2에서 shared로 프로모션 예정) ──
 
@@ -152,64 +152,25 @@ export interface RangeActionResponse {
   snapshot?: RangeSnapshotResult;
 }
 
-/** client.ts와 동일한 전송 헬퍼 (별도 파일 — client.ts 미수정 제약) */
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: 'include',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let parsed: unknown = text;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // JSON이 아니면 원문 유지
-    }
-  }
-  if (!res.ok) {
-    throw normalizeError(res.status, parsed);
-  }
-  return parsed as T;
-}
-
-/** 원시 본문 반환 헬퍼 (CSV 다운로드 등 비-JSON 응답용) */
-export async function requestRaw(method: string, path: string): Promise<string> {
-  const res = await fetch(`/api${path}`, { method, credentials: 'include' });
-  const text = await res.text();
-  if (!res.ok) {
-    let parsed: unknown = text;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // 비-JSON 본문 유지
-    }
-    throw normalizeError(res.status, parsed);
-  }
-  return text;
-}
-
 /** 레인지 API — client.ts의 api 객체와 동일 스타일 */
 export const rangeApi = {
   /** 서버 응답 {templates:[...]} 언랩 */
   async listTemplates(slug: string): Promise<RangeTemplate[]> {
-    const res = await request<{ templates: RangeTemplate[] }>(
+    const res = await jsonRequest<{ templates: RangeTemplate[] }>(
       'GET',
       `/events/${encodeURIComponent(slug)}/range/templates`,
     );
     return res.templates;
   },
   createTemplate(slug: string, input: CreateRangeTemplateInput): Promise<RangeTemplate> {
-    return request<RangeTemplate>(
+    return jsonRequest<RangeTemplate>(
       'POST',
       `/events/${encodeURIComponent(slug)}/range/templates`,
       input,
     );
   },
   updateTemplate(id: string, patch: PatchRangeTemplateInput): Promise<RangeTemplate> {
-    return request<RangeTemplate>(
+    return jsonRequest<RangeTemplate>(
       'PATCH',
       `/range/templates/${encodeURIComponent(id)}`,
       patch,
@@ -217,7 +178,7 @@ export const rangeApi = {
   },
   /** 서버 응답 {environments:[...]} 언랩 (팀 정보 포함) */
   async listEnvironments(slug: string): Promise<RangeEnvironment[]> {
-    const res = await request<{ environments: RangeEnvironment[] }>(
+    const res = await jsonRequest<{ environments: RangeEnvironment[] }>(
       'GET',
       `/events/${encodeURIComponent(slug)}/range/environments`,
     );
@@ -227,14 +188,14 @@ export const rangeApi = {
     slug: string,
     input: CreateRangeEnvironmentInput,
   ): Promise<RangeEnvironment> {
-    return request<RangeEnvironment>(
+    return jsonRequest<RangeEnvironment>(
       'POST',
       `/events/${encodeURIComponent(slug)}/range/environments`,
       input,
     );
   },
   getEnvironment(id: string): Promise<RangeEnvironment> {
-    return request<RangeEnvironment>(
+    return jsonRequest<RangeEnvironment>(
       'GET',
       `/range/environments/${encodeURIComponent(id)}`,
     );
@@ -243,7 +204,7 @@ export const rangeApi = {
     id: string,
     action: RangeEnvironmentAction,
   ): Promise<RangeActionResponse> {
-    return request<RangeActionResponse>(
+    return jsonRequest<RangeActionResponse>(
       'POST',
       `/range/environments/${encodeURIComponent(id)}/actions`,
       { action },

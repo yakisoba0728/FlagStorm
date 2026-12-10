@@ -12,6 +12,9 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Redis } from 'ioredis';
+
+/** 파이프라인 타입 — ioredis 명명 export 회피 (pipeline() 반환값에서 추출) */
+type RedisPipeline = ReturnType<Redis['pipeline']>;
 import type { LeaderboardEntry, ScoreBreakdown } from '@flagstorm/shared';
 import {
   challenges,
@@ -90,6 +93,13 @@ export async function publishPhaseLeaderboard(
   await publisher.publishLeaderboard(eventSlug, lb.entries, lb.phaseId ?? undefined);
 }
 
+/**
+ * 채점 파이프라인 공통 헬퍼는 api/helpers.ts의 persistAndPublishScoringEvents
+ * (코드 품질 H1 — 원장 append → applyScoringEvent 루프 → getLeaderboard →
+ * publishLeaderboard)가 단일 경로다. 이 모듈은 그 헬퍼가 소비하는 원자
+ * 증분 원시작(applyScoringEvent, 무결성 H1 Lua)과 발행 원시작을 제공한다.
+ */
+
 /** 주기적 snapshot 스케줄러 핸들 — ADR-004 "Redis 증분 + Postgres 스냅샷" 런타임 */
 export interface SnapshotScheduler {
   /** interval 타이머 정리 (종료 시 호출) */
@@ -120,6 +130,68 @@ export function startSnapshotScheduler(
 const scoresKey = (eventId: string) => `lb:${eventId}:scores`;
 const appliedKey = (eventId: string) => `lb:${eventId}:applied`;
 const bdKey = (eventId: string, teamId: string) => `lb:${eventId}:bd:${teamId}`;
+
+/**
+ * 채점 증분 명령 — ZINCRBY(총점) + HINCRBYFLOAT(버킷 분해)를 파이프라인에 추가.
+ * 팀 없는 이벤트(개인전 시스템 이벤트 등)는 총점에 집계하지 않는다 (no-op).
+ * restoreFromLedger(청크 리플레이) 전용 — 단건 hot path는 APPLY_SCORING_LUA가
+ * 게이트 포함 원자로 처리한다. (리플레이는 멱등 전체 재구축이라 행당 원자성
+ * 불필요 — 중단 시 restoreFromLedger 재실행으로 복구.)
+ */
+function addScoreIncrements(
+  pipe: RedisPipeline,
+  eventId: string,
+  ev: { teamId: string | null; type: string; pointsDelta: number },
+): void {
+  if (!ev.teamId) return;
+  const bucket = scoringTypeToBucket(ev.type, ev.pointsDelta);
+  const delta = String(ev.pointsDelta);
+  pipe.zincrby(scoresKey(eventId), delta, ev.teamId);
+  pipe.hincrbyfloat(bdKey(eventId, ev.teamId), bucket, delta);
+}
+
+/**
+ * 채점 반영 원자 스크립트 (무결성 H1) — 멱등 게이트(SADD) + 총점(ZINCRBY) +
+ * 버킷 분해(HINCRBYFLOAT)를 단일 EVAL로 원자 커밋한다.
+ *
+ * 분리 왕복의 실패 모드 차단:
+ * - A: SADD 후 인크리먼트 전 크래시 → '적용됨' 표시 but 점수 없음 (재시도는
+ *   게이트 0으로 skip → 점수 영구 유실, 전체 리스토어 전까지).
+ * - B: ZINCRBY 성공, HINCRBYFLOAT 실패 → total ≠ Σbreakdown 불변식 위반.
+ *
+ * KEYS[1]=applied set, KEYS[2]=scores zset, KEYS[3]=bd hash
+ * ARGV[1]=이벤트 id, ARGV[2]=teamId('' = 팀 없음), ARGV[3]=delta, ARGV[4]=버킷
+ * 반환: 1=적용됨, 0=이미 적용됨 (멱등 skip)
+ */
+const APPLY_SCORING_LUA = `
+if redis.call('SADD', KEYS[1], ARGV[1]) == 0 then
+  return 0
+end
+if ARGV[2] ~= '' then
+  redis.call('ZINCRBY', KEYS[2], ARGV[3], ARGV[2])
+  redis.call('HINCRBYFLOAT', KEYS[3], ARGV[4], ARGV[3])
+end
+return 1
+`;
+
+/** HGETALL×N 파이프라인 실행 → 팀별 ScoreBreakdown (버킷별) */
+async function fetchBreakdowns(
+  redis: Redis,
+  eventId: string,
+  teamIds: string[],
+): Promise<Map<string, ScoreBreakdown>> {
+  const pipe = redis.pipeline();
+  for (const teamId of teamIds) pipe.hgetall(bdKey(eventId, teamId));
+  // 빈 파이프라인은 exec()이 null을 반환할 수 있다 — 빈 배열로 정규화
+  const results = (await pipe.exec()) ?? [];
+  const out = new Map<string, ScoreBreakdown>();
+  teamIds.forEach((teamId, i) => {
+    const [err, raw] = results[i] ?? [null, {}];
+    if (err) throw err;
+    out.set(teamId, parseBreakdown((raw ?? {}) as Record<string, string>));
+  });
+  return out;
+}
 
 /** 리더보드 상한 (ZREVRANGE 0..99) */
 const LEADERBOARD_LIMIT = 100;
@@ -154,15 +226,21 @@ export function createLeaderboardService<
     eventId: string,
     ev: { teamId: string | null; type: string; pointsDelta: number; id: number },
   ): Promise<void> {
-    // 멱등 게이트: 같은 이벤트 id는 1회만 반영 (SADD 0 = 이미 반영됨)
-    const added = await redis.sadd(appliedKey(eventId), String(ev.id));
-    if (added === 0) return;
-    // 팀 없는 이벤트(개인전 시스템 이벤트 등)는 총점에 집계하지 않음
-    if (!ev.teamId) return;
-    const bucket = scoringTypeToBucket(ev.type, ev.pointsDelta);
-    const delta = String(ev.pointsDelta);
-    await redis.zincrby(scoresKey(eventId), delta, ev.teamId);
-    await redis.hincrbyfloat(bdKey(eventId, ev.teamId), bucket, delta);
+    // 무결성 H1: 게이트(SADD 멱등) + 점수 증분을 단일 Lua EVAL로 원자 반영 —
+    // 크래시 시 '적용됨 but 점수 없음'(재시도 skip으로 영구 유실)과
+    // total ≠ Σbreakdown 위반을 모두 차단. 왕복도 3→1 (NFR-1).
+    const teamId = ev.teamId ?? '';
+    await redis.eval(
+      APPLY_SCORING_LUA,
+      3,
+      appliedKey(eventId),
+      scoresKey(eventId),
+      bdKey(eventId, teamId),
+      String(ev.id),
+      teamId,
+      String(ev.pointsDelta),
+      scoringTypeToBucket(ev.type, ev.pointsDelta),
+    );
   }
 
   /**
@@ -236,9 +314,11 @@ export function createLeaderboardService<
         .where(eq(teams.eventId, eventId));
       const metaById = new Map(teamRows.map((t) => [t.id, t]));
 
+      // 팀별 버킷 분해 HGETALL×N — 파이프라인 1왕복으로 N+1 제거 (NFR-1)
+      const bds = await fetchBreakdowns(redis, eventId, pairs.map((p) => p.teamId));
+
       const entries: LeaderboardEntry[] = [];
       for (const [i, p] of pairs.entries()) {
-        const bd = parseBreakdown(await redis.hgetall(bdKey(eventId, p.teamId)));
         const meta = metaById.get(p.teamId);
         entries.push({
           rank: ranks[i],
@@ -246,7 +326,7 @@ export function createLeaderboardService<
           teamSlug: meta?.slug ?? p.teamId,
           teamName: meta?.name ?? p.teamId,
           total: p.total,
-          breakdown: bd,
+          breakdown: bds.get(p.teamId)!,
         });
       }
 
@@ -266,20 +346,33 @@ export function createLeaderboardService<
     async snapshot(eventId) {
       const raw = await redis.zrevrange(scoresKey(eventId), 0, -1, 'WITHSCORES');
       const pairs = parseScorePairs(raw);
+      if (pairs.length === 0) return;
       const ranks = computeRank(pairs);
       const takenAt = new Date();
-      for (const [i, p] of pairs.entries()) {
-        const breakdown = parseBreakdown(await redis.hgetall(bdKey(eventId, p.teamId)));
-        const total = Math.round(p.total);
-        const rank = ranks[i];
-        await db
-          .insert(scoreSnapshots)
-          .values({ eventId, teamId: p.teamId, total, breakdown, rank, takenAt })
-          .onConflictDoUpdate({
-            target: [scoreSnapshots.eventId, scoreSnapshots.teamId],
-            set: { total, breakdown, rank, takenAt },
-          });
-      }
+      // 팀별 버킷 분해 HGETALL×N — 파이프라인 1왕복 (N+1 제거)
+      const bds = await fetchBreakdowns(redis, eventId, pairs.map((p) => p.teamId));
+      // 전 팀을 단일 INSERT ... ON CONFLICT upsert로 플러시 (행당 1문장이아님)
+      await db
+        .insert(scoreSnapshots)
+        .values(
+          pairs.map((p, i) => ({
+            eventId,
+            teamId: p.teamId,
+            total: Math.round(p.total),
+            breakdown: bds.get(p.teamId)!,
+            rank: ranks[i],
+            takenAt,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [scoreSnapshots.eventId, scoreSnapshots.teamId],
+          set: {
+            total: sql`excluded.total`,
+            breakdown: sql`excluded.breakdown`,
+            rank: sql`excluded.rank`,
+            takenAt: sql`excluded.taken_at`,
+          },
+        });
     },
 
     async restoreFromLedger(eventId) {
@@ -304,13 +397,17 @@ export function createLeaderboardService<
         .from(scoringEvents)
         .where(eq(scoringEvents.eventId, eventId))
         .orderBy(asc(scoringEvents.id));
-      for (const row of rows) {
-        await applyScoringEvent(eventId, {
-          teamId: row.teamId,
-          type: row.type,
-          pointsDelta: row.pointsDelta,
-          id: row.id,
-        });
+      // 리플레이: 행당 SADD(멱등 게이트 집합 재확보) + 점수 증분 — 청크 파이프라인으로
+      // 왕복 절감 (부트스트랩 대형 원장 기준 행당 3왕복 → 청크당 1왕복).
+      // applied 집합은 방금 비웠으므로 전 행이 신규 — applyScoringEvent와 동일 의미.
+      const REPLAY_CHUNK = 500;
+      for (let i = 0; i < rows.length; i += REPLAY_CHUNK) {
+        const pipe = redis.pipeline();
+        for (const row of rows.slice(i, i + REPLAY_CHUNK)) {
+          pipe.sadd(appliedKey(eventId), String(row.id));
+          addScoreIncrements(pipe, eventId, row);
+        }
+        await pipe.exec();
       }
       // M1 gap: 원장에 이벤트가 없는 팀도 0점으로 시드 — 리플레이 후에도
       // 전 팀이 노출된다. ZADD NX 멱등이라 재복원(리플레이)에도 안전 (ADR-004).
@@ -403,8 +500,11 @@ export function createLeaderboardService<
         .where(
           and(
             eq(scoringEvents.eventId, ev.id),
+            // 반개구간 [startedAt, endedAt) — 인접 페이즈가 경계 instant를 공유
+            // (페이즈 N 종료 == 페이즈 N+1 시작)할 때 이벤트를 한 페이즈에만
+            // 계상해 이중 계상을 막는다.
             sql`${scoringEvents.createdAt} >= ${startedAt}`,
-            sql`${scoringEvents.createdAt} <= ${endedAt}`,
+            sql`${scoringEvents.createdAt} < ${endedAt}`,
           ),
         )
         .orderBy(asc(scoringEvents.id));

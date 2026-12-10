@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { CompetitionMode, LeaderboardEntry, ScoreBreakdown } from '@flagstorm/shared';
 import { useI18n } from '../i18n';
 
@@ -35,8 +36,14 @@ export function breakdownColumnsFor(modes: CompetitionMode[]): BreakdownColumn[]
 /**
  * 실시간 리더보드 테이블 (UX-4): 순위/팀/총점 + 모드별 분해 컬럼,
  * 내 팀 행 하이라이트. 표는 키보드 스크린리더 친화적 시맨틱 사용.
+ * memo (L2) — 부모 상태 변경 시 폴링 주기마다 전체 행 재렌더 방지.
+ * TanStack Query는 데이터 동일 시 참조 안정적이라 memo 효과 실재.
  */
-export function LeaderboardTable({ entries, myTeamId, modes }: LeaderboardTableProps) {
+export const LeaderboardTable = memo(function LeaderboardTable({
+  entries,
+  myTeamId,
+  modes,
+}: LeaderboardTableProps) {
   const { t } = useI18n();
   const columns = breakdownColumnsFor(modes);
 
@@ -94,4 +101,4 @@ export function LeaderboardTable({ entries, myTeamId, modes }: LeaderboardTableP
       </table>
     </div>
   );
-}
+});

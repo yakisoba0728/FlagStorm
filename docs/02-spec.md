@@ -1,8 +1,11 @@
 # FlagStorm — 제품 명세 (Product Specification)
 
-> 버전: 1.0.0 · 2026-12-10 · 헌장: `docs/01-charter.md` 참조
+> 버전: 1.1.0 · 2026-12-11 · 헌장: `docs/01-charter.md` 참조
 > 조사 근거: `research/01-market-competitors.md`, `research/02-mode-requirements.md`,
 > `research/03-architecture-patterns.md`, `research/04-branding-license.md`
+> 변경: 1.1.0 — 구현 상태 주석 추가 (M0-M5 완료 시점 기준). 미구현 FR은
+> `docs/decisions.md` 백로그와 정합. 요구사항 원문은 유지하고 구현 편차는
+> "(구현: ...)" / "(백로그)" 주석으로 표기한다.
 
 ## 1. 페르소나
 
@@ -41,10 +44,15 @@
 - FR-J4: 퍼스트 블러드 보너스(옵션, 문제별/이벤트별 설정), 슬로블러드(2등) 옵션.
 - FR-J5: 점수 감쇠 옵션 — 문제별 `decay: {type: 'linear'|'step', params}`.
 - FR-J6: 문제 공개 게이트 — 선택: 즉시 전체 공개 / 카테고리별 / 시간 게이트 /
-  이전 문제 풀이 조건.
+  이전 문제 풀이 조건. (구현: `config.unlock` 4종 스키마 저장까지 — 게이트
+  판정(비공개 필터링/제출 차단)은 백로그)
 - FR-J7: 팀전·개인전 모두 지원 (이벤트 설정). 개인전은 팀 점수와 독립 집계.
+  (구현: `teamPlay: 'team'|'individual'|'both'` 설정 필드만 존재 — 개인전
+  독립 집계 로직은 미구현, 백로그)
 - FR-J8: 중복 제출 방지 — (team, challenge)당 성공 채점은 1회 (멱등성 키로 재시도 안전).
+  (구현: 원장 멱등 키 `flag:{teamId}:{challengeId}` + 부분 유니크 인덱스)
 - FR-J9: 레이트 리밋 — 팀당 분당 제출 수 상한(기본 60), 초과 시 429 + 감사 기록.
+  (구현: `rl:{eventId}:{teamId}:submits` Redis 카운터)
 
 ### 3.2 Attack & Defense (네이티브)
 - FR-A1: 팀은 1개 이상 서비스 운영. 서비스 = (이름, 프로토콜, 내부 포트, 헬스체크 정의).
@@ -54,6 +62,8 @@
   (정규식/정적) 또는 수동 승인(운영자 큐). 공격 점수 = 문제별 가중치.
 - FR-A4: 공격 대상 귀속 — 공격 제출은 (공격팀, 대상팀, 대상서비스) 튜플로 기록,
   대상팀 확인(또는 자동 검증) 시 점수 확정.
+  (구현: 튜플 귀속 기록 + 즉시 확정 — 스펙의 "자동 검증" 경로. 대상팀
+  확인 절차는 미구현, 분쟁 검토는 FR-A12 백로그)
 - FR-A5: 다운타임 페널티 옵션 — 헬스 실패 시 점수 감쇠(이벤트별 설정).
 - FR-A6: 서비스 재시작 규칙 — 이벤트 설정: 무제한/횟수 제한/자동 재시작.
 - FR-A7: 인스턴스 라이프사이클 — 최초 접근 시 지연 생성, 아이들 TTL(기본 30분
@@ -63,13 +73,16 @@
 
 ### 3.3 King of the Hill (네이티브)
 - FR-K1: 언덕 정의 — (이름, 소유권 조건: 서비스 헬스/플래그 제출/커스텀),
-  동시 소유자 수(기본 1).
+  동시 소유자 수(기본 1). (구현: `service_healthy`/`flag_submit` 2종 — 커스텀
+  조건 백로그. `maxOwners` 컬럼 존재하나 >1 멀티소유자 동작은 백로그)
 - FR-K2: 홀딩 점수 — 소유 팀에 초당 점수 누적(언덕별 점수율 설정).
 - FR-K3: 캡처 토큰 — TTL 기반: 언덕 선점 시 토큰 발급, TTL 내 유지 시 보너스,
   만료 시 소유권 이전 가능. (이벤트별 on/off)
 - FR-K4: 언덕 로테이션 — 시간 기반 언덕 교체 옵션(복수 언덕 이벤트).
 - FR-K5: KoTH 리더보드 = 홀딩 누적 + 캡처 보너스, 실시간 소유권 표시.
 - FR-K6: 관전 모드 — 언덕 상태/점수 그래프를 비로그인 관전자에게 공개(옵션).
+  (구현: 비로그인 공개 리더보드+제출 피드 관전 (WatchPage) — KoTH 전용
+  언덕 상태/점수 그래프는 미구현, 백로그)
 
 ### 3.4 Hybrid Competition
 - FR-H1: 이벤트는 페이즈(순차/병행 트랙)로 구성. 각 페이즈는 모드 지정.
@@ -106,6 +119,8 @@
 - FR-U2: 역할: player / author / organizer / admin. 이벤트 스코프 역할 허용.
 - FR-U3: 팀: 생성, 슬러그 자동 생성, Join code(8자)로 참여, 초대 자동 위임 옵션.
 - FR-U4: OAuth2/OIDC 로그인 확장 지점 (v1: 인터페이스만, 구현은 로드맵).
+  (구현: 미구현 — 인증은 이메일+비밀번호(argon2id)+HMAC 세션 토큰 단일
+  구현. OAuth 확장 지점 코드도 없음 → 백로그)
 
 ### 4.2 운영/관리
 - FR-O1: 이벤트 상태 머신: `draft → published → live → scoring → finished → archived`.
@@ -119,15 +134,25 @@
 
 ### 4.3 API/통합
 - FR-P1: 공개 REST API — 모든 참가자/운영 기능의 부분집합(문서화, OpenAPI).
+  (구현: REST API 전 기능 제공 — OpenAPI 스펙 문서화는 백로그)
 - FR-P2: 웹훅 — 이벤트별 웹훅 구독: 채점 이벤트, 상태 변경, 공지. 재시지 Backoff 포함.
+  (구현: `webhooks` 테이블/스키마만 — 전달 파이프라인은 백로그, M4+)
 - FR-P3: 데이터 이식성 — 이벤트 전체 JSON export(문제/팀/점수/규칙), import 시
   멱등(중복 방지), 스키마 버전 명시.
+  (구현: `GET /events/:slug/export`(schemaVersion 포함) + `POST /events/:slug/import`
+  멱등 upsert, 문제 단위 `challenges/import`)
 
 ### 4.4 실시간
-- FR-R1: WebSocket 채널 — `event:{slug}:leaderboard`, `event:{slug}:feed`,
-  `team:{slug}:updates`, `admin:{eventSlug}:ops`.
+- FR-R1: WebSocket 채널 — 이벤트별 pub/sub fan-out.
+  (구현: Redis 채널 `rt:{eventSlug}:{kind}` — kind: `leaderboard` | `feed` |
+  `announcement` | `instance`. WS 구독 채널 1:1 매핑, `team:/admin:` 접두
+  채널은 병합됨 — 관전/운영 구분 없이 이벤트 스코프 채널로 제공)
 - FR-R2: 재연결 시 상태 동기화 — 클라이언트는 마지막 시퀀스 번호로 갭 충전.
+  (구현: `seq:{eventSlug}:feed` INCR 시퀀스 + `feed:{eventSlug}` 스트림
+  MAXLEN ~1000. 연결 시 초기 스냅샷(리더보드+피드 최근 20건) 재생, 모든
+  메시지에 seq 보존 — 임의 fromSeq 기반 서버측 갭 충전은 백로그)
 - FR-R3: SSE 폴백 — WebSocket 불가 환경(프록시 제한)을 위한 읽기 전용 폴백.
+  (백로그 — 미구현)
 
 ### 4.5 비기능
 - NFR-1: 성능 — 피크 초당 100 제출 지속, p95 제출 응답 < 150ms, 리더보드 반영 < 2초.
@@ -167,17 +192,24 @@
 ### Jeopardy
 - FR-J10: 힌트 구매 후 문제를 풀지 않아도 비용 차감 (기본 환불 없음 — 이벤트별
   `hintRefundPolicy: 'none'|'full'` 옵션).
+  (구현: 기본 무환불 동작은 구현됨 — 구매 시 무조건 `HINT_COST` 차감.
+  `hintRefundPolicy` 옵션 필드는 미구현, 백로그)
 - FR-J11: 소급 재계산(점수 규칙 변경 등) 시 문제별 풀이 시점 점수 스냅샷을
   보존하여 감사 가능 — 점수 변화의 원인 추적.
+  (구현: 풀이 시점 점수는 원장 `FLAG_SOLVED` 행의 `points_delta`에 보존되어
+  감사 가능. 소급 재계산 엔진은 미구현, 백로그)
 - FR-J12: 대량 풀이 수 표시는 캐싱(문제별 solveCount 캐시), 화면 표시는 대회
-  타임존, 저장은 UTC.
+  타임존, 저장은 UTC. (구현: `solveCount`는 목록 쿼리당 서브쿼리 집계 — 캐싱
+  없음, 백로그. 시간 저장은 UTC timestamptz 충족)
 
 ### Attack & Defense
 - FR-A10: 헬스체크 플래키 대응 — K-of-N 연속 성공/실패 규칙 (기본 2-of-3)으로
   DOWN 판정, 모호한 케이스는 로그 보존(분쟁 해결).
+  (구현: `evaluateHealthCheck` 2-of-3, 이력 `hc:{instanceId}` 해시 보존)
 - FR-A11: 자사 서비스 플래그 제출 — 이벤트 설정으로 거부/부분 점수 선택
-  (`ownServiceFlagPolicy: 'reject'|'half_points'`).
+  (`ownServiceFlagPolicy: 'reject'|'half_points'`). (백로그 — 미구현)
 - FR-A12: 증거 분쟁 — 관리자 검토 큐 (제출 아티팩트 + 체커 로그 보존).
+  (백로그 — 현재 공격은 정규식 검증 또는 무검증 자동 승인, 수동 큐 없음)
 - FR-A13: 게임서버 재시작 — 페르시스트된 틱 상태에서 재개, 이벤트 경계의
   부분 틱은 비례 채점, 레이트 조이너는 서비스 수 정규화 또는 틱 평균.
 
@@ -229,12 +261,23 @@
 ### 일반 보강
 - FR-G3: 동점 처리 체인 명확화 — (1) 총점 → (2) 제출 수 최소 → (3) 최초 달성
   시간 → (4) 퍼스트 블러드 수 (research/02 공통 엣지 케이스).
+  (구현: 총점 내림차순 → 제출 수 내림차순(많을수록 우선) → 최초 달성 시간
+  오름차순(빠를수록 우선) → FB 수 내림차순 → **teamId 오름차순** 최종
+  결정적 tie-break. 동점 팀은 경쟁 순위("1224") 공유. "제출 수 최소" 대신
+  "제출 수 많음" 우선으로 구현됨 — 체인 변경이 필요하면 엔진 소유자와
+  조정. `engines/hybrid.ts` `compareFRG3` 기준)
 - FR-T5: 교육 모드 상세 — 5단 난이도 티어(Beginner→Master), 뱃지+XP+레벨
   (XP는 감쇠 없음), 연습 시도는 경쟁 리더보드 완전 격리(FR-T2 강화).
 
-### 구현 파급 (마일스톤 매핑)
-- M1 (현재 스트림): FR-J13(solve 기반 감쇠)은 M1.5 후속으로 추가 — M1은 시간
-  기반 감쇠로 진행 중. FR-J14 NFC 정규화는 Stream B 결과물 리뷰 시 반영.
-- M2 (A&D): FR-A14 SLA 옵션 — Stream E 엔진 리뷰 후 보강.
-- M3 (KoTH): FR-K11 품질 티어 — Stream E 결과물 리뷰 후 보강.
-- M4 (Hybrid/규칙): FR-H5/H6, FR-CU5/CU6 명세 반영.
+### 구현 파급 (마일스톤 매핑 — 2026-12-11 실제 결과로 갱신)
+- M1 (Jeopardy): 시간 기반 감쇠(linear/step) + FIRST/SECOND_BLOOD + 힌트
+  구매/환불 없음으로 구현. FR-J13(solve 기반 감쇠)·FR-J14(NFC/멀티플래그/
+  프리픽스)는 **백로그** (`docs/decisions.md`).
+- M2 (A&D): FR-A2 초당 요율 방어 점수(scoreEveryTick) + FR-A3 정규식 증거
+  검증으로 구현. FR-A14 SLA 옵션·FR-A12 승인 큐는 **백로그**.
+- M3 (KoTH): 홀딩 티커/토큰/로테이션/AFK 자동 해제/킹 파일로 구현.
+  FR-K11 품질 티어·멀티소유자(maxOwners>1)는 **백로그**.
+- M4 (Hybrid/규칙): FR-H1..H6 + FR-CU1..CU6 모두 구현 (페이즈 API/스케줄러/
+  스냅샷, 규칙 엔진 priority/limits/cycle 감지, 시뮬레이터).
+- M5 (Range/Training): FR-C1..C4 + FR-T1..T5 구현 (템플릿 버전 관리 +
+  specSnapshot, 업타임 보너스 워커, 5단 난이도/XP/배지/진행 내보내기).

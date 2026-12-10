@@ -117,10 +117,15 @@ import {
   evaluateKingFileState,
 } from '../engines/koth.js';
 import {
+  assertEventReadable,
   assertEventWriter,
   badRequest,
   findEventBySlug,
   findUserTeamsInEvent,
+  isScoringActiveStatus,
+  isSubmittableStatus,
+  persistAndPublishScoringEvents,
+  rateLimitHit,
 } from './helpers.js';
 import { requireAuth } from './auth.js';
 
@@ -186,12 +191,14 @@ const captureConditionSchema = z.discriminatedUnion('type', [
 /** 언덕 KoTH 설정 (부분 — 생성/PATCH 공통, 기본값은 이벤트 config에서 채움) */
 const hillConfigSchema = z.object({
   tokenEnabled: z.boolean().optional(),
-  ttlSec: z.number().int().positive().optional(),
-  bonus: z.number().optional(),
+  // 범위 경계는 shared eventConfigInputSchema.koth.captureToken과 정렬
+  // (scoring-b M3 — 음수 bonus 같은 비정상 값은 설정 시점 400)
+  ttlSec: z.number().int().min(10).max(86400).optional(),
+  bonus: z.number().int().min(0).max(100000).optional(),
   rotation: z
     .object({
       enabled: z.boolean().optional(),
-      intervalMin: z.number().int().positive().optional(),
+      intervalMin: z.number().int().min(1).max(10080).optional(),
     })
     .optional(),
 });
@@ -200,13 +207,14 @@ const createHillSchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(5000).optional(),
   captureCondition: captureConditionSchema,
-  holdRatePerSec: z.number().int().positive().optional(),
+  // 범위 경계는 shared eventConfigInputSchema.koth.holdRatePerSec와 정렬
+  holdRatePerSec: z.number().int().min(1).max(10000).optional(),
   maxOwners: z.number().int().positive().optional(),
   config: hillConfigSchema.optional(),
 });
 
 const patchHillSchema = z.object({
-  holdRatePerSec: z.number().int().positive().optional(),
+  holdRatePerSec: z.number().int().min(1).max(10000).optional(),
   config: hillConfigSchema.optional(),
   /**
    * 언덕 상태 (코드 리뷰 M4 — 'paused' 배선): 'paused'언덕은 홀딩 크레딧
@@ -305,25 +313,12 @@ function withHillConfigDefaults(
   return config;
 }
 
-/** 제출/캡처가 허용되는 이벤트 상태 (submissions.ts와 동일 게이트) */
-function isCapturableStatus(status: string): boolean {
-  return status === 'live' || status === 'published';
-}
-
-/**
- * 채점(크레딧)이 활성인 이벤트 상태 (보안 리뷰 L-4 / 코드 리뷰 M3).
- * 종료 상태(finished/archived)에서는 홀딩/토큰 크레딧이 계속 누적되면
- * 이벤트 종료 후 리더보드가 변하는 드립트가 생기므로 크레딧을 중단한다.
- * index.ts의 모드 워커도 이 헬퍼로 게이트한다.
- */
-export function isScoringActiveStatus(status: string): boolean {
-  return status === 'published' || status === 'live' || status === 'scoring';
-}
-
 /**
  * 홀더 AFK 자동 해제 유예 기간(분) — FR-K8. 언덕 설정 계약에 필드가 없어
  * 워커 상수로 둔다 (hills.ts 헤더 와이어링 가이드 참조). 이벤트 설정으로
  * 오버라이드 가능: config.koth.autoReleaseGraceMin (캐스트 읽기).
+ * (채점 크레딧 활성 상태 게이트 isScoringActiveStatus는 helpers.ts로
+ * 이동 — M2 상태 게이트 통합, index.ts 모드 워커가 동일 헬퍼 사용.)
  */
 export const DEFAULT_AUTO_RELEASE_GRACE_MIN = 10;
 
@@ -335,33 +330,13 @@ const DEFAULT_CAPTURES_PER_MIN_PER_TEAM = 30;
 // ─────────────────────────────────────────────
 
 /**
- * KoTH 채점 이벤트를 원장에 append하고 리더보드에 반영/발행한다 (배칭).
+ * KoTH 채점 파이프라인은 공통 헬퍼 persistAndPublishScoringEvents(helpers.ts)
+ * 를 직접 사용한다 (H1) — 원장 append → 리더보드 반영 → 발행 배칭.
  * 빈 초안 목록이면 아무것도 하지 않는다 (원장 변경 없음 → 발행 불필요).
+ * (이전: 로컬 persistAndPublishKothEvents 래퍼 + 이벤트 슬러그 재조회 — 제거)
+ *
+ * 호출 형태: persistAndPublishScoringEvents(deps, eventId, eventSlug, drafts)
  */
-async function persistAndPublishKothEvents(
-  deps: AppDeps,
-  eventId: string,
-  drafts: ScoringEventDraft[],
-): Promise<ScoringEvent[]> {
-  if (drafts.length === 0) return [];
-  const persisted = await deps.ledger.append(drafts);
-  for (const se of persisted) {
-    await deps.leaderboard.applyScoringEvent(eventId, {
-      teamId: se.teamId,
-      type: se.type,
-      pointsDelta: se.pointsDelta,
-      id: se.id,
-    });
-  }
-  const event = await deps.db.query.events.findFirst({
-    where: eq(events.id, eventId),
-  });
-  if (event) {
-    const lb = await deps.leaderboard.getLeaderboard(event.slug);
-    await deps.publisher.publishLeaderboard(event.slug, lb.entries);
-  }
-  return persisted;
-}
 
 /**
  * 규칙 알림 중계 (submissions.ts 패턴) — 'feed'는 피드 항목, 'announcement'는
@@ -497,7 +472,7 @@ export async function accrueKothHoldPoints(
   });
   if (!event) return [];
   const drafts = await computeHoldDrafts(deps, eventId, event, now);
-  return persistAndPublishKothEvents(deps, eventId, drafts);
+  return persistAndPublishScoringEvents(deps, eventId, event.slug, drafts);
 }
 
 /**
@@ -585,7 +560,7 @@ export async function accrueKothCaptureTokens(
   });
   if (!event) return [];
   const drafts = await computeTokenDrafts(deps, eventId, event, now);
-  return persistAndPublishKothEvents(deps, eventId, drafts);
+  return persistAndPublishScoringEvents(deps, eventId, event.slug, drafts);
 }
 
 /**
@@ -610,7 +585,7 @@ export async function accrueKothTick(
     computeHoldDrafts(deps, eventId, event, now),
     computeTokenDrafts(deps, eventId, event, now),
   ]);
-  return persistAndPublishKothEvents(deps, eventId, [
+  return persistAndPublishScoringEvents(deps, eventId, event.slug, [
     ...holdDrafts,
     ...tokenDrafts,
   ]);
@@ -712,9 +687,10 @@ export async function autoReleaseKothHills(
 
     // 3) 홀딩 정산 + 규칙 초안 — 단일 append/publish
     //    (이미 크레딧된 틱과는 엔진 멱등 키로 dedup된다)
-    const settled = await persistAndPublishKothEvents(
+    const settled = await persistAndPublishScoringEvents(
       deps,
       eventId,
+      event.slug,
       [
         ...computeHoldPointsEvents({
           eventId,
@@ -729,11 +705,25 @@ export async function autoReleaseKothHills(
       ],
     );
 
-    // 4) 소유권 해제 — capturedCount는 보존 (캡처 이력)
-    await deps.db
+    // 4) 소유권 해제 — capturedCount는 보존 (캡처 이력).
+    //    H1(review-infra): SELECT(3단계 조회)와 UPDATE 사이에 동시 캡처가
+    //    소유권을 덮어쓴 경우의 lost update를 방지한다 — 읽은 소유권
+    //    조건부 UPDATE, 0행이면 이미 전이된 것이므로 자동 해제를 skip한다.
+    const released = await deps.db
       .update(hillStates)
       .set({ ownerTeamId: null, heldSince: null, updatedAt: now })
-      .where(eq(hillStates.hillId, r.hill.id));
+      .where(
+        and(
+          eq(hillStates.hillId, r.hill.id),
+          eq(hillStates.ownerTeamId, r.state.ownerTeamId),
+          eq(hillStates.heldSince, r.state.heldSince),
+        ),
+      )
+      .returning();
+    if (released.length === 0) {
+      // 동시 캡처가 소유권을 이미 변경 — 감사/피드/결과 생략 (다음 틱에서 재평가)
+      continue;
+    }
 
     // 5) 감사 로그 + 규칙 알림 중계 + 피드 발행
     await deps.db.insert(auditLog).values({
@@ -899,6 +889,8 @@ export function hillsRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAs
       '/events/:slug/hills',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
         const rows = await db
           .select({ hill: hills, state: hillStates, owner: teams })
           .from(hills)
@@ -922,6 +914,8 @@ export function hillsRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAs
       '/events/:slug/hills/:hillId',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const hill = await findHill(event.id, req.params.hillId);
         return hillWithState(hill);
       },
@@ -1002,7 +996,7 @@ export function hillsRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAs
             `Hill is not active (current: ${hill.status})`,
           );
         }
-        if (!isCapturableStatus(event.status)) {
+        if (!isSubmittableStatus(event.status)) {
           throw app.httpErrors.conflict(
             `Captures are accepted only when the event is live or published (current: ${event.status})`,
           );
@@ -1016,18 +1010,17 @@ export function hillsRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAs
           );
         }
 
-        // 팀당 캡처 레이트 리밋 (M-2 — submissions.ts Redis 패턴: INCR + EXPIRE 60s).
+        // 팀당 캡처 레이트 리밋 (M-2 — H2 공통 헬퍼 rateLimitHit:
+        // INCR + EXPIRE 60s, 초과 시 429 + Retry-After + 감사).
         // 키는 호출 팀 기준 — 다중 계정/IP의 캡처 스팸을 팀 단위로 제한한다.
         const rlKey = `rl:${event.id}:${userTeams[0].team.id}:captures`;
-        const rlCount = await deps.redis.incr(rlKey);
-        if (rlCount === 1) await deps.redis.expire(rlKey, 60);
         const rlLimit =
           ((event.config as EventConfig).koth as {
             rateLimits?: { capturesPerMinPerTeam?: number };
           } | undefined)?.rateLimits?.capturesPerMinPerTeam ??
           DEFAULT_CAPTURES_PER_MIN_PER_TEAM;
-        if (rlCount > rlLimit) {
-          const ttl = await deps.redis.ttl(rlKey);
+        const rl = await rateLimitHit(deps.redis, rlKey, rlLimit);
+        if (!rl.allowed) {
           await db.insert(auditLog).values({
             eventId: event.id,
             actor: { type: 'user', id: user.id, name: user.displayName },
@@ -1035,11 +1028,11 @@ export function hillsRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAs
             after: {
               teamId: userTeams[0].team.id,
               hillId: hill.id,
-              count: rlCount,
+              count: rl.count,
               limit: rlLimit,
             },
           });
-          reply.header('Retry-After', String(ttl > 0 ? ttl : 60));
+          reply.header('Retry-After', String(rl.retryAfterSec));
           throw app.httpErrors.tooManyRequests('Capture rate limit exceeded');
         }
 
@@ -1168,11 +1161,16 @@ export function hillsRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAs
         // 원장 append는 트랜잭션 밖(멱등 — UNIQUE 키 dedup으로 안전).
         const { updatedState, issuedToken } = await db.transaction(async (tx) => {
           // 토큰 병합을 위해 트랜잭션 내 언덕 행 재읽기 — 동시 캡처의 토큰
-          // 쓰기 손실(read-modify-write 경합)을 줄인다
+          // 쓰기 손실(read-modify-write 경합)을 줄인다.
+          // 동시성 M3: SELECT ... FOR UPDATE로 행을 선점한다 — 일반 SELECT는
+          // READ COMMITTED에서 행을 잠그지 않아 두 동시 캡처가 각자 다른
+          // base config로 통째 UPDATE → 먼저 커밋된 토큰이 유실될 수 있다.
+          // 행 잠금은 동시 캡처의 config read-modify-write를 직렬화한다.
           const [fresh] = await tx
             .select()
             .from(hills)
-            .where(eq(hills.id, hill.id));
+            .where(eq(hills.id, hill.id))
+            .for('update');
           const baseConfig = (fresh?.config ??
             hill.config) as Record<string, unknown>;
 
@@ -1273,10 +1271,12 @@ export function hillsRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAs
                 },
               });
 
-        // 원장 append + 리더보드 반영/발행 (배칭 1회) — 정산 + 토큰 보너스 + 규칙 초안
-        const scoringEvents = await persistAndPublishKothEvents(
+        // 원장 append + 리더보드 반영/발행 (배칭 1회 — H1 공통 헬퍼) —
+        // 정산 + 토큰 보너스 + 규칙 초안
+        const scoringEvents = await persistAndPublishScoringEvents(
           deps,
           event.id,
+          event.slug,
           [...settleDrafts, ...tokenDrafts, ...(captureRules?.events ?? [])],
         );
 

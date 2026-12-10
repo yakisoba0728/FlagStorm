@@ -13,21 +13,11 @@ import { useEventSocket } from '../hooks/useEventSocket';
 import { LeaderboardTable } from '../components/LeaderboardTable';
 import { KingOfTheHillCard } from '../components/KingOfTheHillCard';
 import { KingOfTheHillCaptureStatus } from '../components/KingOfTheHillCaptureStatus';
-
-/** 이벤트 상태 배지 스타일 (EventBoardPage와 동일 매핑) */
-const STATUS_BADGE_CLASS: Record<string, string> = {
-  draft: 'badge badge-draft',
-  published: 'badge',
-  live: 'badge badge-live',
-  scoring: 'badge badge-live',
-  finished: 'badge badge-finished',
-  archived: 'badge badge-archived',
-};
-
-/** 서버 액션 게이트(hills.ts isSubmittableStatus)와 동일 — live/published만 캡처 허용 */
-function isActionableStatus(status: string): boolean {
-  return status === 'live' || status === 'published';
-}
+import {
+  STATUS_BADGE_CLASS,
+  eventStatusLabelKey,
+  isActionableStatus,
+} from '../components/eventStatus';
 
 /**
  * King of the Hill 모드 화면 — 언덕 상태 보드 + 캡처 액션 + KoTH 리더보드.
@@ -60,15 +50,18 @@ export default function KingOfTheHillPage() {
     refetchInterval: 10_000,
   });
 
+  const socket = useEventSocket(slug, { token });
+  const useSocketData = socket.connected && socket.leaderboard !== null;
+
   const lbQuery = useQuery({
     queryKey: ['leaderboard', slug],
     queryFn: () => api.getLeaderboard(slug),
     enabled: slug.length > 0,
-    // WS 불가 환경 폴백 (LeaderboardPage와 동일 전략)
-    refetchInterval: 15_000,
+    // WS 연결 중에는 폴링 중단 (M3) — WS 불가 환경에서만 15초 폴백
+    // (내 팀 하이라이트용 myTeam은 마지막 REST 응답으로 유지 — 팀 구성은
+    // 드물게 변경됨). 언덕 소유권은 WS 푸시 없어 hillsQuery 10초 유지.
+    refetchInterval: useSocketData ? false : 15_000,
   });
-
-  const socket = useEventSocket(slug, { token });
 
   const [lastCapture, setLastCapture] = useState<CaptureHillResponse | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
@@ -98,7 +91,6 @@ export default function KingOfTheHillPage() {
   const event = eventQuery.data;
   const hills = hillsQuery.data ?? [];
   // WS 리더보드가 있으면 우선, 없으면 REST 폴백 (LeaderboardPage와 동일)
-  const useSocketData = socket.connected && socket.leaderboard !== null;
   const entries = useSocketData ? (socket.leaderboard ?? []) : (lbQuery.data?.entries ?? []);
   const myTeamId = lbQuery.data?.myTeam?.teamId ?? null;
 
@@ -120,9 +112,7 @@ export default function KingOfTheHillPage() {
   // 이벤트 상태 반사 (리뷰 MEDIUM): live/published에서만 캡처 액션 허용 —
   // 서버 게이트(hills.ts isSubmittableStatus)와 동일 조건
   const actionsEnabled = isActionableStatus(event.status);
-  const statusLabel = t(
-    `home.status${event.status.charAt(0).toUpperCase()}${event.status.slice(1)}`,
-  );
+  const statusLabel = t(eventStatusLabelKey(event.status));
 
   return (
     <div>
@@ -137,7 +127,7 @@ export default function KingOfTheHillPage() {
               {useSocketData ? t('leaderboard.live') : t('leaderboard.polling')}
             </span>
             <span
-              className={STATUS_BADGE_CLASS[event.status] ?? 'badge'}
+              className={STATUS_BADGE_CLASS[event.status]}
               style={{ marginLeft: '0.4rem' }}
             >
               {statusLabel}

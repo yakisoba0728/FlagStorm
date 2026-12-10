@@ -8,14 +8,15 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** 회원가입 페이지 — 이메일/비밀번호/표시 이름/로케일 검증 후 가입 */
 export default function RegisterPage() {
-  const { t } = useI18n();
+  const { t, locale: currentLocale } = useI18n();
   const { register } = useAuth();
   const navigate = useNavigate();
 
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [locale, setLocale] = useState<'ko' | 'en'>('ko');
+  // 계정 로케일 기본값 = 현재 UI 로케일 (NFR-5 — 대회별 기본 로케일 반영)
+  const [locale, setLocale] = useState<'ko' | 'en'>(currentLocale);
   const [nameError, setNameError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);

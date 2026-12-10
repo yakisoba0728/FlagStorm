@@ -60,6 +60,8 @@ export type ScoringEventType =
   | 'FIRST_BLOOD'
   | 'SECOND_BLOOD'
   | 'HINT_COST'
+  /** FR-J10 — hintRefundPolicy='full'일 때 정답 솔브 시 힌트 비용 환불 */
+  | 'HINT_REFUND'
   | 'DECAY_APPLY'
   | 'AD_ATTACK_POINT'
   | 'AD_DEFENSE_POINT'
@@ -169,6 +171,12 @@ export interface JeopardyEventConfig {
   secondBloodBonus?: number;
   hintDefaultCost?: number;
   decayDefault?: DecayConfig;
+  /**
+   * FR-J10 힌트 환불 정책 — 'none'(기본): 구매 비용을 문제 풀이 여부와
+   * 무관하게 차감. 'full': 문제를 정답으로 풀면 해당 (팀, 문제)의 힌트
+   * 비용 합을 HINT_REFUND 원장 이벤트로 환불한다.
+   */
+  hintRefundPolicy?: 'none' | 'full';
 }
 
 export interface AttackDefenseEventConfig {
@@ -186,6 +194,11 @@ export interface AttackDefenseEventConfig {
   basePointsPerAttack?: number;
   /** FR-A3: 공격 증거(payload) 자동 검증 정규식 (미지정 시 즉시 승인) */
   attackEvidenceRegex?: string;
+  /**
+   * FR-A11 자사 서비스 공격 정책 — 'reject': 자사 서비스 공격 거부,
+   * 'half_points'(기본): 부분 점수. 미지정 시 라우트 기본값(half_points).
+   */
+  ownServiceFlagPolicy?: 'reject' | 'half_points';
   /** M-2: 공격/재시작 팀당 분당 레이트 리밋 (미지정 시 라우트 기본값) */
   rateLimits?: {
     attacksPerMinPerTeam?: number;
@@ -1043,7 +1056,16 @@ export interface ExportResponse {
 // ─────────────────────────────────────────────
 
 export type WsClientMessage =
-  | { type: 'subscribe'; channels: WsChannel[] }
+  | {
+      type: 'subscribe';
+      channels: WsChannel[];
+      /**
+       * FR-R2 재연결 갭 충전 — 이 seq 이상(`seq >= fromSeq`)의 피드 항목 재생
+       * 요청 (클라이언트 계약: lastSeenSeq + 1 = 클라이언트가 요청하는 첫 seq).
+       * 미지정 시 현행 스냅샷 동작. 재생은 최근 항목으로 게이트된다(서버 상한).
+       */
+      fromSeq?: number;
+    }
   | { type: 'unsubscribe'; channels: WsChannel[] }
   | { type: 'submit'; requestId: string; submission: SubmitFlagRequest; challengeSlug: string };
 
@@ -1118,6 +1140,7 @@ export const DEFAULT_EVENT_CONFIG: EventConfig = {
     flagNormalization: { trim: true, caseInsensitive: false },
     hintDefaultCost: 0,
     decayDefault: { type: 'none' },
+    hintRefundPolicy: 'none',
   },
   attackDefense: {
     checkIntervalSec: 30,
@@ -1126,6 +1149,7 @@ export const DEFAULT_EVENT_CONFIG: EventConfig = {
     defenseWeight: 1.0,
     restartPolicy: 'unlimited',
     instanceTtl: { idleStopMin: 30, destroyHr: 4 },
+    ownServiceFlagPolicy: 'half_points',
   },
   koth: {
     holdRatePerSec: 1,
@@ -1269,6 +1293,7 @@ export const eventConfigInputSchema = z.object({
       secondBloodBonus: z.number().int().min(0).max(100000).optional(),
       hintDefaultCost: z.number().int().min(0).max(100000).optional(),
       decayDefault: decayConfigSchema.optional(),
+      hintRefundPolicy: z.enum(['none', 'full']).optional(),
     })
     .optional(),
   attackDefense: z
@@ -1289,6 +1314,10 @@ export const eventConfigInputSchema = z.object({
       // M2 공격 채점 확장 (H-1/Finding 4) — 공격 배점/증거 검증/레이트 리밋
       basePointsPerAttack: z.number().int().min(1).max(100000).optional(),
       attackEvidenceRegex: z.string().min(1).max(500).optional(),
+      // FR-A11 — 자사 서비스 공격 정책 (미지정 시 라우트 기본값 half_points)
+      ownServiceFlagPolicy: z
+        .enum(['reject', 'half_points'])
+        .optional(),
       rateLimits: z
         .object({
           attacksPerMinPerTeam: z.number().int().min(1).max(10000).optional(),

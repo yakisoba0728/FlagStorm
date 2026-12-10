@@ -107,6 +107,17 @@ async function buildHillsTestApp(
   };
 }
 
+/**
+ * 60초 에폭 경계에 정렬한 현재 시각 — 홀딩 정산 결정성용.
+ * computeHoldPointsEvents는 크레딧 종료를 60초 창 경계로 정렬한다
+ * (endAligned). 정렬되지 않은 now를 주입하면 부분 창이 잘려 기댓값이
+ * 실행 시점에 따라 흔들리므로, 홀딩 점수 기댓값을 가진 테스트는 이 헬퍼로
+ * 기준 시각을 고정한다 (서버 프로덕션 틱도 에폭 정렬 — index.ts 참조).
+ */
+function alignedNow(): Date {
+  return new Date(Math.floor(Date.now() / 60_000) * 60_000);
+}
+
 describe('KoTH 언덕 API', () => {
   let ctx: TestContext;
 
@@ -400,8 +411,9 @@ describe('KoTH 언덕 API', () => {
     // 팀1 캡처
     await captureHill(slug, hill.id, headers, { flag: 'FLAGSTORM{koth-hold}' });
 
-    // 홀딩 시작을 130.5초 전으로 백데이트 (결정적 정수초 130)
-    const ref = new Date();
+    // 홀딩 시작을 130.5초 전으로 백데이트 (결정적 정수초 130).
+    // 기준 시각을 에폭 정렬 — endAligned 절단으로 기댓값이 흔들리는 것을 방지.
+    const ref = alignedNow();
     await ctx.db
       .update(hillStates)
       .set({ heldSince: new Date(ref.getTime() - 130_500) })
@@ -560,8 +572,8 @@ describe('KoTH 언덕 API', () => {
     });
     await captureHill(slug, hill.id, headers, { flag: 'FLAGSTORM{koth-accrue}' });
 
-    // 홀딩 시작 백데이트 → 결정적 130 정수초
-    const now = new Date();
+    // 홀딩 시작 백데이트 → 결정적 130 정수초 (에폭 정렬 now — endAligned 절단과 일치)
+    const now = alignedNow();
     await ctx.db
       .update(hillStates)
       .set({ heldSince: new Date(now.getTime() - 130_500) })
@@ -847,8 +859,8 @@ describe('KoTH 언덕 API', () => {
       flag: 'FLAGSTORM{koth-rot}',
     });
 
-    // 양 언덕 홀딩 백데이트 (130 정수초)
-    const now = new Date();
+    // 양 언덕 홀딩 백데이트 (130 정수초 — 에폭 정렬 now로 결정적)
+    const now = alignedNow();
     await ctx.db
       .update(hillStates)
       .set({ heldSince: new Date(now.getTime() - 130_000) })
@@ -880,8 +892,8 @@ describe('KoTH 언덕 API', () => {
     });
     await captureHill(slug, hill.id, headers, { flag: 'FLAGSTORM{koth-ar}' });
 
-    // 홀딩 시작을 유예(10분) 초과로 백데이트 — 11분 전
-    const now = new Date();
+    // 홀딩 시작을 유예(10분) 초과로 백데이트 — 11분 전 (에폭 정렬 now)
+    const now = alignedNow();
     await ctx.db
       .update(hillStates)
       .set({ heldSince: new Date(now.getTime() - 11 * 60_000) })
@@ -998,9 +1010,12 @@ describe('KoTH 언덕 API', () => {
     ).json() as CaptureHillResponse;
     expect(cap.captured).toBe(true);
 
-    // 토큰(ttl 10s) 만료 + 홀딩 65 정수초 — 동일 평가 시각에서 둘 다 Generation
+    // 토큰(ttl 10s) 만료 + 홀딩 65 정수초 — 동일 평가 시각에서 둘 다 Generation.
+    // tickNow를 60초 경계로 올림 정렬(ceil) — 토큰 만료(issuedAt+10s) 이후이면서
+    // endAligned 절단이 없는 결정적 홀딩 크레딧(65초)을 보장한다.
     const tickNow = new Date(
-      new Date(cap.token!.issuedAt).getTime() + 11_000,
+      Math.ceil((new Date(cap.token!.issuedAt).getTime() + 11_000) / 60_000) *
+        60_000,
     );
     await ctx.db
       .update(hillStates)
@@ -1187,8 +1202,8 @@ describe('KoTH 언덕 API', () => {
         payload: { flag: 'FLAGSTORM{koth-rule-rel}' },
       });
 
-      // 홀딩 시작 백데이트 (유예 기본 10분 초과 — 11분 전)
-      const releasedNow = new Date();
+      // 홀딩 시작 백데이트 (유예 기본 10분 초과 — 11분 전, 에폭 정렬 기준)
+      const releasedNow = alignedNow();
       await ruleCtx.db
         .update(hillStates)
         .set({ heldSince: new Date(releasedNow.getTime() - 11 * 60_000) })

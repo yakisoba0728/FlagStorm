@@ -1,66 +1,32 @@
 /**
  * 실시간 계층 순수 헬퍼 — DB/Redis 없이 단위 테스트 가능.
- * 버킷 매핑은 채점 원장 폴드 매핑(ADR-004)과 미러링한다.
+ *
+ * 버킷 매핑의 진실 원천은 ledger/buckets.ts (채점 원장 폴드 매핑, ADR-004)다.
+ * 이 모듈은 실시간 계층consumer 편의를 위해 재노출한다 — 매핑이 두 곳에
+ * 미러링되어 총점 = Σ버킷 불변식이 갈라지는 것을 막는다.
  */
 import type { ScoreBreakdown } from '@flagstorm/shared';
+import {
+  EMPTY_BREAKDOWN as CANONICAL_EMPTY_BREAKDOWN,
+  scoringTypeToBucket,
+  type Bucket as CanonicalBucket,
+} from '../ledger/buckets.js';
 
-/** 점수 분해 버킷 (ScoreBreakdown 키) */
-export type Bucket = keyof ScoreBreakdown;
+/** 점수 분해 버킷 (ScoreBreakdown 키) — 정원은 ledger/buckets */
+export type Bucket = CanonicalBucket;
 
-/** 모든 버킷이 0인 빈 분해 — Redis 해시 필드 누수 시 기본값 */
-export const EMPTY_BREAKDOWN: ScoreBreakdown = {
-  jeopardy: 0,
-  attack: 0,
-  defense: 0,
-  koth: 0,
-  bonus: 0,
-  penalty: 0,
-  range: 0,
-};
+/** 모든 버킷이 0인 빈 분해 — Redis 해시 필드 누수 시 기본값 (정원 재노출) */
+export const EMPTY_BREAKDOWN: ScoreBreakdown = CANONICAL_EMPTY_BREAKDOWN;
 
 /**
- * 채점 이벤트 타입 → 분해 버킷 매핑.
- *
- * - FLAG_SOLVED / FIRST_BLOOD / SECOND_BLOOD / HINT_COST → jeopardy
- * - AD_ATTACK_POINT → attack
- * - AD_DEFENSE_POINT / AD_DOWNTIME_PENALTY → defense
- * - KOTH_HOLD / KOTH_CAPTURE_BONUS → koth
- * - PHASE_BONUS → bonus
- * - RULE_EFFECT → pointsDelta >= 0 이면 bonus, 음수면 penalty
- * - DECAY_APPLY / ADMIN_ADJUSTMENT → penalty
- * - RANGE_OBJECTIVE_POINT / RANGE_UPTIME_BONUS / RANGE_QUOTA_PENALTY → range
- * - 미등록 타입 → bonus (중립 기본값; total = Σ버킷 불변식 유지)
+ * 채점 이벤트 타입 → 분해 버킷 매핑 (정원 ledger/buckets.ts 재노출).
+ * 요약: jeopardy(FLAG_SOLVED/FIRST_BLOOD/SECOND_BLOOD/HINT_COST),
+ * attack(AD_ATTACK_POINT), defense(AD_DEFENSE_POINT/AD_DOWNTIME_PENALTY),
+ * koth(KOTH_HOLD/KOTH_CAPTURE_BONUS), bonus(PHASE_BONUS + 양수 RULE_EFFECT),
+ * penalty(DECAY_APPLY/ADMIN_ADJUSTMENT + 음수 RULE_EFFECT),
+ * range(RANGE_*), 미등록 타입 → bonus (중립 기본값; total = Σ버킷 불변식 유지).
  */
-export function scoringTypeToBucket(type: string, pointsDelta?: number): Bucket {
-  switch (type) {
-    case 'FLAG_SOLVED':
-    case 'FIRST_BLOOD':
-    case 'SECOND_BLOOD':
-    case 'HINT_COST':
-      return 'jeopardy';
-    case 'AD_ATTACK_POINT':
-      return 'attack';
-    case 'AD_DEFENSE_POINT':
-    case 'AD_DOWNTIME_PENALTY':
-      return 'defense';
-    case 'KOTH_HOLD':
-    case 'KOTH_CAPTURE_BONUS':
-      return 'koth';
-    case 'PHASE_BONUS':
-      return 'bonus';
-    case 'RULE_EFFECT':
-      return (pointsDelta ?? 0) >= 0 ? 'bonus' : 'penalty';
-    case 'DECAY_APPLY':
-    case 'ADMIN_ADJUSTMENT':
-      return 'penalty';
-    case 'RANGE_OBJECTIVE_POINT':
-    case 'RANGE_UPTIME_BONUS':
-    case 'RANGE_QUOTA_PENALTY':
-      return 'range';
-    default:
-      return 'bonus';
-  }
-}
+export { scoringTypeToBucket };
 
 /** 랭크 계산 입력 — teamId와 총점만 있으면 충분 */
 export interface Rankable {

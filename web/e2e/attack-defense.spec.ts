@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { promoteToOrganizer, registerViaUi } from './helpers';
 
 /**
  * FlagStorm M2 (Attack & Defense) 브라우저 E2E — 헌장 §5 게이트 증거.
@@ -34,22 +35,6 @@ const SERVICE_NAME = 'E2E Web Service';
 const TEAM_NAME = 'E2E Alpha';
 const ATTACK_EVIDENCE = 'FLAG{e2e_attack_evidence}';
 
-/** 회원가입 (UI) — 로케일 English 고정 (어션 문구를 en 리소스로 단정) */
-async function registerViaUi(
-  page: Page,
-  displayName: string,
-  email: string,
-): Promise<void> {
-  await page.goto('/register');
-  await page.getByLabel('Display name').fill(displayName);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.locator('#register-locale').selectOption('en');
-  await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('.auth-state')).toContainText(displayName);
-}
-
 /** 이벤트 상태를 published → live로 전이 (워커 시동: onEventWentLive) */
 async function goLive(page: Page, slug: string): Promise<void> {
   const pub = await page.request.patch(`/api/events/${slug}/status`, {
@@ -68,8 +53,9 @@ test('A&D flow: event → service create → attack submit → leaderboard', asy
 }) => {
   const email = `e2e-ad-main-${RUN}@flagstorm.test`;
 
-  // ── 1. 회원가입 (UI) ──
-  await registerViaUi(page, 'E2E AD Player', email);
+  // ── 1. 회원가입 (UI) — 이벤트 생성 권한(F4: organizer/admin)을 위해 승격 ──
+  await registerViaUi(page, 'E2E AD Player', email, PASSWORD);
+  await promoteToOrganizer(email);
 
   // ── 2. 이벤트 생성 (UI 모달 — A&D 모드만 선택) ──
   await page.getByRole('button', { name: /\+ Create event/ }).click();
@@ -160,8 +146,10 @@ test('A&D 상태 반사: finished 이벤트에서 액션 비활성', async ({ pa
   const slug = `e2e-ad-finished-${RUN}`;
 
   // 회원가입 먼저 (API 시드는 세션 쿠키 필요 — page.request는 브라우저
-  // 컨텍스트의 세션을 공유한다)
-  await registerViaUi(page, 'E2E AD Finished', `e2e-ad-finished-${RUN}@flagstorm.test`);
+  // 컨텍스트의 세션을 공유한다). 이벤트/API 생성 권한(F4)을 위해 승격.
+  const finishedEmail = `e2e-ad-finished-${RUN}@flagstorm.test`;
+  await registerViaUi(page, 'E2E AD Finished', finishedEmail, PASSWORD);
+  await promoteToOrganizer(finishedEmail);
 
   // 이벤트 + 팀 + 서비스 (API 시드), live → finished 전이
   const eventRes = await page.request.post('/api/events', {

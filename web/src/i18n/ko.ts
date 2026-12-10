@@ -416,6 +416,7 @@ export const ko = {
     actionSnapshot: '스냅샷',
     actionDestroy: '파기',
     actionPending: '처리 중…',
+    actionDone: '"{action}" 액션이 적용되었습니다 — 상태: {status}',
     nodeCount: '노드 {count}개',
     objectiveCount: '목표 {count}개',
     versionLabel: 'v{version}',
@@ -482,6 +483,7 @@ export const ko = {
   },
   admin: {
     heading: '대회 운영',
+    accessDenied: '운영 도구는 author 이상의 역할이 필요합니다',
     challenges: '문제 관리',
     newChallenge: '새 문제',
     editChallenge: '문제 수정',
@@ -624,6 +626,7 @@ export const ko = {
     stats: {
       heading: '통계 대시보드',
       refresh: '새로고침',
+      refreshDone: '통계를 갱신했습니다',
       loadError: '통계를 불러오지 못했습니다',
       empty: '아직 통계 데이터가 없습니다',
       submissionIntensity: '제출 강도 (시간별)',

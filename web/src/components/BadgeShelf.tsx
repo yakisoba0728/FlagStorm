@@ -42,7 +42,13 @@ export function BadgeShelf({ catalog, earned }: BadgeShelfProps) {
             style={
               isEarned
                 ? undefined
-                : { opacity: 0.45, filter: 'grayscale(1)' }
+                : // 잠김 배지: opacity 0.45는 AA(4.5:1) 미달 — 명시적 muted
+                  // 색상(bg-hover 배경 + text-muted 글자)으로 대비 확보 (NFR-4 1.4.3)
+                  {
+                    background: 'var(--bg-hover)',
+                    color: 'var(--text-muted)',
+                    filter: 'grayscale(1)',
+                  }
             }
             title={badge.description ?? undefined}
           >

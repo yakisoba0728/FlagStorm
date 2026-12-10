@@ -44,6 +44,7 @@ import {
 } from './mappers.js';
 import { assertEventWriter, badRequest, findEventBySlug, findUserTeamsInEvent } from './helpers.js';
 import { requireAuth, requireRole } from './auth.js';
+import { hasReDoSRisk } from '../engines/jeopardy.js';
 
 const MODES = [
   'jeopardy',
@@ -114,34 +115,47 @@ export const eventConfigSchema = z.object({
         .object({ trim: z.boolean(), caseInsensitive: z.boolean() })
         .partial()
         .optional(),
-      firstBloodBonus: z.number().int().optional(),
-      secondBloodBonus: z.number().int().optional(),
-      hintDefaultCost: z.number().int().min(0).optional(),
+      // 범위 경계는 shared eventConfigInputSchema와 정렬 (scoring-b M3 —
+      // mergeEventConfig ZodError가 500이 되지 않도록 로컬 게이트가 먼저
+      // 동일한 범위를 강제한다)
+      firstBloodBonus: z.number().int().min(0).max(100000).optional(),
+      secondBloodBonus: z.number().int().min(0).max(100000).optional(),
+      hintDefaultCost: z.number().int().min(0).max(100000).optional(),
       decayDefault: decaySchema.optional(),
+      // FR-J10 — 힌트 환불 정책 (기본 'none': 환불 없음)
+      hintRefundPolicy: z.enum(['none', 'full']).optional(),
     })
     .optional(),
   attackDefense: z
     .object({
-      checkIntervalSec: z.number().int().positive().optional(),
-      defenseRatePerSec: z.number().positive().optional(),
-      attackWeight: z.number().positive().optional(),
-      defenseWeight: z.number().positive().optional(),
-      downtimePenaltyPerMin: z.number().nonnegative().optional(),
+      // 범위 경계는 shared eventConfigInputSchema와 정렬 (scoring-b M3)
+      checkIntervalSec: z.number().int().min(5).max(3600).optional(),
+      defenseRatePerSec: z.number().int().min(1).max(10000).optional(),
+      attackWeight: z.number().positive().max(100).optional(),
+      defenseWeight: z.number().positive().max(100).optional(),
+      downtimePenaltyPerMin: z.number().int().min(0).max(10000).optional(),
       restartPolicy: z.enum(['unlimited', 'limited', 'auto']).optional(),
-      maxRestarts: z.number().int().nonnegative().optional(),
+      maxRestarts: z.number().int().min(1).max(1000).optional(),
       instanceTtl: z
         .object({
-          idleStopMin: z.number().int().positive(),
-          destroyHr: z.number().positive(),
+          idleStopMin: z.number().int().min(1).max(1440),
+          destroyHr: z.number().int().min(1).max(168),
         })
         .partial()
         .optional(),
       // M2 공격 채점 확장 (H-1/Finding 4) — 요청 스키마에서 제거된 basePoints를
       // 이벤트 설정에서 파생 + 증거 자동 검증 (공격 제출 핸들러 소비)
-      basePointsPerAttack: z.number().int().positive().max(100000).optional(),
+      basePointsPerAttack: z.number().int().min(1).max(100000).optional(),
+      // FR-A11 — 자사 서비스 공격 정책 (미지정 시 라우트 기본값 half_points)
+      ownServiceFlagPolicy: z.enum(['reject', 'half_points']).optional(),
       // 보안 리뷰 M-2(fail-open 수정): 설정 시점 정규식 검증 — 잘못된 패턴은
       // 400으로 거부되어 유효하지 않은 정규식이 이벤트 설정에 영속되지 않는다.
       // (공격 제출 시점의 fail-closed 처리는 services.ts 공격 핸들러가 담당)
+      // security M-2: 유효성 외에 ReDoS 위험 패턴(중첩 수량사/모호한 선택지)도
+      // 거부한다 — attackEvidenceRegex는 공격 제출마다 synchronous test되는
+      // 패턴이므로 catastrophic backtracking 시 이벤트 루프_blocking 위험.
+      // 판정 휴리스틱은 엔진(engines/jeopardy.ts hasReDoSRisk)과 단일 진실
+      // 원천을 공유한다.
       attackEvidenceRegex: z
         .string()
         .min(1)
@@ -150,12 +164,12 @@ export const eventConfigSchema = z.object({
           (value) => {
             try {
               new RegExp(value);
-              return true;
             } catch {
               return false;
             }
+            return !hasReDoSRisk(value);
           },
-          'attackEvidenceRegex must be a valid regular expression',
+          'attackEvidenceRegex must be a valid regular expression without catastrophic backtracking risk (e.g. avoid nested quantifiers like (a+)+)',
         )
         .optional(),
       // M-2: 공격/재시작 팀당 레이트 리밋 (미지정 시 라우트 기본값)
@@ -169,17 +183,22 @@ export const eventConfigSchema = z.object({
     .optional(),
   koth: z
     .object({
-      holdRatePerSec: z.number().positive().optional(),
+      // 범위 경계는 shared eventConfigInputSchema와 정렬 (scoring-b M3 —
+      // 음수 bonus 같은 비정상 값은 설정 시점 400)
+      holdRatePerSec: z.number().int().min(1).max(10000).optional(),
       captureToken: z
         .object({
           enabled: z.boolean(),
-          ttlSec: z.number().int().positive(),
-          bonus: z.number(),
+          ttlSec: z.number().int().min(10).max(86400),
+          bonus: z.number().int().min(0).max(100000),
         })
         .partial()
         .optional(),
       rotation: z
-        .object({ enabled: z.boolean(), intervalMin: z.number().int().positive() })
+        .object({
+          enabled: z.boolean(),
+          intervalMin: z.number().int().min(1).max(10080),
+        })
         .partial()
         .optional(),
       // FR-K8: AFK 홀더 자동 해제 유예 기간(분) — 미지정 시 워커 기본 10분
@@ -190,6 +209,17 @@ export const eventConfigSchema = z.object({
           capturesPerMinPerTeam: z.number().int().positive().max(10000).optional(),
         })
         .optional(),
+    })
+    .optional(),
+  // 하이브리드 페이즈 (FR-H1..H5) — shared eventConfigInputSchema와 동일 형태.
+  // 누락 시 zod가 unknown 키를 strip해 config.hybrid가 PATCH로 설정되지
+  // 않는다 (phases.ts가 event.config.hybrid.autoAdvance를 읽는다).
+  hybrid: z
+    .object({
+      aggregateStrategy: z
+        .enum(['sum', 'weighted', 'carry_forward', 'replacement'])
+        .optional(),
+      autoAdvance: z.boolean().optional(),
     })
     .optional(),
   // M5 Cyber Range (FR-C1..C4) — shared eventConfigInputSchema와 동일 형태
@@ -334,7 +364,18 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
         const body = parsed.data;
         const user = req.user;
         if (!user) throw app.httpErrors.unauthorized();
-        const config = mergeEventConfig(body.config as Partial<EventConfig> | undefined);
+        // scoring-b M3 — mergeEventConfig(shared Zod 스키마)의 ZodError를
+        // 400으로 매핑한다. 로컬 eventConfigSchema가 1차 게이트지만 경계
+        // 오차가 있으면 500이 된다 (예: rateLimits 상한 초과).
+        let config: EventConfig;
+        try {
+          config = mergeEventConfig(body.config as Partial<EventConfig> | undefined);
+        } catch (err) {
+          if (err instanceof z.ZodError || (err as { name?: string }).name === 'ZodError') {
+            throw badRequest(app, err as z.ZodError);
+          }
+          throw err;
+        }
         let row;
         try {
           [row] = await db
@@ -414,15 +455,26 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
         }
 
         // 중첩 부분 패치 — 기존 config에 deep-merge 후 기본값 채움
-        const nextConfig =
-          body.config !== undefined
-            ? mergeEventConfig(
-                deepMergeConfig(
-                  event.config as EventConfig,
-                  body.config as DeepPartial<EventConfig>,
-                ),
-              )
-            : (event.config as EventConfig);
+        // (scoring-b M3 — mergeEventConfig ZodError는 400으로 매핑, POST와 동일)
+        let nextConfig: EventConfig = event.config as EventConfig;
+        if (body.config !== undefined) {
+          try {
+            nextConfig = mergeEventConfig(
+              deepMergeConfig(
+                event.config as EventConfig,
+                body.config as DeepPartial<EventConfig>,
+              ),
+            );
+          } catch (err) {
+            if (
+              err instanceof z.ZodError ||
+              (err as { name?: string }).name === 'ZodError'
+            ) {
+              throw badRequest(app, err as z.ZodError);
+            }
+            throw err;
+          }
+        }
 
         const updates: Partial<typeof events.$inferInsert> = { updatedAt: new Date() };
         if (body.name !== undefined) updates.name = body.name;
@@ -450,12 +502,24 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
           before: before as unknown as Record<string, unknown>,
           after: after as unknown as Record<string, unknown>,
         });
-        // ADR-004 내구성 — live/scoring 전이 시 리더보드 복원 + 스냅샷 스케줄링
+        // ADR-004 내구성 — live/scoring 전이 시 리더보드 복원 + 스냅샷 스케줄링.
+        // 관측성 M-2: 훅 실패(Redis 블리프 등)가 전이를 실패시키지 않는다 —
+        // 상태 업데이트+감사 로그는 이미 커밋됐으므로 500을 내면 재시도도
+        // no-op early return으로 훅이 재실행되지 않는다. 실패는 로그로 남기고
+        // 전이는 성공 처리한다 (복구: 지속적 스윕이 워커 없는 live/scoring
+        // 이벤트에 ensureDurable을 재호출하는 경로가 담당 — index.ts 권장).
         if (
           statusChanged &&
           (body.status === 'live' || body.status === 'scoring')
         ) {
-          await deps.onEventWentLive?.(event.id);
+          try {
+            await deps.onEventWentLive?.(event.id);
+          } catch (err) {
+            req.log.warn(
+              { err, eventId: event.id },
+              'onEventWentLive hook failed — event may lack workers until durable bootstrap is retried',
+            );
+          }
         }
         return after;
       },
@@ -517,8 +581,16 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
           after: { status: after.status },
         });
         // ADR-004 내구성 — live/scoring 전이 시 리더보드 복원 + 스냅샷 스케줄링
+        // (관측성 M-2: 훅 실패는 전이를 실패시키지 않는다 — PATCH /:slug와 동일)
         if (next === 'live' || next === 'scoring') {
-          await deps.onEventWentLive?.(event.id);
+          try {
+            await deps.onEventWentLive?.(event.id);
+          } catch (err) {
+            req.log.warn(
+              { err, eventId: event.id },
+              'onEventWentLive hook failed — event may lack workers until durable bootstrap is retried',
+            );
+          }
         }
         return after;
       },

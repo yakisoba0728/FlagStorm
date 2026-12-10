@@ -140,9 +140,23 @@ export interface HoldPointsInput {
 /**
  * 홀딩 점수 이벤트를 계산한다 (FR-K2).
  *
- * 모델: [시작, now] 구간을 60초 정렬 창(에폭 기준)으로 분할하고, 창당
- * KOTH_HOLD 1건을 방출한다 — 이벤트 폭증 방지(배칭). 각 창의 점수는
+ * 모델: [시작, 크레딧 종료] 구간을 60초 정렬 창(에폭 기준)으로 분할하고,
+ * 창당 KOTH_HOLD 1건을 방출한다 — 이벤트 폭증 방지(배칭). 각 창의 점수는
  * `holdRatePerSec × 창 내 정수초`이다.
+ *
+ * 창 경계 정렬 (M1/scoring-b): 크레딧 종료를 `floor(now/60s)×60s`로 정렬한다.
+ * 각 창의 delta가 (창, 시작 시각)에만 의존하고 실행 시점 `now`에 의존하지
+ * 않게 되어, 틱 드리프트(setInterval 밀림/재시작 지연) 시 진행 중 창이 첫
+ * 방출 초스의 부분 초 값으로 동결되는 문제를 구조적으로 제거한다. 같은 창
+ * 안의 임의 now → 동일 출력 (드리프트 안전·멱등). 대가: 진행 중 창(아직
+ * 완료되지 않은 창)은 창 완료 시점까지 ≤59초 크레딧 지연 — 60초 틱 워커에서는
+ * 다음 틱에 정산되므로 영구 유실은 없다.
+ *
+ * 항등식: `Σ delta === holdRatePerSec × 정수초(endAligned − effStart)`,
+ * endAligned = floor(now/60s)×60s (속성 테스트 P2의 "총 정수초"는 정렬
+ * 기준 경과초로 해석). 호출자는 크레딧 후 lastCreditedAt을 `이전 시작 +
+ * 지급 정수초`로 갱신하면 서브초 잔여분이 보존되고 배치가 작아진다
+ * (증분 패턴 — 선택, 미사용 시 전체 재계산 패턴으로 동작).
  *
  * 결정성/멱등성: 키는
  * `koth_hold:{hillId}:{teamId}:{windowStartTick}:{batchStartTick}`
@@ -156,38 +170,38 @@ export interface HoldPointsInput {
  * 배치의 크레딧이 동일 키로 dedup되어 점수가 유실되므로, 배치 시작 시각으로
  * 배치 간 유실을 막는다. 재시도(같은 시작 시각)는 동일 키 → dedup 유지.
  *
- * 노 드리프트: 각 창의 정수초는 floor이지만, 구간의 마지막 창이 서브초
- * 나머지를 흡수하여 `Σ delta === holdRatePerSec × 총 경과 정수초`가
- * 항등식으로 성립한다 (속성 테스트 P2). 호출자는 크레딧 후
- * lastCreditedAt을 `이전 시작 + 지급 정수초`로 갱신하면 다음 호출에서
- * 서브초 잔여분이 보존된다.
- *
- * 방어: 시작 ≥ now, Invalid Date, 비유한 요율은 빈 배열/0 요율로 처리
- * (예외 던지지 않음).
+ * 방어: 시작 ≥ 정렬 종료, Invalid Date, 비유한 요율은 빈 배열/0 요율로
+ * 처리 (예외 던지지 않음).
  */
 export function computeHoldPointsEvents(input: HoldPointsInput): ScoringEventDraft[] {
   const { eventId, hillId, teamId, heldSince, now } = input;
   const start = (input.lastCreditedAt ?? heldSince).getTime();
   const end = now.getTime();
 
-  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return [];
+  if (Number.isNaN(start) || Number.isNaN(end)) return [];
 
   const rate = Number.isFinite(input.holdRatePerSec) ? input.holdRatePerSec : 0;
-  const totalWholeSeconds = Math.floor((end - start) / 1000);
+  const WINDOW_SEC = 60;
+  // M1: 크레딧 종료를 60초 창 경계로 정렬 — 창 delta의 실행 시점 독립성
+  // (틱 드리프트에도 진행 중 창이 동결되지 않는다).
+  const endAligned = Math.floor(end / (WINDOW_SEC * 1000)) * (WINDOW_SEC * 1000);
+
+  if (endAligned <= start) return [];
+
+  const totalWholeSeconds = Math.floor((endAligned - start) / 1000);
   if (totalWholeSeconds <= 0) return [];
 
-  const WINDOW_SEC = 60;
   const batchStartTick = Math.floor(start / 1000);
   const drafts: ScoringEventDraft[] = [];
   // 첫 창은 시작 시각이 포함된 정렬 창 (키의 windowStartTick)
   let tick = Math.floor(start / 1000 / WINDOW_SEC) * WINDOW_SEC;
   let allocated = 0;
 
-  while (tick * 1000 < end) {
+  while (tick * 1000 < endAligned) {
     const segStart = Math.max(start, tick * 1000);
-    const segEnd = Math.min(end, (tick + WINDOW_SEC) * 1000);
+    const segEnd = Math.min(endAligned, (tick + WINDOW_SEC) * 1000);
     let seconds = Math.floor((segEnd - segStart) / 1000);
-    if (segEnd >= end) {
+    if (segEnd >= endAligned) {
       // 마지막 창: 서브초 나머지를 흡수하여 총합을 정확히 맞춤 (노 드리프트)
       seconds = totalWholeSeconds - allocated;
     }
@@ -197,7 +211,8 @@ export function computeHoldPointsEvents(input: HoldPointsInput): ScoringEventDra
         teamId,
         type: 'KOTH_HOLD',
         source: 'native',
-        pointsDelta: rate * seconds,
+        // 정수 delta 계약 — 소수 요율이라도 내림 정수화 (엔진 공통 관례)
+        pointsDelta: Math.floor(rate * seconds),
         idempotencyKey: `koth_hold:${hillId}:${teamId}:${tick}:${batchStartTick}`,
         subject: {
           mode: 'koth',
@@ -265,7 +280,12 @@ export function computeCaptureTokenEvents(input: CaptureTokenInput): ScoringEven
   if (Number.isNaN(now.getTime()) || Number.isNaN(token.expiresAt.getTime())) return [];
   if (now.getTime() < token.expiresAt.getTime()) return [];
 
-  const bonus = Number.isFinite(token.bonus) ? token.bonus : config.bonus;
+  // 보너스 폴백 체인: 토큰 스냅샷 → 이벤트 설정 → 0 (비유한 값 방어)
+  const bonus = Number.isFinite(token.bonus)
+    ? token.bonus
+    : Number.isFinite(config.bonus)
+      ? config.bonus
+      : 0;
   return [
     {
       eventId,
@@ -439,13 +459,19 @@ export function computeCorruptedIntervalEvents(
   if (evaluation.state === 'valid') {
     return { events: [], notification: null };
   }
+  // Invalid Date는 toISOString()에서 throw한다 — 'invalid' 문자열로 대체하여
+  // "예외를 던지지 않는다" 계약을 지킨다 (방어적 처리).
+  const iso = (d: Date): string =>
+    d instanceof Date && !Number.isNaN(d.getTime()) ? d.toISOString() : 'invalid';
+  const startIso = iso(intervalStart);
+  const endIso = iso(intervalEnd);
   const message =
     evaluation.state === 'corrupted'
       ? `King file corrupted for hill "${hillName}" — no scoring this interval ` +
-        `(${intervalStart.toISOString()} → ${intervalEnd.toISOString()}). ` +
+        `(${startIso} → ${endIso}). ` +
         `Restore the king file with a valid team name.`
       : `King file for hill "${hillName}" has no team name — no scoring this interval ` +
-        `(${intervalStart.toISOString()} → ${intervalEnd.toISOString()}). ` +
+        `(${startIso} → ${endIso}). ` +
         `A team must write its name into the king file.`;
   return {
     events: [],
@@ -457,8 +483,8 @@ export function computeCorruptedIntervalEvents(
         eventId: input.eventId,
         state: evaluation.state,
         teamName: evaluation.teamName,
-        intervalStart: intervalStart.toISOString(),
-        intervalEnd: intervalEnd.toISOString(),
+        intervalStart: startIso,
+        intervalEnd: endIso,
       },
     },
   };

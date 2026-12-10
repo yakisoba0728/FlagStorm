@@ -86,7 +86,9 @@ export class LocalProvider implements RunnerProvider {
 
   async healthCheck(id: string): Promise<HealthProbeResult> {
     const entry = this.registry.get(id);
-    if (!entry) return { ok: false };
+    // H-3: 인스턴스 자체가 없으면 "평가 불가" — 서비스 unhealthy(ok:false)와 구분
+    if (!entry) return { ok: false, unavailable: true };
+    // stopped/destroyed는 유효한 평가 결과(프로세스 미실행 = 서비스 down)
     if (entry.handle.status === 'stopped' || entry.handle.status === 'destroyed') {
       return { ok: false };
     }

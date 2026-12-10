@@ -74,6 +74,14 @@ export interface HealthCheckEvaluation {
  *   소비한다. config는 체크 타입별 플래키 조정(예: tcp는 더 관대한 K)을 위한
  *   futuro 확장 지점으로 유지된다 — v1 상태 머신은 체크 타입과 무관하다.
  *
+ * 위임 지점 (H5/code-quality): HealthCheckWorker(workers/healthcheck.ts)의
+ * 내장 `defaultEvaluateHealth`는 이 함수와 동일한 K-of-N 시맨틱의 중복
+ * 구현이다. 이 모듈은 위임에 필요한 것 전부를 이미 export한다
+ * (`HealthState`, `HealthCheckEvaluation`, `HEALTH_CHECK_DEFAULT_K/N`,
+ * `evaluateHealthCheck`) — 워커는 `evaluateHealth` 콜백에 이 함수를
+ * 주입하면 된다 (예: `(history, result) => evaluateHealthCheck(config, result, history)`,
+ * 반환 타입은 구조적 호환).
+ *
  * 결정적: 같은 입력 → 같은 출력 (부수효과 없음).
  */
 export function evaluateHealthCheck(
@@ -140,6 +148,14 @@ export interface DefenseTickInput {
   now: Date;
   /** 옵션: 분당 다운타임 페널티 (FR-A5). 미설정/0이면 페널티 이벤트 없음 */
   downtimePenaltyPerMin?: number;
+  /**
+   * 이전 틱에서 이월된 페널티 fraction (미지정 = 0). 페널티가 틱당 1점
+   * 미만인 설정(예: 1/분 × 30초 = 0.5/틱)에서 호출자가 틱 간 누적해 장기
+   * 요율을 보존한다 — 방출된 페널티 초안의 `subject.penaltyCarry`에 이번
+   * 틱 후 잔여 fraction이 실리므로, 호출자는 이를 다음 호출의 이 필드로
+   * 되돌려주면 된다 (누적 ≥1 도달 시 정수 페널티 방출, M2/scoring-b).
+   */
+  carriedPenaltyFraction?: number;
 }
 
 /**
@@ -151,7 +167,10 @@ export interface DefenseTickInput {
  *   키 `ad_def:{serviceId}:{tickTs}`.
  * - `lastCheckOk === false` (결정적 down) && downtimePenaltyPerMin 설정(>0):
  *   AD_DOWNTIME_PENALTY 1건. delta = −floor(downtimePenaltyPerMin ×
- *   checkIntervalSec / 60), 키 `ad_pen:{serviceId}:{tickTs}`.
+ *   checkIntervalSec / 60 + 이월 fraction), 키 `ad_pen:{serviceId}:{tickTs}`.
+ *   소수 페널티(틱당 <1점)는 `carriedPenaltyFraction` 입력으로 틱 간 누적
+ *   (M2/scoring-b) — 이번 틱 후 잔여는 `subject.penaltyCarry`로 방출되어
+ *   호출자가 다음 호출에 되돌리면 장기 요율이 보존된다.
  * - `lastCheckOk === null` 또는 페널티 미설정: 빈 배열.
  *
  * 멱등성: tickTs는 `now`가 아니라 체크 주기 경계에 정렬되므로, 같은 틱 창
@@ -175,7 +194,16 @@ export function computeDefenseTickEvents(input: DefenseTickInput): ScoringEventD
   const tickTs = Math.floor(nowSec / checkIntervalSec) * checkIntervalSec;
 
   if (lastCheckOk === true) {
-    const delta = Math.floor(defenseRatePerSec * checkIntervalSec * service.weights.defense);
+    // 방어: 비유한 점수율/가중치는 0(점수율)/1(가중치)로, 음수는 0으로
+    // 클램프한다 — AD_DEFENSE_POINT는 단조성 상 양수(또는 0) 타입이다
+    // (음수 점수 타입은 AD_DOWNTIME_PENALTY 등 지정 타입만 — 스펙 §7).
+    const rate = Number.isFinite(defenseRatePerSec)
+      ? Math.max(0, defenseRatePerSec)
+      : 0;
+    const weight = Number.isFinite(service.weights?.defense)
+      ? Math.max(0, service.weights.defense)
+      : 1;
+    const delta = Math.floor(rate * checkIntervalSec * weight);
     return [
       {
         eventId,
@@ -201,7 +229,17 @@ export function computeDefenseTickEvents(input: DefenseTickInput): ScoringEventD
     if (!shouldApplyDowntimePenalty({ downtimePenaltyPerMin: input.downtimePenaltyPerMin }, 1)) {
       return [];
     }
-    const penaltyPerTick = Math.floor((input.downtimePenaltyPerMin! * checkIntervalSec) / 60);
+    // M2 (scoring-b): 페널티는 틱당 소수일 수 있다 (예: 1/분 × 30초 = 0.5) —
+    // floor만 하면 조용히 0이 된다. 호출자가 이전 틱의 이월 fraction을
+    // 전달하면(carriedPenaltyFraction) 누적이 ≥1인 틱에 정수 페널티가
+    // 방출되고, 이번 틱 후 잔여는 subject.penaltyCarry로 다음 호출에
+    // 되돌려준다 (장기 요율 = downtimePenaltyPerMin/분 보존).
+    const carried = Number.isFinite(input.carriedPenaltyFraction)
+      ? Math.max(0, input.carriedPenaltyFraction!)
+      : 0;
+    const exactPenalty =
+      (input.downtimePenaltyPerMin! * checkIntervalSec) / 60 + carried;
+    const penaltyPerTick = Math.floor(exactPenalty);
     return [
       {
         eventId,
@@ -217,6 +255,8 @@ export function computeDefenseTickEvents(input: DefenseTickInput): ScoringEventD
           tickTs,
           checkIntervalSec,
           downtimePenaltyPerMin: input.downtimePenaltyPerMin,
+          // 다음 틱 호출에 그대로 전달할 이월 fraction (0 ≤ x < 1)
+          penaltyCarry: exactPenalty - penaltyPerTick,
         },
       },
     ];

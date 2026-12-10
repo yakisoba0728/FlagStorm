@@ -1,6 +1,7 @@
 /**
  * DockerProvider 단위 테스트 — 가짜 DockerClientLike 사용 (실제 Docker 불필요).
- * 검증: 컨테이너 설정(레이블/쿼터/포트/캐핑), 헬스체크 매핑, 오류 경로, 멱등 destroy.
+ * 검증: 컨테이너 설정(레이블/쿼터/포트/캐핑), 헬스체크 매핑, 오류 경로, 멱등 destroy,
+ *       의존성 주입 없는 기본 클라이언트 경로 (dockerode 인스턴스화).
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -15,6 +16,41 @@ import {
   type DockerListEntryLike,
 } from '../../src/providers/docker.js';
 import type { InstanceSpec } from '../../src/providers/types.js';
+
+// ── 기본 클라이언트 경로용 dockerode 목 (의존성 주입 없이 생성될 때만 사용) ──
+// 기존 테스트들은 opts.docker 피그 클라이언트를 주입하므로 이 목의 영향을
+// 받지 않는다 (분기는 DockerProvider 생성자의 opts.docker 분기에서 일어난다).
+vi.mock('dockerode', () => {
+  class MockDockerClient {
+    async createNetwork(opts: Record<string, unknown>) {
+      return { id: 'mock-net-1', Name: String(opts.Name ?? '') };
+    }
+    async removeNetwork() {
+      return {};
+    }
+    async createContainer(opts: Record<string, unknown>) {
+      void opts;
+      return {
+        id: 'mock-cid-default',
+        start: async () => ({}),
+        inspect: async () => ({
+          Id: 'mock-cid-default',
+          State: { Status: 'running' },
+          NetworkSettings: {
+            Ports: { '8080/tcp': [{ HostPort: '32777' }] },
+          },
+        }),
+        remove: async () => ({}),
+        stop: async () => ({}),
+        restart: async () => ({}),
+      };
+    }
+    async listContainers() {
+      return [];
+    }
+  }
+  return { default: MockDockerClient };
+});
 
 // ── 피그 클라이언트 ─────────────────────────
 
@@ -227,6 +263,55 @@ describe('DockerProvider.createInstance', () => {
     expect(handle.status).toBe('error');
     expect(handle.error).toContain('image pull failed');
   });
+
+  it('시작 실패 시 생성된 컨테이너를 best-effort 정리하고 error 핸들을 반환한다', async () => {
+    const client = new FakeDockerClient();
+    const origCreate = client.createContainer.bind(client);
+    // 컨테이너는 생성되지만 start가 실패하는 시나리오 (고아 컨테이너 방지 검증)
+    client.createContainer = async (opts) => {
+      const c = await origCreate(opts);
+      c.start = async () => {
+        throw new Error('start failed');
+      };
+      return c;
+    };
+    const provider = makeProvider(client);
+    const handle = await provider.createInstance(SPEC);
+    expect(handle.status).toBe('error');
+    expect(handle.error).toContain('start failed');
+    // 고아 컨테이너 방지: 생성된 컨테이너는 정리되어야 한다
+    expect(client.containers.size).toBe(0);
+
+    // 네트워크 슬롯 반환 후 재시도: 동일 팀의 재생성이 정상 동작한다
+    client.createContainer = origCreate;
+    const handle2 = await provider.createInstance(SPEC);
+    expect(handle2.status).toBe('running');
+    expect(client.containers.size).toBe(1);
+  });
+
+  it('M-5: 리소스 미지정 시 기본 상한(Memory 512MB, CpuShares 1024)을 적용한다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    await provider.createInstance({
+      eventId: 'ev-1',
+      teamId: 'team-1',
+      kind: 'ad_service',
+      name: 'minimal',
+    });
+    const config = client.createdConfigs[0]!;
+    const hostConfig = config.HostConfig as Record<string, unknown>;
+    expect(hostConfig.Memory).toBe(512 * 1024 * 1024);
+    expect(hostConfig.MemorySwap).toBe(512 * 1024 * 1024);
+    expect(hostConfig.CpuShares).toBe(1024);
+  });
+
+  it('H-3: 데몬 조회 실패는 unavailable:true로 구분 반환한다 (서비스 down과 구분)', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const result = await provider.healthCheck('missing-id');
+    expect(result.ok).toBe(false);
+    expect(result.unavailable).toBe(true);
+  });
 });
 
 describe('DockerProvider.healthCheck', () => {
@@ -425,5 +510,50 @@ describe('DockerProvider 네트워크 격리 (fail-closed + 정리)', () => {
     // 모든 라벨 없는 컨테이너가 'flagstorm--' 단일 네트워크로 겹치지 않는다
     expect(handle!.spec.eventId).not.toBe('');
     expect(handle!.spec.teamId).not.toBe('');
+  });
+});
+
+// ── 기본 클라이언트 경로 (의존성 주입 없음) ─────────────────────────
+describe('DockerProvider 기본 클라이언트 경로 (dockerode 인스턴스화)', () => {
+  // 결함 회귀: clientPromise가 dockerode의 기본 export(생성자 클래스)를
+  // 그대로 해석하면 인스턴스 메서드(createNetwork/createContainer)를
+  // 클래스에서 호출할 수 없어 모든 호출이 TypeError → error 핸들로 흐른다.
+  // 프로덕션와이어링(index.ts)은 opts.docker를 주입하지 않으므로 이 경로가
+  // 실제 기본 경로다 — 기존 피그 주입 테스트들은 이 결함을 놓쳤다.
+  it('dockerode 기본 export를 인스턴스화해 사용한다 (클래스 그대로 아님)', async () => {
+    // opts 없이 생성 — 기본 클라이언트(import('dockerode')) 경로
+    const provider = new DockerProvider();
+    const handle = await provider.createInstance({
+      eventId: 'ev-default-client',
+      teamId: 'team-default',
+      kind: 'ad_service',
+      name: 'default-client-web',
+      image: 'flagstorm/web:latest',
+      command: 'node server.js',
+      ports: [{ internal: 8080, protocol: 'http' }],
+      healthcheck: { type: 'http', path: '/health' },
+    });
+
+    // 결함 있으면 status 'error' + error 메시지 (예: "docker.createNetwork
+    // is not a function") — 수정 후에는 목 클라이언트로 정상 생성된다.
+    expect(handle.status).toBe('running');
+    expect(handle.error).toBeUndefined();
+    // 인스펙트 기반 엔드포인트 매핑 (동적 호스트 포트)
+    expect(handle.endpoint).toBe('localhost:32777');
+  });
+
+  it('기본 클라이언트 경로에서도 헬스체크가 프로브로 매핑된다', async () => {
+    const provider = new DockerProvider();
+    const handle = await provider.createInstance({
+      eventId: 'ev-default-hc',
+      teamId: 'team-default',
+      kind: 'challenge_service',
+      name: 'hc-web',
+    });
+    expect(handle.status).not.toBe('error');
+    // 목 컨테이너는 내장 헬스체크 상태가 없으므로 수동 프로브 경로 —
+    // 예외 없이 {ok} 형태를 반환해야 한다 (프로브 실패는 ok:false로 흡수).
+    const result = await provider.healthCheck(handle.id);
+    expect(typeof result.ok).toBe('boolean');
   });
 });

@@ -9,6 +9,7 @@ import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import sensible from '@fastify/sensible';
+import { STATUS_CODES as HTTP_STATUS_TEXT } from 'node:http';
 import { sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type {
@@ -114,6 +115,13 @@ export interface AppDeps {
    * index.ts는 리더보드 원장 복원 + 스냅샷 스케줄러 등록에 사용한다.
    */
   onEventWentLive?: (eventId: string) => void | Promise<void>;
+  /**
+   * 선택적 준비 상태 검사 — /readyz가 db/redis 외에 these을 게이트한다
+   * (스케일아웃: 마이그레이션 적용, 활성 이벤트 리더보드 복원 완료 등).
+   * 하나라도 false 또는 예외면 503 — 기동 중 레플리카로 트래픽이
+   * 라우팅되는 것을 막는다 (성능/부하 리뷰 readyz 깊이 발견).
+   */
+  readinessChecks?: Array<{ name: string; check: () => Promise<boolean> }>;
 }
 
 /** 앱 동작 설정 (환경 변수에서 로드되어 전달된다) */
@@ -179,6 +187,46 @@ export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
   });
   app.register(sensible);
 
+  // ── 오류 본문 계약 (review-contracts) ────────────────────
+  // 웹 클라이언트(web/src/api/client.ts)는 오류 본문에서 {code, message}를
+  // 기대하고, 없으면 STATUS_FALLBACK_CODES로 폴백한다. sensible/Fastify
+  // 기본 직렬화({statusCode, error, message})에는 code가 없으므로 아래
+  // 핸들러가 기본 필드를 보존하면서 시맨틱 code를 추가한다.
+  const ERROR_CODES: Record<number, string> = {
+    400: 'bad_request',
+    401: 'unauthorized',
+    403: 'forbidden',
+    404: 'not_found',
+    409: 'conflict',
+    422: 'validation_error',
+    429: 'rate_limited',
+    500: 'internal_error',
+    502: 'bad_gateway',
+    503: 'service_unavailable',
+  };
+  const errorBody = (statusCode: number, message: string) => ({
+    statusCode,
+    error: HTTP_STATUS_TEXT[statusCode] ?? 'Error',
+    message,
+    code: ERROR_CODES[statusCode] ?? `http_${statusCode}`,
+  });
+
+  app.setErrorHandler((error, request, reply) => {
+    const raw = (error as { statusCode?: unknown }).statusCode;
+    const statusCode =
+      typeof raw === 'number' && raw >= 400 && raw <= 599 ? raw : 500;
+    if (statusCode >= 500) request.log.error(error);
+    const message =
+      error instanceof Error && error.message ? error.message : 'Internal Server Error';
+    reply.code(statusCode).send(errorBody(statusCode, message));
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    reply
+      .code(404)
+      .send(errorBody(404, `Route ${request.method}:${request.url} not found`));
+  });
+
   // ── 보안 헤더 (NFR-6) ──────────────────────────────────
   app.addHook('onRequest', async (_req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff');
@@ -194,17 +242,28 @@ export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
   app.get('/healthz', async () => ({ status: 'ok' }));
 
   app.get('/readyz', async (_req, reply) => {
-    const checks = await Promise.allSettled([
-      deps.db.execute(sql`SELECT 1`),
-      deps.redis.ping(),
+    // 스케일아웃 준비 게이트 (성능/부하 리뷰): db/redis + 선택적 준비 검사
+    // (마이그레이션 적용, 활성 이벤트 리더보드 복원 등). 하나라도 실패면
+    // 503 — 기동 중 레플리카로 트래픽이 라우팅되는 것을 막는다.
+    const extra = deps.readinessChecks ?? [];
+    const results = await Promise.all([
+      deps.db.execute(sql`SELECT 1`).then(() => true).catch(() => false),
+      deps.redis.ping().then(() => true).catch(() => false),
+      ...extra.map(async (c) => {
+        try {
+          return await c.check();
+        } catch {
+          return false;
+        }
+      }),
     ]);
-    const dbOk = checks[0].status === 'fulfilled';
-    const redisOk = checks[1].status === 'fulfilled';
-    const body = {
-      status: dbOk && redisOk ? 'ok' : 'unavailable',
-      checks: { db: dbOk ? 'ok' : 'fail', redis: redisOk ? 'ok' : 'fail' },
-    };
-    return dbOk && redisOk ? body : reply.code(503).send(body);
+    const names = ['db', 'redis', ...extra.map((c) => c.name)];
+    const checks = Object.fromEntries(
+      names.map((n, i) => [n, results[i] ? 'ok' : 'fail']),
+    );
+    const ok = results.every(Boolean);
+    const body = { status: ok ? 'ok' : 'unavailable', checks };
+    return ok ? body : reply.code(503).send(body);
   });
 
   // ── 인증 + 라우트 ──────────────────────────────────────

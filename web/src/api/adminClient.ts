@@ -14,7 +14,7 @@ import type {
   User,
   UserRole,
 } from '@flagstorm/shared';
-import { normalizeError } from './client';
+import { jsonRequest } from './client';
 
 // ─────────────────────────────────────────────
 // 요청/응답 DTO (공유 계약)
@@ -124,30 +124,9 @@ export interface StatsResponse {
 }
 
 // ─────────────────────────────────────────────
-// fetch 래퍼 (client.ts request와 동일 관례)
+// fetch는 client.ts의 공용 jsonRequest 사용 (상대 /api 경로, 쿠키 세션,
+// JSON 본문, !ok 시 ApiError 정규화 — 전 클라이언트 동일 관례)
 // ─────────────────────────────────────────────
-
-async function adminRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: 'include',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = text;
-    }
-  }
-  if (!res.ok) {
-    throw normalizeError(res.status, parsed);
-  }
-  return parsed as T;
-}
 
 const eventPath = (slug: string): string => `/events/${encodeURIComponent(slug)}`;
 
@@ -170,7 +149,7 @@ function buildAuditQuery(query: AuditQuery): string {
 export const adminApi = {
   // 1. 수동 점수 조정
   adjustScore(slug: string, input: AdjustScoreRequest): Promise<AdjustScoreResponse> {
-    return adminRequest<AdjustScoreResponse>(
+    return jsonRequest<AdjustScoreResponse>(
       'POST',
       `${eventPath(slug)}/admin/adjust-score`,
       input,
@@ -179,7 +158,7 @@ export const adminApi = {
 
   // 2. 감사 로그 조회 (FR-O4)
   getAudit(slug: string, query: AuditQuery = {}): Promise<AuditResponse> {
-    return adminRequest<AuditResponse>(
+    return jsonRequest<AuditResponse>(
       'GET',
       `${eventPath(slug)}/audit${buildAuditQuery(query)}`,
     );
@@ -188,7 +167,7 @@ export const adminApi = {
   // 3. 백업/복구 (FR-O5)
   /** POST /backup — 서버 응답 {snapshot} 언랩 */
   async createBackup(slug: string): Promise<BackupSnapshot> {
-    const res = await adminRequest<{ snapshot: BackupSnapshot }>(
+    const res = await jsonRequest<{ snapshot: BackupSnapshot }>(
       'POST',
       `${eventPath(slug)}/backup`,
     );
@@ -196,7 +175,7 @@ export const adminApi = {
   },
   /** GET /backups — 서버 응답 {snapshots:[...]} 언랩 */
   async listBackups(slug: string): Promise<BackupSnapshot[]> {
-    const res = await adminRequest<{ snapshots: BackupSnapshot[] }>(
+    const res = await jsonRequest<{ snapshots: BackupSnapshot[] }>(
       'GET',
       `${eventPath(slug)}/backups`,
     );
@@ -208,13 +187,13 @@ export const adminApi = {
    * upserted, teamUpserts} 이므로 특정 필드에 의존하지 않는다.
    */
   async restoreBackup(slug: string, snapshotId: string): Promise<void> {
-    await adminRequest<unknown>('POST', `${eventPath(slug)}/restore`, { snapshotId });
+    await jsonRequest<unknown>('POST', `${eventPath(slug)}/restore`, { snapshotId });
   },
 
   // 4. 이벤트 JSON 가져오기 (FR-P3 — 멱등 import)
   /** POST /import — 서버 upserted(배열|숫자)를 카운트로 정규화해 반환 */
   async importEvent(slug: string, json: unknown): Promise<ImportCounts> {
-    const raw = await adminRequest<RawImportResponse>(
+    const raw = await jsonRequest<RawImportResponse>(
       'POST',
       `${eventPath(slug)}/import`,
       { json },
@@ -225,12 +204,12 @@ export const adminApi = {
   // 5. 역할 승격 (FR-U2) — 플랫폼 스코프 (이벤트 아님)
   /** GET /admin/users — 사용자 목록 (백엔드 확인 필요: 목록 엔드포인트) */
   async listUsers(): Promise<User[]> {
-    const res = await adminRequest<{ users: User[] }>('GET', '/admin/users');
+    const res = await jsonRequest<{ users: User[] }>('GET', '/admin/users');
     return res.users;
   },
   /** PATCH /admin/users/:userId {role} — 서버 응답 {user} 언랩 */
   async updateUserRole(userId: string, role: UserRole): Promise<User> {
-    const res = await adminRequest<{ user: User }>(
+    const res = await jsonRequest<{ user: User }>(
       'PATCH',
       `/admin/users/${encodeURIComponent(userId)}`,
       { role },
@@ -240,7 +219,7 @@ export const adminApi = {
 
   // 6. 통계 대시보드 (FR-O3)
   getStats(slug: string): Promise<StatsResponse> {
-    return adminRequest<StatsResponse>('GET', `${eventPath(slug)}/stats`);
+    return jsonRequest<StatsResponse>('GET', `${eventPath(slug)}/stats`);
   },
 
   // 7. 문제 대량 가져오기 (CSV/JSON 파싱은 컴포넌트에서 수행)
@@ -249,7 +228,7 @@ export const adminApi = {
     slug: string,
     challenges: Array<Partial<CreateChallengeRequest>>,
   ): Promise<ImportCounts> {
-    const raw = await adminRequest<RawImportResponse>(
+    const raw = await jsonRequest<RawImportResponse>(
       'POST',
       `${eventPath(slug)}/challenges/import`,
       { challenges },

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { promoteToOrganizer, registerViaUi } from './helpers';
 
 /**
  * FlagStorm M1 브라우저 E2E — 핵심 Jeopardy 플로우.
@@ -36,30 +37,14 @@ const CHALLENGE_DESCRIPTION = 'Solve the welcome challenge to earn your first po
 const CORRECT_FLAG = 'FLAG{e2e_first_blood}';
 const TEAM_NAME = 'E2E Alpha';
 
-/** 회원가입 (UI) — 로케일 English 고정 (어션 문구를 en 리소스로 단정) */
-async function registerViaUi(
-  page: Page,
-  displayName: string,
-  email: string,
-): Promise<void> {
-  await page.goto('/register');
-  await page.getByLabel('Display name').fill(displayName);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.locator('#register-locale').selectOption('en');
-  await page.getByRole('button', { name: 'Create account' }).click();
-  // 회원가입 성공 → 홈 리다이렉트 + 자동 로그인 (헤더에 표시 이름)
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('.auth-state')).toContainText(displayName);
-}
-
 test('core Jeopardy flow: register → login → event → challenge → team → solve → leaderboard', async ({
   page,
 }) => {
   const email = `e2e-main-${RUN}@flagstorm.test`;
 
-  // ── 1. 회원가입 (UI) ──
-  await registerViaUi(page, 'E2E Player', email);
+  // ── 1. 회원가입 (UI) — 이벤트 생성 권한(F4: organizer/admin)을 위해 승격 ──
+  await registerViaUi(page, 'E2E Player', email, PASSWORD);
+  await promoteToOrganizer(email);
 
   // ── 2. 로그아웃 → 로그인 (UI) — "register → login" 요건 명시적 커버 ──
   await page.getByRole('button', { name: 'Log out' }).click();
@@ -110,7 +95,12 @@ test('core Jeopardy flow: register → login → event → challenge → team �
 
   // ── 5. 이벤트 상태 → published (제출 게이트: live/published만 허용) ──
   await page.locator('#event-status-select').selectOption('published');
-  await expect(page.getByRole('status')).toContainText('Status changed');
+  // 관리자 페이지에는 status 역할 라이브 영역이 2개(토스트 + StatsDashboard)
+  // — 텍스트로 필터링해 strict mode 위반을 방지한다. (role=status는 접근성
+  // 이름이 author 전용이라 getByRole name 옵션으로는 토스트를 잡지 못한다.)
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Status changed' }),
+  ).toBeVisible();
 
   // ── 6. 팀 생성 (API — UI 팀 생성/조인 커버리지는 team-flow.spec.ts) ──
   const teamRes = await page.request.post(
@@ -179,9 +169,12 @@ test('a second user can join an existing team with the join code', async ({
   browser,
 }) => {
   const joinSlug = `e2e-join-${RUN}`;
+  const hostEmail = `e2e-join-${RUN}@flagstorm.test`;
 
   // 팀 생성자(주최자) 사용자 — UI 회원가입. 팀을 생성하면 자동 captain-membership.
-  await registerViaUi(page, 'E2E Joiner', `e2e-join-${RUN}@flagstorm.test`);
+  // 이벤트/API 생성 권한(F4: organizer/admin)을 위해 승격.
+  await registerViaUi(page, 'E2E Joiner', hostEmail, PASSWORD);
+  await promoteToOrganizer(hostEmail);
 
   // 이벤트 + 팀 생성 (API — 빠른 시드; 이벤트/문제 UI 커버리지는 첫 테스트)
   const eventRes = await page.request.post('/api/events', {

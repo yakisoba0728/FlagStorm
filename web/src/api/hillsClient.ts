@@ -1,13 +1,10 @@
 /**
  * KoTH 언덕 API 클라이언트 — 서버 server/src/api/hills.ts 라우트 계약.
- *
- * client.ts의 `request`는 비공개이므로 동일한 fetch 관례(상대 `/api` 경로,
- * credentials: include, JSON 본문)를 로컬 래퍼로 재사용하고, 오류 정규화는
- * client.ts가 export하는 `normalizeError`를 그대로 쓴다 (별도 파일 유지
- * 이유: client.ts는 shared 소유 — 충돌 방지).
+ * client.ts의 공용 `jsonRequest`(상대 `/api` 경로, credentials: include,
+ * JSON 본문, 오류 정규화)를 사용한다.
  */
 import type { Hill, HillState, ScoringEvent } from '@flagstorm/shared';
-import { normalizeError } from './client';
+import { jsonRequest } from './client';
 
 // ─────────────────────────────────────────────
 // 응답 DTO (서버 hills.ts와 계약)
@@ -75,30 +72,8 @@ export interface UpdateHillInput {
 }
 
 // ─────────────────────────────────────────────
-// fetch 래퍼 (client.ts request와 동일 관례)
+// fetch는 client.ts의 공용 jsonRequest 사용 (전 클라이언트 동일 관례)
 // ─────────────────────────────────────────────
-
-async function hillsRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: 'include',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = text;
-    }
-  }
-  if (!res.ok) {
-    throw normalizeError(res.status, parsed);
-  }
-  return parsed as T;
-}
 
 const eventPath = (slug: string): string => `/events/${encodeURIComponent(slug)}`;
 
@@ -109,20 +84,20 @@ const eventPath = (slug: string): string => `/events/${encodeURIComponent(slug)}
 export const hillsApi = {
   /** 서버 응답 {hills:[...]} 언랩 */
   async listHills(slug: string): Promise<HillWithState[]> {
-    const res = await hillsRequest<ListHillsResponse>('GET', `${eventPath(slug)}/hills`);
+    const res = await jsonRequest<ListHillsResponse>('GET', `${eventPath(slug)}/hills`);
     return res.hills;
   },
   getHill(slug: string, hillId: string): Promise<HillWithState> {
-    return hillsRequest<HillWithState>(
+    return jsonRequest<HillWithState>(
       'GET',
       `${eventPath(slug)}/hills/${encodeURIComponent(hillId)}`,
     );
   },
   createHill(slug: string, input: CreateHillInput): Promise<Hill> {
-    return hillsRequest<Hill>('POST', `${eventPath(slug)}/hills`, input);
+    return jsonRequest<Hill>('POST', `${eventPath(slug)}/hills`, input);
   },
   updateHill(slug: string, hillId: string, patch: UpdateHillInput): Promise<Hill> {
-    return hillsRequest<Hill>(
+    return jsonRequest<Hill>(
       'PATCH',
       `${eventPath(slug)}/hills/${encodeURIComponent(hillId)}`,
       patch,
@@ -130,7 +105,7 @@ export const hillsApi = {
   },
   /** 서버는 204 No Content (빈 본문) */
   async retireHill(slug: string, hillId: string): Promise<void> {
-    await hillsRequest<unknown>(
+    await jsonRequest<unknown>(
       'DELETE',
       `${eventPath(slug)}/hills/${encodeURIComponent(hillId)}`,
     );
@@ -141,7 +116,7 @@ export const hillsApi = {
     hillId: string,
     input: { flag?: string } = {},
   ): Promise<CaptureHillResponse> {
-    return hillsRequest<CaptureHillResponse>(
+    return jsonRequest<CaptureHillResponse>(
       'POST',
       `${eventPath(slug)}/hills/${encodeURIComponent(hillId)}/capture`,
       input,

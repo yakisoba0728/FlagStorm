@@ -9,27 +9,47 @@
  *
  * 보안 (보안 검토 반영):
  * - 연결 시 세션 토큰 검증 — REST와 동일한 Stream A auth.ts의 verifyToken 재사용
- *   (HMAC-SHA256 서명 + exp + payload 구조). 추출 우선순위:
- *   쿼리 `?token=`(비브라우저 클라이언트) > 쿠키 `flagstorm_session`(SESSION_COOKIE,
- *   REST와 동일 쿠키명) > 쿠키 `token`(레거시 호환). 토큰이 있지만 유효하지 않으면
- *   HTTP 401 (업그레이드 전 거부). 토큰이 없으면 익명 읽기 전용 연결 허용
- *   (관전 화면: 구독/수신만 가능, submit은 ack 'unauthorized', admin 채널은 role 게이팅).
+ *   (HMAC-SHA256 서명 + exp + payload 구조). 추출 우선순위 (보안 M-1 쿠키 우선):
+ *   쿠키 `flagstorm_session`(SESSION_COOKIE, REST와 동일 쿠키명 — 동일 출처
+ *   브라우저 WS는 쿠키 자동 전송) > 쿼리 `?token=`(비브라우저 클라이언트 전용)
+ *   > 쿠키 `token`(레거시 호환). 토큰이 있지만 유효하지 않으면 HTTP 401
+ *   (업그레이드 전 거부). 토큰이 없으면 익명 읽기 전용 연결 허용 (관전 화면:
+ *   구독/수신만 가능, submit은 ack 'unauthorized', admin 채널은 role 게이팅).
  *   NFR-6: `?token=` 사용 시 접근 로그에 원문 토큰이 남지 않도록 URL 마스킹(maskTokenInUrl).
  *   시크릿: opts.authSecret > env FLAGSTORM_WS_AUTH_SECRET > env SESSION_SECRET.
  *   (방어적으로 미인증 연결에서 submit이 도달하면 ack error code 'unauthorized')
+ * - 역할 DB 재확인 (보안 M-3): opts.loadUserRole 제공 시 토큰의 role 클레임 대신
+ *   DB 사용자 행의 역할로 admin 채널 게이팅을 판정 — 역할 변경이 토큰 만료
+ *   (TOKEN_TTL)를 기다리지 않고 다음 연결부터 반영된다.
  * - admin 채널 role 게이팅: role이 organizer/admin인 연결만 `admin` 채널 구독 허용
  *   (인스턴스 내부 엔드포인트 정보 유출 방지).
+ * - submit 본문 검증 (보안 M1): REST와 동일한 submitSchema(api/submissions)로
+ *   검증 — 무제한 payload·잘못된 kind 차단 (validation_error ack).
  * - submit 레이트 리밋: 이벤트 설정 rateLimits.submissionsPerMinPerTeam(또는 opts
- *   기본값) — Redis INCR+TTL 60초 창, 키 `rl:{eventId}:{teamId}:submits`
- *   (REST 경로와 동일 스키마; teamId 클레임 없으면 userId로 대체).
+ *   기본값) — Redis INCR+EXPIRE NX(TTL 60초 창, 실패 시 다음 제출에서 자가 복구),
+ *   키 `rl:{eventId}:{신원}:submits`. 신원 우선순위 (보안 M2):
+ *   opts.resolveRateLimitIdentity(예: 팀 id — REST와 같은 quota 버킷) >
+ *   auth.teamId 클레임 > auth.userId 폴백.
  * - 연결당 메시지 수 상한(기본 분당 120), 메시지당 채널 수 상한(기본 20),
  *   연결당 총 채널 수 상한(기본 50), maxPayload 기본 64KB.
  * - 채널 슬러그는 패턴 `^[a-z0-9-]{3,40}$` 검증.
  * - 연결 종료 시 리스너/구독 해제(cleanup)로 미사용 emitter/channel 정리.
  *
+ * 성능 (성능 검토 반영):
+ * - perMessageDeflate 활성화(threshold 1KB) — 리더보드 JSON 스냅샷 압축 (H-3).
+ * - 리더보드 브로드캐스트 코얼레스는 publisher측 (redis-publisher.ts, H-3).
+ * - 피드 시퀀스 스탬프는 publisher 발행측 1회 (H-4); WS 폴백 스탬프는
+ *   seq 없는 리더보드 메시지에 한해 유지. 변경 불필요 메시지는 원시 문자열
+ *   그대로 전달 (parse/stringify 왕복 제거, H-4).
+ *
  * 클라이언트 → 서버: subscribe / unsubscribe / submit (shared WsClientMessage).
  * 서버 → 클라이언트: leaderboard / feed / announcement / instance / ack / error
  * (shared WsServerMessage). feed 메시지는 seq 보존(FR-R2 갭 충전).
+ *
+ * FR-R2 재연결 갭 충전: subscribe에 `fromSeq`(양의 정수, 클라이언트 계약
+ * lastSeenSeq+1)를 싣으면 서버가 피드 스트림(XADD seq 필드)에서
+ * `seq >= fromSeq`인 항목을 최근 200건 상한으로 seq 오름차순 재생한다.
+ * 미지정 시 현행 동작(초기 스냅샷 + 라이브 수신) — 하위 호환.
  *
  * Heartbeat: 30초 ping, pong 없으면 연결 종료.
  */
@@ -46,6 +66,8 @@ import type {
   WsServerMessage,
 } from '@flagstorm/shared';
 import { SESSION_COOKIE, verifyToken, type TokenPayload } from '../api/auth.js';
+import { submitSchema } from '../api/submissions.js';
+import { rateLimitHit } from '../api/helpers.js';
 import { feedSeqKey, feedStreamKey, rtChannel } from './redis-publisher.js';
 import type { LeaderboardExtras, PhaseLeaderboardExtras } from './leaderboard.js';
 import type { LeaderboardService } from './types.js';
@@ -105,6 +127,20 @@ export interface RegisterWsOptions {
   submissionsPerMin?: number;
   /** 하트비트 주기 (기본 30_000ms) — 테스트에서 단축 가능 */
   heartbeatMs?: number;
+  /**
+   * 사용자 역할 DB 재확인 (보안 M-3) — 제공 시 preHandler가 토큰의 role 클레임
+   * 대신 이 resolver의 결과를 신뢰한다. 역할 변경(admin→player 등)이 토큰 만료
+   * (최대 TOKEN_TTL)를 기다리지 않고 다음 WS 연결부터 반영된다.
+   * null 반환 = 사용자 없음 → 401. 미제공 시 토큰 클레임 trust (하위 호환).
+   */
+  loadUserRole?: (userId: string) => Promise<string | null>;
+  /**
+   * 레이트 리밋 신원 해결 (보안 M2) — 제공 시 첫 submit에서 1회 호출·연결당
+   * 캐시된다. 반환값(예: 팀 id)이 `rl:{eventId}:{신원}:submits` 키의 신원이
+   * 되어 REST(`rl:{event.id}:{team.id}:submits`)와 같은 quota 버킷을 공유한다.
+   * null/미제공 시 `auth.teamId ?? auth.userId`로 폴백 (기존 동작).
+   */
+  resolveRateLimitIdentity?: (userId: string, eventSlug: string) => Promise<string | null>;
 }
 
 const DEFAULT_HEARTBEAT_MS = 30_000;
@@ -114,7 +150,12 @@ const DEFAULT_MAX_CHANNELS_PER_MESSAGE = 20;
 const DEFAULT_MAX_CHANNELS_PER_CONNECTION = 50;
 const DEFAULT_SUBMISSIONS_PER_MIN = 60;
 const MESSAGE_WINDOW_MS = 60_000;
-const RATE_LIMIT_WINDOW_SEC = 60;
+/**
+ * FR-R2 갭 충전 재생 상한 — 피드 스트림은 MAXLEN ~1000으로 유한하지만
+ * 구독당 재생은 최근 200건으로 게이트한다 (대형 재생의 대역폭/처리 억제).
+ * 그 이전 갭은 초기 스냅샷(최근 20건)이 커버하는 근접 이력이다.
+ */
+const FEED_GAP_REPLAY_LIMIT = 200;
 
 /** 이벤트/팀 슬러그 패턴 (소문자·숫자·하이픈, 3~40자) */
 const SLUG_PATTERN = /^[a-z0-9-]{3,40}$/;
@@ -165,19 +206,16 @@ export function signWsToken(
 }
 
 /**
- * 토큰 추출 우선순위:
- * 1. 쿼리 `?token=` — 비브라우저 클라이언트용 (접근 로그 마스킹은 preHandler에서 수행)
- * 2. 쿠키 `flagstorm_session` — SESSION_COOKIE, REST와 동일 쿠키명 (브라우저 WS)
+ * 토큰 추출 우선순위 (보안 M-1 — 쿠키 우선):
+ * 1. 쿠키 `flagstorm_session` — SESSION_COOKIE, REST와 동일 쿠키명. 동일 출처
+ *    브라우저 WS는 쿠키를 자동 전송하므로 URL 토큰(액세스 로그 평문 노출)에
+ *    의존하지 않는다 — `?token=`은 비브라우저 클라이언트 전용으로 유지.
+ * 2. 쿼리 `?token=` — 비브라우저 클라이언트용 (접근 로그 마스킹은 preHandler에서 수행)
  * 3. 쿠키 `token` — 레거시 호환
  */
 function extractToken(query: unknown, cookieHeader: string | undefined): string | null {
-  if (query && typeof query === 'object') {
-    const q = (query as Record<string, unknown>).token;
-    if (typeof q === 'string' && q) return q;
-    if (Array.isArray(q) && typeof q[0] === 'string' && q[0]) return q[0];
-  }
+  const cookies: Record<string, string> = {};
   if (typeof cookieHeader === 'string') {
-    const cookies: Record<string, string> = {};
     for (const pair of cookieHeader.split(';')) {
       const idx = pair.indexOf('=');
       if (idx < 0) continue;
@@ -190,9 +228,17 @@ function extractToken(query: unknown, cookieHeader: string | undefined): string 
       }
       if (name && value) cookies[name] = value;
     }
-    if (cookies[SESSION_COOKIE]) return cookies[SESSION_COOKIE];
-    if (cookies.token) return cookies.token;
   }
+  // 1) 쿠키 우선 — 동일 출처 브라우저 연결은 쿠키로 인증
+  if (cookies[SESSION_COOKIE]) return cookies[SESSION_COOKIE];
+  // 2) 쿼리 토큰 — 비브라우저 클라이언트
+  if (query && typeof query === 'object') {
+    const q = (query as Record<string, unknown>).token;
+    if (typeof q === 'string' && q) return q;
+    if (Array.isArray(q) && typeof q[0] === 'string' && q[0]) return q[0];
+  }
+  // 3) 레거시 쿠키
+  if (cookies.token) return cookies.token;
   return null;
 }
 
@@ -238,6 +284,11 @@ function rawDataToString(data: Buffer | ArrayBuffer | Buffer[]): string {
 interface ConnEventInfo {
   id: string | null;
   submissionsPerMin: number;
+  /**
+   * 보안 M2 — resolveRateLimitIdentity로 해결된 레이트 리밋 신원 (예: 팀 id,
+   * REST와 quota 버킷 공유). null = 해결 실패/미제공 → auth.teamId/userId 폴백.
+   */
+  rateLimitIdentity: string | null;
 }
 
 export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions): Promise<void> {
@@ -255,7 +306,12 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
     opts.maxChannelsPerConnection ?? DEFAULT_MAX_CHANNELS_PER_CONNECTION;
   const defaultSubmissionsPerMin = opts.submissionsPerMin ?? DEFAULT_SUBMISSIONS_PER_MIN;
 
-  await app.register(websocket, { options: { maxPayload } });
+  // perMessageDeflate (성능 H-3): JSON 리더보드 스냅샷(~25KB@1000팀) 압축으로
+  // 와이어 bytes 70~90% 절감. threshold 1KB — ack/error 등 작은 메시지는
+  // 압축 생략 (CPU 절약). ws 클라이언트는 permessage-deflate 협상을 자동 지원.
+  await app.register(websocket, {
+    options: { maxPayload, perMessageDeflate: { threshold: 1024 } },
+  });
   const heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
 
   // ── 공유 구독자 + 이벤트별 EventEmitter ─────────────────────
@@ -330,10 +386,9 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
         //    검증은 REST와 동일한 Stream A auth.ts verifyToken (서명+만료+구조).
         const token = extractToken(q, req.headers.cookie);
         if (token) {
+          let payload: TokenPayload;
           try {
-            const payload = verifyToken(token, secret);
-            (req as FastifyRequest & { wsAuth?: WsAuthContext }).wsAuth =
-              wsAuthFromTokenPayload(payload);
+            payload = verifyToken(token, secret);
           } catch {
             await reply.code(401).send({
               statusCode: 401,
@@ -342,6 +397,24 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
             });
             return;
           }
+          // 보안 M-3: 역할을 DB 사용자 행에서 재확인 — 토큰의 오래된 role 클레임을
+          // trust하지 않는다. 역할 변경(admin→player)이 토큰 만료(TOKEN_TTL)를
+          // 기다리지 않고 다음 WS 연결부터 admin 채널 게이팅에 반영된다.
+          // (미제공 시 토큰 클레임 trust — 하위 호환)
+          if (opts.loadUserRole) {
+            const role = await opts.loadUserRole(payload.sub);
+            if (role === null) {
+              await reply.code(401).send({
+                statusCode: 401,
+                error: 'Unauthorized',
+                message: 'User no longer exists',
+              });
+              return;
+            }
+            payload.role = role as TokenPayload['role'];
+          }
+          (req as FastifyRequest & { wsAuth?: WsAuthContext }).wsAuth =
+            wsAuthFromTokenPayload(payload);
           // NFR-6: ?token= 사용 시 접근 로그에 원문 토큰이 남지 않도록 마스킹
           // (토큰 추출 완료 후 — 쿼리 파싱에는 영향 없음. fastify의 request.url은
           //  raw.url의 getter이므로 raw.url만 치환하면 로그에도 반영된다)
@@ -376,17 +449,37 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
         }
       }
 
+      /** 직렬화된 원시 문자열을 그대로 전송 (성능 H-4 — 재직렬화 왕복 제거) */
+      function sendRaw(raw: string): void {
+        if (socket.readyState === socket.OPEN) {
+          try {
+            socket.send(raw);
+          } catch (err) {
+            app.log.warn({ err }, '[ws] send failed');
+          }
+        }
+      }
+
       const listener = (channel: string, message: string): void => {
         if (!chanCounts.has(channel)) return;
         void (async () => {
           try {
+            // 성능 H-4 fast path: 리더보드 채널 외(feed/announcement/instance)는
+            // seq 스탬프가 필요 없어 원시 문자열 그대로 전달 (parse/stringify 생략).
+            if (!channel.endsWith(':leaderboard')) {
+              sendRaw(message);
+              return;
+            }
             const payload = JSON.parse(message) as Record<string, unknown>;
             // 리더보드 스냅샷에는 seq가 없으므로 현재 피드 시퀀스로 스탬프 (WsLeaderboardMessage 계약)
             if (payload.type === 'leaderboard' && payload.seq === undefined) {
               const slug = typeof payload.eventSlug === 'string' ? payload.eventSlug : connEventSlug;
               payload.seq = await currentFeedSeq(slug);
+              send(payload as WsServerMessage);
+            } else {
+              // 발행자가 seq를 스탬프한 일반 경로 — 원시 전달 (재직렬화 생략)
+              sendRaw(message);
             }
-            send(payload as WsServerMessage);
           } catch (err) {
             app.log.warn({ err }, '[ws] forward failed');
           }
@@ -457,6 +550,51 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
           out.push(c as WsChannel);
         }
         return out;
+      }
+
+      /**
+       * FR-R2 재연결 갭 충전 — 피드 스트림(XADD에 seq 필드 기록된 이력)에서
+       * `seq >= fromSeq`인 항목을 읽어 seq 오름차순으로 전송한다.
+       *
+       * 계약: 클라이언트는 `fromSeq = lastSeenSeq + 1`(요청하는 첫 seq)을 보낸다
+       * → 포함 비교(>=)가 정합이다. 같은 이벤트의 중복 feed 채널은 1회만 재생
+       * (eventSlug dedup). 재생 실패는 로그만 — 구독 자체는 유효(라이브 수신 계속).
+       *
+       * 순서: 구독 등록(addChannel) 후 비동기 재생 — 재생 중 도착하는 라이브
+       * 항목을 유실하지 않는다. 라이브/재생 중복은 클라이언트가 seq로 dedup한다
+       * (FR-R2 갭 충전 계약 — 서버는 at-least-once 재생).
+       */
+      async function replayFeedGap(channels: WsChannel[], fromSeq: number): Promise<void> {
+        const eventSlugs = new Set<string>();
+        for (const ch of channels) {
+          if (ch.kind === 'feed') eventSlugs.add(ch.eventSlug);
+        }
+        for (const eventSlug of eventSlugs) {
+          try {
+            // 최근 N건만 재생 (초기 스냅샷의 XREVRANGE 패턴 재사용) —
+            // XREVRANGE는 최신 역순이므로 reverse()가 seq 오름차순이 된다.
+            const recent = (await opts.redis.xrevrange(
+              feedStreamKey(eventSlug),
+              '+',
+              '-',
+              'COUNT',
+              FEED_GAP_REPLAY_LIMIT,
+            )) as Array<[string, string[]]>;
+            for (const [, fields] of [...recent].reverse()) {
+              const obj = fieldsToObject(fields);
+              if (!obj.item) continue;
+              const seq = Number(obj.seq ?? 0);
+              if (!Number.isFinite(seq) || seq < fromSeq) continue;
+              try {
+                send({ type: 'feed', seq, eventSlug, item: JSON.parse(obj.item) });
+              } catch {
+                // 손상된 이력 항목은 건너뜀 (초기 스냅샷과 동일 관행)
+              }
+            }
+          } catch (err) {
+            app.log.warn({ err, eventSlug, fromSeq }, '[ws] feed gap replay failed');
+          }
+        }
       }
 
       // ── 하트비트: 30초 ping, pong 없으면 종료 ────────────────
@@ -539,6 +677,17 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
                 addChannel(rc);
               }
             }
+            // FR-R2 재연결 갭 충전: fromSeq(양수 정수) 지정 시 피드 스트림에서
+            // seq >= fromSeq인 항목을 seq 오름차순으로 재생 (replayFeedGap 참조).
+            // 클라이언트 계약: fromSeq = lastSeenSeq + 1 (요청하는 첫 seq).
+            // 미지정/비정수/0 이하이면 현행과 동일 (재생 없음, 스냅샷+라이브).
+            if (
+              typeof msg.fromSeq === 'number' &&
+              Number.isInteger(msg.fromSeq) &&
+              msg.fromSeq > 0
+            ) {
+              void replayFeedGap(channels, msg.fromSeq);
+            }
             break;
           }
           case 'unsubscribe': {
@@ -569,6 +718,24 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
               send({ type: 'error', message: 'submit: requestId, challengeSlug, submission required' });
               return;
             }
+            // 보안 M1: REST와 동일한 submitSchema로 본문 검증 — WS 경로는 이전까지
+            // shallow check만 해 무제한 payload(DB bloat/DoS)·잘못된 kind가 통과였다.
+            // 검증 실패는 onSubmit/레이트 리밋 소비 전에 차단한다.
+            const parsedSubmission = submitSchema.safeParse(submission);
+            if (!parsedSubmission.success) {
+              send({
+                type: 'ack',
+                requestId,
+                ok: false,
+                error: {
+                  code: 'validation_error',
+                  message: parsedSubmission.error.issues
+                    .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+                    .join('; '),
+                },
+              });
+              return;
+            }
             void (async () => {
               try {
                 if (!opts.onSubmit) {
@@ -593,7 +760,12 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
                       if (ev.submissionsPerMin !== undefined) limit = ev.submissionsPerMin;
                     }
                   }
-                  connEventInfo = { id, submissionsPerMin: limit };
+                  // 보안 M2: 레이트 리밋 신원 해결 (예: 팀 id) — 첫 submit 1회,
+                  // 연결당 캐시. 실패는 폴백(identity = auth.teamId/userId)으로 graceful.
+                  const rlIdentity = opts.resolveRateLimitIdentity
+                    ? await opts.resolveRateLimitIdentity(auth.userId, connEventSlug).catch(() => null)
+                    : null;
+                  connEventInfo = { id, submissionsPerMin: limit, rateLimitIdentity: rlIdentity };
                 }
 
                 // 문제 존재 검증 — 리더보드 서비스가 추가 메서드를 제공하는 경우
@@ -629,25 +801,39 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
                 }
 
                 // 레이트 리밋: 팀당 분당 N건 (Redis INCR + TTL 60초 창)
-                // 키 스키마 `rl:{eventId}:{teamId}:submits` — teamId 클레임 없으면 userId
-                const identity = auth.teamId ?? auth.userId;
+                // 키 스키마 `rl:{eventId}:{신원}:submits` — 신원 우선순위 (보안 M2):
+                // resolveRateLimitIdentity 결과(예: 팀 id — REST의
+                // `rl:{event.id}:{team.id}:submits`와 같은 quota 버킷 공유) >
+                // auth.teamId 클레임 > auth.userId 폴백
+                const identity = connEventInfo.rateLimitIdentity ?? auth.teamId ?? auth.userId;
                 const rlKey = `rl:${connEventInfo.id ?? connEventSlug}:${identity}:submits`;
-                const count = await opts.redis.incr(rlKey);
-                if (count === 1) await opts.redis.expire(rlKey, RATE_LIMIT_WINDOW_SEC);
-                if (count > connEventInfo.submissionsPerMin) {
+                // H2: REST 라우트와 동일한 공통 레이트 리밋 헬퍼 (INCR+EXPIRE NX
+                // 60초 창 판정) — WS submit은 6번째 중복 제거 지점이다.
+                const rl = await rateLimitHit(
+                  opts.redis,
+                  rlKey,
+                  connEventInfo.submissionsPerMin,
+                );
+                if (!rl.allowed) {
                   send({
                     type: 'ack',
                     requestId,
                     ok: false,
                     error: {
                       code: 'rate_limited',
-                      message: `submit rate limit exceeded (max ${connEventInfo.submissionsPerMin}/min)`,
+                      message: `submit rate limit exceeded (max ${connEventInfo.submissionsPerMin}/min, retry after ${rl.retryAfterSec}s)`,
                     },
                   });
                   return;
                 }
 
-                const result = await opts.onSubmit(connEventSlug, challengeSlug, submission, auth);
+                // 검증된 스키마 산출물 전달 (미지정 키 제거 등 zod 정규화 형태)
+                const result = await opts.onSubmit(
+                  connEventSlug,
+                  challengeSlug,
+                  parsedSubmission.data,
+                  auth,
+                );
                 send({
                   type: 'ack',
                   requestId,

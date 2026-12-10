@@ -96,14 +96,14 @@ describe('KingOfTheHillCard', () => {
         ownerTeam: { id: 'team-1', slug: 'alpha', name: 'Alpha Team' },
       }),
     );
+    // 소유권 변경(드문 이벤트)만 live 영역으로 알림
     expect(screen.getByTestId('koth-hill-owner')).toHaveAttribute(
       'aria-live',
       'polite',
     );
-    expect(screen.getByTestId('koth-hill-timer')).toHaveAttribute(
-      'aria-live',
-      'polite',
-    );
+    // 홀딩 타이머는 1초 주기 갱신 — 초 단위 aria-live는 스크린리더 발표를
+    // 과잉 점유하므로 live에서 제외한다 (값은 정적으로 접근 가능).
+    expect(screen.getByTestId('koth-hill-timer')).not.toHaveAttribute('aria-live');
   });
 
   it('actionsDisabled — 캡처 입력/버튼 비활성 (이벤트 종료 상태 반사)', () => {

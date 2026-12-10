@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { Challenge } from '@flagstorm/shared';
 import { useI18n } from '../i18n';
 
@@ -31,6 +32,9 @@ export function ChallengeCard<
 >({ challenge, onOpen }: { challenge: T; onOpen: (challenge: T) => void }) {
   const { t } = useI18n();
   const status = challenge.myStatus ?? 'unsolved';
+  const detailsId = useId();
+  const statusLabel = t(STATUS_LABEL_KEYS[status]);
+  const pointsLabel = t('board.points', { points: challenge.points });
 
   return (
     <button
@@ -38,25 +42,28 @@ export function ChallengeCard<
       className={`card challenge-card${status === 'solved' ? ' challenge-card-solved' : ''}`}
       onClick={() => onOpen(challenge)}
       aria-label={t('board.openChallenge', { title: challenge.title })}
+      // aria-label이 카드 내용을 덮어쓰므로 배점/상태/카테고리는
+      // aria-describedby로 보강한다 (NFR-4 — SR 정보 소실 방지)
+      aria-describedby={detailsId}
     >
       <span className="challenge-head">
         <span className="challenge-title">{challenge.title}</span>
-        <span className="challenge-points">
-          {t('board.points', { points: challenge.points })}
-        </span>
+        <span className="challenge-points">{pointsLabel}</span>
       </span>
       <span className="challenge-meta">
         <span className={`solve-status solve-status-${status}`}>
           <span className="status-icon" aria-hidden="true">
             {STATUS_ICONS[status]}
           </span>
-          {t(STATUS_LABEL_KEYS[status])}
+          {statusLabel}
         </span>
         {typeof challenge.solveCount === 'number' && (
           <span className="solve-count">{t('board.solvedBy', { count: challenge.solveCount })}</span>
         )}
       </span>
-      <span className="visually-hidden">{challenge.category}</span>
+      <span id={detailsId} className="visually-hidden">
+        {pointsLabel} · {statusLabel} · {challenge.category}
+      </span>
     </button>
   );
 }

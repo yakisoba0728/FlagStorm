@@ -418,6 +418,7 @@ export const en: Ko = {
     actionSnapshot: 'Snapshot',
     actionDestroy: 'Destroy',
     actionPending: 'Working…',
+    actionDone: '"{action}" action applied — status: {status}',
     nodeCount: '{count} nodes',
     objectiveCount: '{count} objectives',
     versionLabel: 'v{version}',
@@ -484,6 +485,7 @@ export const en: Ko = {
   },
   admin: {
     heading: 'Event admin',
+    accessDenied: 'Operator tools require the author role or above',
     challenges: 'Challenges',
     newChallenge: 'New challenge',
     editChallenge: 'Edit challenge',
@@ -626,6 +628,7 @@ export const en: Ko = {
     stats: {
       heading: 'Stats dashboard',
       refresh: 'Refresh',
+      refreshDone: 'Statistics refreshed',
       loadError: 'Could not load the stats',
       empty: 'No stats data yet',
       submissionIntensity: 'Submission intensity (per hour)',

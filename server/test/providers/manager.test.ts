@@ -15,6 +15,7 @@ import {
   type RunnerProvider,
 } from '../../src/providers/index.js';
 import type { DockerClientLike } from '../../src/providers/docker.js';
+import { pickFreePort } from '../helpers.js';
 
 // ── 피그 프로바이더 (동기/결정적) ─────────────────────────
 
@@ -251,7 +252,8 @@ describe('InstanceManager × 실제 프로바이더', () => {
   it('LocalProvider(실제 프로세스)와 동작한다', async () => {
     const provider = new LocalProvider();
     const manager = new InstanceManager(provider, new MemoryInstanceStore());
-    const port = 30000 + Math.floor(Math.random() * 10000);
+    // OS 할당 에페메럴 포트 — 랜덤 포트 방식의 충돌(EADDRINUSE) flake 제거
+    const port = await pickFreePort();
     const row = await manager.ensureInstance(EV, TEAM, 'ad_service', 'svc-1', () => ({
       eventId: EV,
       teamId: TEAM,

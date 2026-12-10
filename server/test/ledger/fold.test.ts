@@ -142,4 +142,26 @@ describe('foldScoringEvents', () => {
     const b = foldScoringEvents([ev('HINT_COST', -20), ev('FLAG_SOLVED', 100)]);
     expect(a).toEqual(b);
   });
+
+  it('미등록 타입은 중립 기본값 bonus로 폴드된다 (스키마 밖 타입 방어)', () => {
+    // 원장 type 컬럼은 text — 스키마 밖 값이 유입될 수 있다. 실시간 집계
+    // (scoringTypeToBucket)와 동일한 중립 기본값으로 총점 = Σ버킷 불변식을 유지한다.
+    const b = foldScoringEvents([
+      { type: 'SOMETHING_NEW' as ScoringEventType, pointsDelta: 42 },
+      ev('FLAG_SOLVED', 100),
+    ]);
+    expect(b.bonus).toBe(42);
+    expect(b.jeopardy).toBe(100);
+    expect(total(b)).toBe(142);
+  });
+
+  it('range bucket: RANGE_OBJECTIVE_POINT, RANGE_UPTIME_BONUS, RANGE_QUOTA_PENALTY', () => {
+    const b = foldScoringEvents([
+      ev('RANGE_OBJECTIVE_POINT', 80),
+      ev('RANGE_UPTIME_BONUS', 20),
+      ev('RANGE_QUOTA_PENALTY', -10), // 음수 delta지만 range 버킷 (M5)
+    ]);
+    expect(b.range).toBe(90);
+    expect(total(b)).toBe(90);
+  });
 });

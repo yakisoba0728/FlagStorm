@@ -1,9 +1,11 @@
 # FlagStorm 운영 가이드 (M5)
 
-> 버전: 1.1.0 · 2026-12-10 · 대상: 셀프호스팅 운영자
+> 버전: 1.2.0 · 2026-12-11 · 대상: 셀프호스팅 운영자
 > 근거: `docs/05-m5-plan.md` §3.3~§3.5 (FR-O1..O5, NFR-7/8), `docs/01-charter.md` §3~§4
-> 변경: 1.1.0 — 문서-코드 드리픽 해소 (`/metrics`·백업/복구 엔드포인트·스케일아웃 오버라이드를
-> 실제 제품 기능으로 기술). 관련: [관리자 가이드](admin-guide.md), [문제 제작자 가이드](challenge-creator-guide.md)
+> 변경: 1.2.0 — 코드 정합 재검증: 실제 메트릭 목록(`metrics.ts`), readyz 검사 범위,
+> 복구 엔드포인트 경로, `backup.sh`/`offline-*.sh` 헬퍼 참조, 스케일아웃 오버라이드
+> 예시 (`scale` + 업스트림 열거). 1.1.0 — 문서-코드 드리픽 해소.
+> 관련: [관리자 가이드](admin-guide.md), [문제 제작자 가이드](challenge-creator-guide.md)
 
 이 문서는 FlagStorm CTF 플랫폼의 설치, 백업/복구, 스케일아웃, 관측성,
 에어갭(오프라인) 배포, 업그레이드/트러블슈팅을 다룬다.
@@ -15,9 +17,9 @@
 단일 호스트 기본 토폴로지 (헌장 §3: `docker compose up` 한 번으로 풀스택 기동):
 
 ```
-[Caddy :80/:443] ──/api,/ws,/healthz──▶ [server:3000] ──▶ [postgres:5432]
-        │                                      │            [redis:6379]
-        └──/ (SPA)────────────────────▶ [web:8080]          [docker.sock 마운트]
+[Caddy :80/:443] ──/api,/ws,/healthz,/readyz,/metrics──▶ [server:3000] ──▶ [postgres:5432]
+        │                                                        [redis:6379]
+        └──/ (SPA)────────────────────────────────▶ [web:8080]   [docker.sock 마운트]
         │
         └──*.{domain}──▶ [web]  (팀 와일드카드 서브도메인)
 ```
@@ -45,16 +47,39 @@
 
 | 변수 | 필수 | 용도 |
 |---|---|---|
-| `FLAGSTORM_DOMAIN` | 권장 | Caddy 사이트 주소 + 팀 와일드카드 (`*.{domain}`) |
+| `FLAGSTORM_DOMAIN` | 권장 | Caddy 사이트 주소 + 팀 와일드카드 (`*.{domain}`) (기본 `localhost`) |
 | `FLAGSTORM_DB_PASSWORD` | 예 | PostgreSQL 비밀번호 |
 | `FLAGSTORM_SESSION_SECRET` | 예 | 세션 토큰 HMAC 서명 키 (32바이트 이상 랜덤 권장) |
 | `FLAGSTORM_EVENT_FLAG_SECRET` | 예 | dynamic_hmac 플래그 검증용 이벤트 시크릿 |
 | `FLAGSTORM_DB` / `FLAGSTORM_DB_USER` | 아니오 | DB 이름/사용자 (기본 `flagstorm`) |
-| `FLAGSTORM_WEBHOOK_SECRET_KEY` | 아니오 | 웹훅 서명 키 |
+| `FLAGSTORM_COOKIE_SECURE` | 아니오 | 세션 쿠키 Secure 플래그 (기본 `true` — HTTP 비-localhost 도메인은 `false` 권장) |
+| `FLAGSTORM_CORS_ORIGINS` | 아니오 | CORS 허용 출처 쉼표 목록 (기본 `http://localhost:5173` — 프로덕션 도메인 설정) |
+| `FLAGSTORM_RATE_LIMIT_MAX` / `FLAGSTORM_RATE_LIMIT_WINDOW_SEC` | 아니오 | 전역 IP 레이트 리밋 (기본 300/60s — 부하 측정 시 `RATE_LIMIT_MAX=30000` 오버라이드 사례, M1 근거) |
+| `FLAGSTORM_WEBHOOK_SECRET_KEY` | 아니오 | 웹훅 서명 키 (전달 파이프라인 구현 시 사용 — 백로그) |
 | `DOCKER_GID` | 아니오 | 호스트 docker.sock 그룹 GID (기본 999) |
 | `FLAGSTORM_DOCKER_HOST` | 아니오 | DockerProvider 연결 (기본 `unix:///var/run/docker.sock`) |
-| `DB_POOL_MAX` | 아니오 | node-postgres 풀 최대 커넥션 (스케일아웃 시 20-50, 기본 10) |
-| `METRICS_TOKEN` | 아니오 | 설정 시 `/metrics`가 Bearer 토큰 요구 |
+| `FLAGSTORM_AUTO_HTTPS` | 아니오 | Caddy 자동 HTTPS (기본 `off` — 프로덕션 HTTPS 시 `disable_redirects` 등) |
+| `FLAGSTORM_SITE_SCHEME` | 아니오 | Caddy 사이트 스킴 (기본 `http://` — 자동 HTTPS 사용 시 빈 값) |
+| `FLAGSTORM_SERVER_UPSTREAM` | 아니오 | Caddy 업스트림 (기본 `server:3000` — 스케일아웃 시 레플리카 열거, §5) |
+| `FLAGSTORM_DB_POOL_MAX` | 아니오 | 레플리카당 DB 풀 (스케일아웃 오버라이드가 소비 — 기본 20, §5) |
+
+서버 프로세스가 직접 읽는 변수(`deploy/.env.example` 참조)와 base compose의
+매핑 — `.env`의 `FLAGSTORM_*` 변수가 서버 컨테이너로 도달한다:
+
+| 서버 변수 | base compose 매핑 | 기본값 |
+|---|---|---|
+| `DATABASE_URL` / `REDIS_URL` | `FLAGSTORM_DB*`/`FLAGSTORM_DB_PASSWORD`에서 조립 | compose 내부 URL |
+| `SESSION_SECRET` / `EVENT_FLAG_SECRET` | 동명 `FLAGSTORM_*`에서 매핑 | 필수(`:?`) |
+| `COOKIE_SECURE` | `FLAGSTORM_COOKIE_SECURE` | `true` |
+| `CORS_ORIGINS` | `FLAGSTORM_CORS_ORIGINS` | `http://localhost:5173` |
+| `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_SEC` | `FLAGSTORM_RATE_LIMIT_MAX` / `..._WINDOW_SEC` | 300 / 60 |
+| `WEBHOOK_SECRET_KEY` | `FLAGSTORM_WEBHOOK_SECRET_KEY` | 빈 값 |
+| `DB_POOL_MAX` | 스케일아웃 오버라이드에서만 (`FLAGSTORM_DB_POOL_MAX`) | 서버 기본 10, 오버라이드 기본 20 |
+| `NODE_ENV` / `PORT` / `HOST` | compose 고정 (`production`/3000) — `.env`로 변경 불필요 | — |
+
+> `/metrics` 인증: 서버측 토큰 검증은 미구현(비인증, 내부 네트워크 가정).
+> 외부 노출이 필요하면 Caddy 레이어에서 제한한다 — Caddyfile의 basicauth
+> 블록(주석 처리됨) 또는 방화벽/사설망 바인딩 참조.
 
 시크릿 생성 예시:
 
@@ -76,10 +101,11 @@ docker compose -f deploy/docker-compose.yml up -d
 
 ```bash
 curl -fsS http://localhost/healthz    # 서버 헬스
-curl -fsS http://localhost/readyz     # 준비 상태 (DB/Redis + docker 데몬)
+curl -fsS http://localhost/readyz     # 준비 상태 (DB/Redis 검사 — §6.1)
 ```
 
-마이그레이션은 기동 시 자동 적용된다 (drizzle-kit — §6 업그레이드 참조).
+마이그레이션은 기동 시 자동 적용된다 (entrypoint가 drizzle-kit migrate 실행 —
+§8 업그레이드 참조).
 
 ## 3. Docker 소켓 마운트 — 보안 트레이드오프
 
@@ -125,30 +151,60 @@ NETWORKS,VOLUMES` 정도면 충분).
 - `POST /api/events/:slug/backup` — 이벤트 데이터(FR-P3 export 확장:
   challenges/teams/scoring/submissions/services/hills + 레인지 템플릿
   참조)를 `backup_snapshots` 행으로 저장.
-- `GET /api/events/:slug/backups` — 스냅샷 목록.
-- `POST /api/events/:slug/backups/:id/restore` — 멱등 재수입
+- `GET /api/events/:slug/backups` — 스냅샷 목록 (최신순).
+- `POST /api/events/:slug/restore` — 본문 `{snapshotId}`. 멱등 재수입
   (자연 키 upsert: event slug, challenge slug, team slug — 중복 없음).
 
 ### 4.2 전체 DB DR (호스트 수준)
 
-전체 DB 재해복구는 `pg_dump` 크론으로 운영한다:
+전체 DB 재해복구는 `deploy/backup.sh` 헬퍼 + 크론으로 운영한다. 스크립트가
+만드는 산출물 (타임스탬프 디렉터리 1개 = 1 백업):
+
+| 파일 | 내용 |
+|---|---|
+| `postgres.sql.gz` | `pg_dump --clean --if-exists` 평문 덤프 — DROP IF EXISTS 문 포함이라 기동 시 마이그레이션이 만든 스키마가 있는 라이브 DB에도 재수입 가능 ("already exists" 충돌 없음) |
+| `redis-dump.rdb` | BGSAVE 대기 후 복사한 RDB 스냅샷 (시작 확인 → 완료 대기 → 복사, 미완료 시 실패 종료) |
+| `MANIFEST` | 생성 시각/호스트/파일 크기 메타데이터 (복원 검증용) |
+
+실패 정책: `pipefail`로 파이프 중단계(pg_dump 실패 등) 실패 감지, `gzip -t`
+무결성 + 비어있지 않은 파일 검증 성공 전에 성공 보고 — fail-open(조용한
+백업 손상) 방지. 보관: `FLAGSTORM_BACKUP_KEEP`개(기본 30) 초과분 삭제.
 
 ```bash
 # /etc/cron.d/flagstorm-backup — 매일 03:17 KST
-17 3 * * * root docker compose -f /opt/flagstorm/deploy/docker-compose.yml \
-  exec -T postgres pg_dump -U flagstorm flagstorm | gzip > \
-  /var/backups/flagstorm/flagstorm-$(date +\%F-\%H\%M).sql.gz
+17 3 * * * root /opt/flagstorm/deploy/backup.sh >> /var/log/flagstorm-backup.log 2>&1
 ```
 
-복구:
+환경 변수: `FLAGSTORM_BACKUP_DIR`(기본 `/var/backups/flagstorm`),
+`FLAGSTORM_BACKUP_KEEP`(기본 30 — 0이면 보관 제한 없음),
+`FLAGSTORM_DB_USER`/`FLAGSTORM_DB`(compose와 동일 기본값).
+
+복구 (PostgreSQL — `--clean --if-exists` 덤프이므로 라이브 DB에 직접 재수입
+가능):
 
 ```bash
-gunzip -c /var/backups/flagstorm/flagstorm-YYYY-MM-DD-HHMM.sql.gz | \
+gunzip -c /var/backups/flagstorm/flagstorm-YYYY-MM-DD-HHMM/postgres.sql.gz | \
   docker compose -f deploy/docker-compose.yml exec -T postgres \
   psql -U flagstorm flagstorm
 ```
 
-권장 정책: 일 1회 + 이벤트 시작/종료 시점 수동 스냅샷, 30일 보관,
+복구 (Redis — 선택): §4.3대로 Redis는 캐시성 상태라 원장 폴드로 재동기화
+되는 것이 정석이다. RDB를 직접 복원하려면:
+
+```bash
+docker compose -f deploy/docker-compose.yml cp \
+  /var/backups/flagstorm/flagstorm-YYYY-MM-DD-HHMM/redis-dump.rdb redis:/data/dump.rdb
+docker compose -f deploy/docker-compose.yml restart redis
+```
+
+수동 pg_dump가 필요한 경우 (헬퍼 없이):
+
+```bash
+docker compose -f deploy/docker-compose.yml exec -T postgres \
+  pg_dump --clean --if-exists -U flagstorm flagstorm | gzip > flagstorm-$(date +\%F-\%H\%M).sql.gz
+```
+
+권장 정책: 일 1회 + 이벤트 시작/종료 시점 수동 스냅샷(§4.1), 30일 보관,
 백업 파일은 DB와 별볼 저장소(NFS/_object storage)에.
 
 ### 4.3 Redis
@@ -173,39 +229,55 @@ M1 부하 테스트 근거(`.omc/reviews/m1-loadtest-evidence.md` §7) 기반 �
 스케일아웃 오버라이드는 `deploy/docker-compose.scaleout.yml`이 제공하며
 기본 compose 위에 중복 지정(`-f`)으로 중첩한다:
 
-```yaml
-# deploy/docker-compose.scaleout.yml
-services:
-  server:
-    deploy:
-      replicas: 3
-    environment:
-      DB_POOL_MAX: "30"
+```bash
+docker compose -f deploy/docker-compose.yml \
+  -f deploy/docker-compose.scaleout.yml up -d --scale server=3
 ```
 
-검증 런은 `loadtest/k6-scaleout.js` (k6 분산, 1000팀 ≥1시간)로 수행한다.
+```yaml
+# deploy/docker-compose.scaleout.yml (현재 내용 요약)
+services:
+  server:
+    scale: 3                                    # --scale server=N으로 오버라이드
+    environment:
+      DB_POOL_MAX: ${FLAGSTORM_DB_POOL_MAX:-20} # 레플리카당 풀 (기본 20×3=60 ≤ pg 기본 100)
+    deploy:
+      resources:
+        limits: { memory: 2G, cpus: "1.5" }     # 기본(1G/1.0)보다 상향
+  caddy:
+    environment:
+      FLAGSTORM_SERVER_UPSTREAM: "flagstorm-server-1:3000 flagstorm-server-2:3000 flagstorm-server-3:3000"
+```
 
-Caddy는 `server:3000`을 라운드로빈으로 프록시한다 (compose 서비스 이름
-해상 — 레플리카 간 자동 분산).
+주목할 점:
+
+- **Caddy 업스트림은 열거 방식**이다 — Caddy는 단일 호스트네임의 DNS 다중
+  레코드를 요청별로 라운드신분하지 않으므로, 레플리카 컨테이너명
+  (`<프로젝트>-server-<인덱스>`)을 `FLAGSTORM_SERVER_UPSTREAM`에 명시한다.
+  레플리카 수를 바꾸면 별칭 목록과 `scale`을 함께 갱신할 것.
+- 마이그레이션은 각 레플리카 entrypoint가 멱등 migrate를 실행하며 pg
+  어드바이저리 락으로 직렬화된다 (동시 기동 경합 없음).
+
+검증 런은 `loadtest/k6-scaleout.js` (k6 분산, 1000팀 ≥1시간)로 수행한다.
 
 ## 6. 관측성 (NFR-7)
 
 ### 6.1 엔드포인트
 
 - `GET /healthz` — 프로세스 생존.
-- `GET /readyz` — 준비 상태: DB/Redis 도달 + **provider=docker일 때 Docker
-  데몬 도달성**.
-- `GET /metrics` — Prometheus 메트릭 (prom-client):
-  - `http_requests_total{route,method,status}`
-  - `http_request_duration_seconds` (histogram)
-  - `submissions_total{result}`
-  - `ws_connections_active` (gauge)
-  - `range_environments_by_status` (gauge — FR-O3 대시보드 입력)
-  - `scoring_events_appended_total` (counter)
-  - `instance_ttl_transitions_total` (counter)
-  - training 진행률 gauge
-- 인증: 기본 비인증(내부 네트워크 가정) 또는 `METRICS_TOKEN` 설정 시
-  Bearer 토큰 요구.
+- `GET /readyz` — 준비 상태: **DB(`SELECT 1`) + Redis(`PING`) 도달** 검사.
+  실패 시 503 + `{status, checks:{db,redis}}`. (Docker 데몬 도달성은
+  readyz 검사에 포함되지 않는다 — §9 트러블슈팅의 `docker info` 확인 참조.)
+- `GET /metrics` — Prometheus 메트릭 (prom-client, 앱 전용 레지스트리):
+  - `http_requests_total{method,route,status_code}` (counter) — route 라벨은
+    Fastify 등록 경로 패턴(원시 URL 아님, 고카디널리티 방지)
+  - `http_request_duration_seconds{method,route,status_code}` (histogram)
+  - `submissions_total{event}` (counter) — 이벤트별 플래그 제출
+  - `scoring_events_total{type}` (counter) — 원장 append 타입별
+  - `active_teams` (gauge) — 스크레이프 시 DB에서 갱신 (제출 이력이 있는 팀 수)
+  - 프로세스 기본 메트릭 (`collectDefaultMetrics` — cpu/memory/eventloop 등)
+- 인증: 비인증(내부 네트워크 가정 — 문서화된 결정). 외부 노출이 필요하면
+  Caddy 레이어에서 제한한다 (Caddyfile basicauth 블록 또는 방화벽 — §2.2).
 
 ### 6.2 스크레이프 설정 예시
 
@@ -218,30 +290,65 @@ scrape_configs:
       - targets: ['server:3000']
 ```
 
-Grafana 대시보드(선택)는 compose 프로파일 `monitoring`으로 추가 가능:
+Grafana 대시보드(선택)는 **번들되지 않는다** — compose에 `monitoring`
+프로파일/그라파나 서비스가 없다. 필요 시 오버라이드 파일로 추가한다:
+
+```yaml
+# deploy/docker-compose.monitoring.yml (예시 — 수동 추가)
+services:
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SERVER_ROOT_URL: http://localhost:3001
+    volumes:
+      - grafanadata:/var/lib/grafana
+    restart: unless-stopped
+
+volumes:
+  grafanadata:
+```
 
 ```bash
-docker compose -f deploy/docker-compose.yml --profile monitoring up -d
+docker compose -f deploy/docker-compose.yml \
+  -f deploy/docker-compose.monitoring.yml up -d
 ```
+
+Prometheus 데이터소스로 `http://server:3000` (또는 호스트 매핑 포트)를
+등록하고, §6.1 메트릭(`http_requests_total`, `active_teams` 등)으로
+대시보드를 구성한다.
 
 ### 6.3 로그
 
-pino JSON 구조화 로그. 로그 마스킹 — 플래그/비밀이 로그에 노출되지 않도록
-redaction 설정 적용 (`request.id`, `team.slug` 등 안전한 필드만).
+pino JSON 구조화 로그 (Fastify 기본 로거, 레벨은 `NODE_ENV` 기반 —
+운영 `info`). 플래그/비밀 마스킹은 **별도 redaction 설정이 없다** —
+요청 본문(플래그)은 기본 로그에 포함되지 않지만, 필요 시 pino `redact`
+옵션으로 경로 기반 마스킹을 추가한다 (백로그 — decisions.md).
 
 ## 7. 에어갭 / 오프라인 배포 (NFR-8)
 
-인터넷이 차단된 환경 배포 경로:
+인터넷이 차단된 환경 배포 경로 — 헬퍼 스크립트 제공:
+`deploy/offline-export.sh` (온라인 호스트) / `deploy/offline-import.sh`
+(오프라인 호스트).
 
 ### 7.1 이미지 번들
 
 ```bash
-# 온라인 호스트에서 — 이미지 tar 번들
+# 온라인 호스트에서 — 빌드 + 이미지 tar 번들 (기본 출력: flagstorm-images-YYYY-MM-DD.tar.gz)
+deploy/offline-export.sh [출력파일]
+
+# 오프라인 호스트에서 — 적재 + 기동 (데이터백업 선택 인자로 동시 주입)
+deploy/offline-import.sh flagstorm-images-2026-12-11.tar.gz [백업.sql.gz]
+```
+
+스크립트 내부 동작 (수동 실행 시 동일 절차):
+
+```bash
 docker compose -f deploy/docker-compose.yml build
 docker save flagstorm-server flagstorm-web postgres:16-alpine redis:7-alpine caddy:2-alpine \
   | gzip > flagstorm-images.tar.gz
 
-# 오프라인 호스트에서 — 적재
 gunzip -c flagstorm-images.tar.gz | docker load
 docker compose -f deploy/docker-compose.yml up -d --no-build
 ```
@@ -271,8 +378,8 @@ docker compose -f deploy/docker-compose.yml up -d --no-build
 
 | 증상 | 원인 | 조치 |
 |---|---|---|
-| 레인지 환경 생성은 되나 컨테이너가 안 뜸 | server 컨테이너가 docker.sock 접근 불가 (GID 불일치) | 호스트 `stat -c %g /var/run/docker.sock`로 GID 확인 → `DOCKER_GID=<gid>` 재기동 |
-| `/readyz` 503 | DB/Redis 미준비 또는 docker 데몬 unreachable | `docker compose ps`, `docker info` 확인 |
+| 레인지 환경 생성은 되나 컨테이너가 안 뜸 | server 컨테이너가 docker.sock 접근 불가 (GID 불일치) — readyz는 docker 데몬을 검사하지 않으므로 readyz가 정상이어도 발생 | 호스트 `stat -c %g /var/run/docker.sock`로 GID 확인 → `DOCKER_GID=<gid>` 재기동, 서버 로그의 프로바이더 에러 확인 |
+| `/readyz` 503 | DB 또는 Redis 미준비 (응답 본문 `checks`로 어느 쪽인지 확인) | `docker compose ps`, `docker compose logs postgres redis` 확인 |
 | WS 연결 끊김 다수 | 레플리카 간 pub/sub 불일치 | Redis 단일 인스턴스 공유 확인, `REDIS_URL` 검증 |
 | 리더보드 점수 음수/이상 | 원장 폴드 불일치 | `scoring_events` 재폴드 (리더보드 복원 훅) — 점수 원장은 불변이므로 안전 |
 | 템플릿 업데이트 후 실행 중 환경이 예전 스펙 | 버저닝 설계 (FR-C1) — 의도된 동작 | `reset_latest` 액션으로 현재 템플릿 재해결 |

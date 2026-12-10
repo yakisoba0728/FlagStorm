@@ -3,7 +3,7 @@
  * 목록은 solveCount(서브쿼리)와 내 상태(myStatus)를 포함한다.
  * DELETE는 하드 삭제가 아니라 status='archived' 소프트 삭제 (데이터 모델 §3.4).
  */
-import { and, asc, eq, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import type {
@@ -11,6 +11,7 @@ import type {
   ChallengeConfig,
   DeepPartial,
   ServiceBundle,
+  UnlockConfig,
   User,
 } from '@flagstorm/shared';
 import { deepMergeConfig } from '@flagstorm/shared';
@@ -21,10 +22,12 @@ import {
   type ChallengeRow,
   type EventRow,
 } from '../db/schema.js';
+import type { Db } from '../db/client.js';
 import { withChallengeConfigDefaults } from '../app.js';
 import type { AppDeps, AppOptions } from '../app.js';
 import { mapChallengeForPlayer } from './mappers.js';
 import {
+  assertEventReadable,
   assertEventWriter,
   badRequest,
   findEventBySlug,
@@ -64,6 +67,24 @@ const flagConfigSchema = z
         path: ['pattern'],
         message: 'regex flag requires a non-empty pattern',
       });
+    }
+    // 설정 시점 정규식 검증 (events.ts attackEvidenceRegex refine과 동일
+    // 패턴 — M-2 fail-closed): 잘못된 패턴은 400으로 거부되어 유효하지
+    // 않은 정규식이 문제 설정에 영속되지 않는다.
+    if (
+      flag.type === 'regex' &&
+      flag.pattern &&
+      flag.pattern.trim().length > 0
+    ) {
+      try {
+        new RegExp(flag.pattern);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['pattern'],
+          message: 'regex flag pattern must be a valid regular expression',
+        });
+      }
     }
     // dynamic_hmac: value/pattern 불필요 — HMAC을 이벤트 시크릿과
     // teamSlug:challengeSlug에서 계산한다 (FR-J2)
@@ -146,6 +167,8 @@ const createChallengeSchema = z.object({
   config: challengeConfigSchema.optional(),
   bundle: bundleSchema.optional(),
   status: z.enum(['draft', 'published', 'hidden', 'archived']).optional(),
+  // FR-J6: 생성 시 sortOrder 지정 가능 (순차 게이트/목록 순서 — 패치 스키마와 동일)
+  sortOrder: z.number().int().optional(),
 });
 
 const patchChallengeSchema = z.object({
@@ -158,6 +181,135 @@ const patchChallengeSchema = z.object({
   config: challengeConfigSchema.optional(),
   bundle: bundleSchema.optional(),
 });
+
+// ─────────────────────────────────────────────
+// FR-J6 공개 게이트 판정 (challenge-creator-guide §5 목표 동작)
+// ─────────────────────────────────────────────
+
+/** 게이트 판정에 필요한 뷰어(팀) 상태 */
+export interface UnlockGateContext {
+  now: Date;
+  /** 팀이 푼 문제 id 집합 (비로그인/무팀이면 빈 집합) */
+  solvedChallengeIds: ReadonlySet<string>;
+  /** 카테고리별 푼 문제 수 (category 게이트용) */
+  solvedCountByCategory: ReadonlyMap<string, number>;
+  /** 순서상 앞선 문제의 id (sequential 게이트용; 첫 문제면 null) */
+  previousChallengeId: string | null;
+}
+
+/**
+ * FR-J6 공개 게이트 판정 — 문제의 config.unlock 타입별 가시성을 판정한다.
+ * - immediate: 즉시 전체 공개 (기본)
+ * - time: params.at(ISO) 시각까지 비공개
+ * - category: params.categoryId의 문제를 params.requiresSolved개 풀면 공개
+ * - sequential: 순서상 앞선 문제가 풀리면 공개
+ *
+ * 잘못된 params는 immediate로 fail-open — 설정 오류가 전체 콘텐츠를
+ * 숨기지 않게 한다 (문서화된 결정). 엔진 측 평가 헬퍼가 없어(api측 평가 —
+ * review-infra 라우팅) 순수 함수로 export한다: 라우트(목록/상세/제출)가
+ * 공유하고 단위 테스트 가능.
+ */
+export function isChallengeUnlocked(
+  unlock: UnlockConfig | undefined,
+  ctx: UnlockGateContext,
+): boolean {
+  switch (unlock?.type) {
+    case 'time': {
+      const at = (unlock.params as { at?: unknown } | undefined)?.at;
+      if (typeof at !== 'string') return true;
+      const revealAt = new Date(at);
+      return Number.isNaN(revealAt.getTime()) ? true : ctx.now >= revealAt;
+    }
+    case 'category': {
+      const p = unlock.params as
+        | { categoryId?: unknown; requiresSolved?: unknown }
+        | undefined;
+      if (typeof p?.categoryId !== 'string') return true;
+      const required =
+        typeof p.requiresSolved === 'number' && p.requiresSolved > 0
+          ? p.requiresSolved
+          : 1;
+      return (ctx.solvedCountByCategory.get(p.categoryId) ?? 0) >= required;
+    }
+    case 'sequential':
+      // 첫 문제(선행 없음)는 즉시 공개; 아니면 선행 문제 풀이 시 공개
+      return (
+        ctx.previousChallengeId === null ||
+        ctx.solvedChallengeIds.has(ctx.previousChallengeId)
+      );
+    case 'immediate':
+    default:
+      return true;
+  }
+}
+
+/**
+ * FR-J6 — 팀의 풀이 통계 ( 푼 문제 집합 + 카테고리별 풀이 수).
+ * 게이트 판정 입력. kind='flag'의 정답 채점 기준 — 부분 유니크 인덱스
+ * (team, challenge당 정답 1회)가 있어 정답 제출 수 = 푼 문제 수.
+ */
+export async function teamSolveStats(
+  db: Db,
+  teamId: string | undefined,
+): Promise<{
+  solvedIds: Set<string>;
+  countByCategory: Map<string, number>;
+}> {
+  const solvedIds = new Set<string>();
+  const countByCategory = new Map<string, number>();
+  if (!teamId) return { solvedIds, countByCategory };
+  const rows = await db
+    .select({
+      challengeId: submissions.challengeId,
+      category: challenges.category,
+    })
+    .from(submissions)
+    .innerJoin(challenges, eq(submissions.challengeId, challenges.id))
+    .where(
+      and(
+        eq(submissions.teamId, teamId),
+        eq(submissions.result, 'correct'),
+        eq(submissions.kind, 'flag'),
+      ),
+    );
+  for (const r of rows) {
+    solvedIds.add(r.challengeId);
+    countByCategory.set(r.category, (countByCategory.get(r.category) ?? 0) + 1);
+  }
+  return { solvedIds, countByCategory };
+}
+
+/**
+ * FR-J6 — sequential 게이트용: 주어진 문제의 바로 앞 published 문제 id.
+ * 목록 라우트와 동일한 순서 ((sortOrder ASC, createdAt ASC)의 역순 최대)로
+ * 판정한다 — sortOrder 동률이어도 createdAt로 선행 문제를 결정적으로 찾는다.
+ * 선행 published 문제가 없으면 null (첫 문제 — 즉시 공개).
+ */
+export async function findPreviousPublishedChallenge(
+  db: Db,
+  eventId: string,
+  challenge: { sortOrder: number; createdAt: Date },
+): Promise<string | null> {
+  const [prev] = await db
+    .select({ id: challenges.id })
+    .from(challenges)
+    .where(
+      and(
+        eq(challenges.eventId, eventId),
+        eq(challenges.status, 'published'),
+        sql`(
+          ${challenges.sortOrder} < ${challenge.sortOrder}
+          OR (
+            ${challenges.sortOrder} = ${challenge.sortOrder}
+            AND ${challenges.createdAt} < ${challenge.createdAt}
+          )
+        )`,
+      ),
+    )
+    .orderBy(desc(challenges.sortOrder), desc(challenges.createdAt))
+    .limit(1);
+  return prev?.id ?? null;
+}
 
 /** 문제 CRUD + 목록 파생 필드(solveCount/myStatus) */
 export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAsync {
@@ -237,21 +389,34 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
         const config = withChallengeConfigDefaults(
           body.config as Partial<ChallengeConfig> | undefined,
         );
-        const [row] = await db
-          .insert(challenges)
-          .values({
-            eventId: event.id,
-            slug: body.slug,
-            title: body.title,
-            description: body.description,
-            category: body.category,
-            points: body.points,
-            status: body.status ?? 'draft',
-            config,
-            bundle: (body.bundle as ServiceBundle | undefined) ?? null,
-            createdBy: user.id,
-          })
-          .returning();
+        let row: ChallengeRow;
+        try {
+          [row] = await db
+            .insert(challenges)
+            .values({
+              eventId: event.id,
+              slug: body.slug,
+              title: body.title,
+              description: body.description,
+              category: body.category,
+              points: body.points,
+              status: body.status ?? 'draft',
+              sortOrder: body.sortOrder ?? 0,
+              config,
+              bundle: (body.bundle as ServiceBundle | undefined) ?? null,
+              createdBy: user.id,
+            })
+            .returning();
+        } catch (err) {
+          // challenges_event_slug_uid (eventId, slug) 충돌 — 409 매핑
+          // (events.ts/services.ts/hills.ts와 동일한 충돌 처리 패턴)
+          if ((err as { code?: string }).code === '23505') {
+            throw app.httpErrors.conflict(
+              `Challenge slug already exists in this event: ${body.slug}`,
+            );
+          }
+          throw err;
+        }
         await db.insert(auditLog).values({
           eventId: event.id,
           actor: { type: 'user', id: user.id, name: user.displayName },
@@ -269,6 +434,8 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
       '/events/:slug/challenges',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
         const user = req.user;
         const isWriter = isWriterFor(user, event);
         const rows = await db
@@ -287,8 +454,36 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
           )
           .orderBy(asc(challenges.sortOrder), asc(challenges.createdAt));
         const statusMap = user ? await myStatusMap(user.id, event.id) : null;
+        // FR-J6 — 공개 게이트: 비라이터에게 해제된 문제만 노출한다
+        // (라이터는 전체 — 편집 관점). 판정 의미는 isChallengeUnlocked
+        // (challenge-creator-guide §5). 비로그인/무팀이면 빈 풀이 집합으로
+        // 평가된다 (time 게이트는 시간 기반, 그 외 게이트는 미해제 경향).
+        let visibleRows = rows;
+        if (!isWriter) {
+          const userTeamId = user
+            ? (await findUserTeamsInEvent(db, user.id, event.id))[0]?.team.id
+            : undefined;
+          const { solvedIds, countByCategory } = await teamSolveStats(
+            db,
+            userTeamId,
+          );
+          const now = new Date();
+          visibleRows = rows.filter((r, i) =>
+            isChallengeUnlocked(
+              (r.challenge.config as ChallengeConfig).unlock,
+              {
+                now,
+                solvedChallengeIds: solvedIds,
+                solvedCountByCategory: countByCategory,
+                // sequential 선행 문제 = 정렬 목록에서 직전 문제
+                previousChallengeId:
+                  i > 0 ? rows[i - 1]!.challenge.id : null,
+              },
+            ),
+          );
+        }
         return {
-          challenges: rows.map((r) => {
+          challenges: visibleRows.map((r) => {
             const base = mapChallengeForPlayer(r.challenge, isWriter);
             return {
               ...base,
@@ -308,6 +503,8 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
       '/events/:slug/challenges/:challengeSlug',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404
+        assertEventReadable(app, req.user, event);
         const user = req.user;
         const isWriter = isWriterFor(user, event);
         const row = await findChallengeBySlugOrId(
@@ -318,6 +515,36 @@ export function challengeRoutes(deps: AppDeps, _options: AppOptions): FastifyPlu
           throw app.httpErrors.notFound(
             `Challenge not found: ${req.params.challengeSlug}`,
           );
+        }
+        // FR-J6 — 비라이터는 게이트 미통과 시 404 (목록 라우트와 일관:
+        // 게이트 미해제 문제는 존재 자체를 숨긴다)
+        if (!isWriter) {
+          const userTeamId = user
+            ? (await findUserTeamsInEvent(db, user.id, event.id))[0]?.team.id
+            : undefined;
+          const { solvedIds, countByCategory } = await teamSolveStats(
+            db,
+            userTeamId,
+          );
+          const previousId = await findPreviousPublishedChallenge(
+            db,
+            event.id,
+            row,
+          );
+          const unlocked = isChallengeUnlocked(
+            (row.config as ChallengeConfig).unlock,
+            {
+              now: new Date(),
+              solvedChallengeIds: solvedIds,
+              solvedCountByCategory: countByCategory,
+              previousChallengeId: previousId,
+            },
+          );
+          if (!unlocked) {
+            throw app.httpErrors.notFound(
+              `Challenge not found: ${req.params.challengeSlug}`,
+            );
+          }
         }
         const [withCount] = await db
           .select({

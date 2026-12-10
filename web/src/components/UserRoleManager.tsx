@@ -46,7 +46,7 @@ export function UserRoleManager() {
 
   const users = usersQuery.data ?? [];
 
-  async function handleSave(userId: string, displayName: string) {
+  async function handleSave(userId: string) {
     if (savingId) return;
     const role = roles[userId];
     if (!role) return;
@@ -118,7 +118,7 @@ export function UserRoleManager() {
                 <button
                   type="button"
                   className="btn btn-small btn-primary"
-                  onClick={() => void handleSave(user.id, user.displayName)}
+                  onClick={() => void handleSave(user.id)}
                   disabled={savingId !== null || (roles[user.id] ?? user.role) === user.role}
                 >
                   {savingId === user.id ? t('ops.users.saving') : t('ops.users.save')}
@@ -131,9 +131,8 @@ export function UserRoleManager() {
 
       {message && (
         <p
-          className={message.kind === 'ok' ? 'field-error' : 'form-error'}
+          className={message.kind === 'ok' ? 'message-ok' : 'message-error'}
           role={message.kind === 'ok' ? 'status' : 'alert'}
-          style={message.kind === 'ok' ? { color: 'var(--success)' } : undefined}
         >
           {message.text}
         </p>

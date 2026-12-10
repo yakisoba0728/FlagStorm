@@ -1,12 +1,12 @@
 /**
  * Stream C 실시간 테스트 인프라 헬퍼.
  *
- * 통합 테스트는 실제 Docker 인프라를 사용한다:
- * - Redis:   컨테이너 `flagstorm-c-redis` (redis:7-alpine, 호스트 포트 6382)
- *            docker run -d --name flagstorm-c-redis -p 6382:6379 redis:7-alpine
- * - Postgres: 컨테이너 `flagstorm-c-pg` (postgres:16-alpine, 호스트 포트 5435)
- *            docker run -d --name flagstorm-c-pg -p 5435:5432 \
- *              -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=flagstorm_c_test postgres:16-alpine
+ * 통합 테스트는 실제 인프라를 사용한다. 기본값은 vitest global-setup이 보장하는
+ * 공유 테스트 인프라 (infra.ts — 컨테이너 flagstorm-a-redis 포트 6380,
+ * flagstorm-a-pg 포트 5433, 마이그레이션 적용 완료)이므로 별도 컨테이너 수동
+ * 기동 없이 `npm test`만으로 전체 스위트가 돈다 (과거: 수동 기동 예정이던
+ * flagstorm-c 계열 컨테이너(포트 6382, 5435)가 미기동 시 스위트 전체가 조용히
+ * skip되어 실시간 통합 커버리지가 사어화되는 문제).
  *
  * 환경 변수로 오버라이드: FLAGSTORM_C_REDIS_URL, FLAGSTORM_C_PG_URL.
  * 인프라가 없으면 해당 스위트는 skip된다 (단위 테스트는 항상 실행).
@@ -14,10 +14,10 @@
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { Redis } from 'ioredis';
+import { TEST_DATABASE_URL, TEST_REDIS_URL } from '../infra.js';
 
-export const REDIS_URL = process.env.FLAGSTORM_C_REDIS_URL ?? 'redis://127.0.0.1:6382';
-export const PG_URL =
-  process.env.FLAGSTORM_C_PG_URL ?? 'postgres://postgres:postgres@127.0.0.1:5435/flagstorm_c_test';
+export const REDIS_URL = process.env.FLAGSTORM_C_REDIS_URL ?? TEST_REDIS_URL;
+export const PG_URL = process.env.FLAGSTORM_C_PG_URL ?? TEST_DATABASE_URL;
 
 /** 테스트마다 고유한 이벤트/스트림 슬러그 (테스트 간 오염 방지) */
 export function uniqueSlug(prefix: string): string {

@@ -379,9 +379,8 @@ export function PhaseEditor({ slug }: PhaseEditorProps) {
 
       {message && (
         <p
-          className="form-error"
-          role="status"
-          style={message.kind === 'ok' ? { color: 'var(--success)' } : undefined}
+          className={message.kind === 'ok' ? 'message-ok' : 'message-error'}
+          role={message.kind === 'ok' ? 'status' : 'alert'}
         >
           {message.text}
         </p>

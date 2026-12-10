@@ -18,7 +18,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import type { AppDeps } from '../app.js';
 import { challenges, submissions } from '../db/schema.js';
-import { findEventBySlug } from './helpers.js';
+import { assertEventReadable, findEventBySlug } from './helpers.js';
 import { requireAuth } from './auth.js';
 
 /**
@@ -34,6 +34,8 @@ export function statsRoutes(deps: AppDeps): FastifyPluginAsync {
       { preHandler: requireAuth(app) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트 통계는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
 
         // 1. 제출 강도 — 시간당 버킷 (date_trunc hour, 오름차순).
         // 버킷 라벨은 SQL에서 ISO-8601 문자열로 포맷한다 (raw sql 결과의

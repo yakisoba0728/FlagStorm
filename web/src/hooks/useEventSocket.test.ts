@@ -109,6 +109,38 @@ describe('useEventSocket', () => {
     });
   });
 
+  it('재연결 시 마지막 수신 seq 이후 재생을 요청한다 (fromSeq, FR-R2)', () => {
+    renderHook(() => useEventSocket('demo'));
+    act(() => {
+      MockWebSocket.instances[0].simulateOpen();
+    });
+    // 첫 구독에는 fromSeq가 없다 (수신 이력 없음 → 최근 스냅샷 요청)
+    const firstSub = JSON.parse(MockWebSocket.instances[0].sent[0]);
+    expect(firstSub.fromSeq).toBeUndefined();
+
+    // seq 42 피드 수신 후 드롭 → 1초 백오프로 재연결
+    act(() => {
+      MockWebSocket.instances[0].simulateMessage({
+        type: 'feed',
+        seq: 42,
+        eventSlug: 'demo',
+        item: FEED_ITEM,
+      });
+    });
+    act(() => {
+      MockWebSocket.instances[0].simulateDrop();
+      vi.advanceTimersByTime(1000);
+    });
+    expect(MockWebSocket.instances).toHaveLength(2);
+    act(() => {
+      MockWebSocket.instances[1].simulateOpen();
+    });
+    const reSub = JSON.parse(MockWebSocket.instances[1].sent[0]);
+    expect(reSub.type).toBe('subscribe');
+    // 갭 충전: 마지막 수신 seq(42) 다음(43)부터 재생 요청
+    expect(reSub.fromSeq).toBe(43);
+  });
+
   it('leaderboard 메시지를 상태에 반영한다', () => {
     const { result } = renderHook(() => useEventSocket('demo'));
     act(() => {

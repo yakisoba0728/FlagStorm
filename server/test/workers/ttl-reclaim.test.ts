@@ -175,4 +175,56 @@ describe('TtlReclaimWorker', () => {
     expect(again).toHaveLength(0); // 이미 정지, destroyHr 미만 → 전이 없음
     worker.stop();
   });
+
+  it('스윕 실패는 onError(phase=sweep)로 보고되고 워커는 생존한다 (L4)', async () => {
+    // 스토어가 모두 실패하는 매니저 — reapIdle 예외가 스윕을 죽이지 않아야 한다
+    const failingManager = new InstanceManager(
+      provider,
+      {
+        insert: async () => {
+          throw new Error('db down');
+        },
+        update: async () => {
+          throw new Error('db down');
+        },
+        get: async () => {
+          throw new Error('db down');
+        },
+        list: async () => {
+          throw new Error('db down');
+        },
+      },
+      { now: () => clock },
+    );
+    const errors: string[] = [];
+    const worker = new TtlReclaimWorker({
+      now: () => clock,
+      onError: (_err, ctx) => errors.push(ctx.phase),
+    });
+    worker.start(provider, failingManager);
+
+    await vi.advanceTimersByTimeAsync(120_000); // 스윕 2회 — 둘 다 실패 보고
+    expect(errors).toEqual(['sweep', 'sweep']);
+    worker.stop();
+  });
+
+  it('상태 전이 콜백 실패는 onError(phase=state_change)로 보고되고 스윕은 계속된다 (L4)', async () => {
+    await seedRow('running', 31 * 60_000);
+    const errors: Array<{ phase: string; instanceId?: string }> = [];
+    const worker = new TtlReclaimWorker({
+      now: () => clock,
+      onStateChange: async () => {
+        throw new Error('audit insert failed');
+      },
+      onError: (_err, ctx) =>
+        errors.push({ phase: ctx.phase, instanceId: ctx.instanceId }),
+    });
+    worker.start(provider, manager);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    // 콜백이 실패해도 전이는 발생하고(인스턴스 정지), 오류는 보고된다
+    expect(provider.stopCalls).toHaveLength(1);
+    expect(errors.some((e) => e.phase === 'state_change')).toBe(true);
+    worker.stop();
+  });
 });

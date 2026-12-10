@@ -114,6 +114,15 @@ export const DEFAULT_CONTAINER_USER = '65534:65534';
 /** 컨테이너당 최대 프로세스 수 — 포크 폭주 방지 */
 export const DEFAULT_PIDS_LIMIT = 256;
 
+/**
+ * M-5 (security): spec.resources 미지정 시 적용되는 기본 상한 —
+ * 상한 없이는 폭주하는 challenge 컨테이너가 호스트 메모리를 고갈시켜
+ * 크로스팀 DoS를 만든다. 운영자는 spec.resources로 오버라이드한다.
+ */
+export const DEFAULT_MEMORY_MB = 512;
+/** 기본 CPU shares (docker 기본값: 코어 1개당 1024) */
+export const DEFAULT_CPU_SHARES = 1024;
+
 /** 라벨 스킴 — listInstances 필터링과 운영 대시보드 그룹핑에 사용 */
 export const LABEL_EVENT = 'flagstorm.event';
 export const LABEL_TEAM = 'flagstorm.team';
@@ -140,7 +149,15 @@ export class DockerProvider implements RunnerProvider {
     this.probeFn = opts.probe ?? ((endpoint, hc) => probeEndpoint(endpoint, hc));
     this.clientPromise = opts.docker
       ? Promise.resolve(opts.docker)
-      : import('dockerode').then((m) => m.default as unknown as DockerClientLike);
+      : // 기본 클라이언트 경로: dockerode의 기본 export는 클래스이므로
+        // 인스턴스화해야 한다 (그대로 쓰면 프로토타입 메서드 호출이
+        // TypeError — createContainer/createNetwork 등이 클래스 객체에
+        // 없다). 프로덕션 와이어링(index.ts)은 opts.docker를 주입하지
+        // 않으므로 이 경로가 실제 기본 경로다.
+        import('dockerode').then((m) => {
+          const DockerCtor = m.default as unknown as new () => DockerClientLike;
+          return new DockerCtor();
+        });
   }
 
   // ── RunnerProvider 구현 ─────────────────────────
@@ -158,8 +175,20 @@ export class DockerProvider implements RunnerProvider {
     try {
       const docker = await this.clientPromise;
       const network = await this.ensureNetwork(spec);
-      const container = await docker.createContainer(this.buildContainerConfig(spec, network));
-      await container.start();
+      let container: DockerContainerLike & { Id?: string } | undefined;
+      try {
+        container = await docker.createContainer(this.buildContainerConfig(spec, network));
+        await container.start();
+      } catch (err) {
+        // 고아 자원 방지: 생성된 컨테이너가 있으면 best-effort 정리하고
+        // 네트워크 슬롯을 반환한다 (ensureNetwork가 증가시킨 카운트).
+        // 정리 실패가 원본 오류를 가리지 않는다.
+        if (container) {
+          await container.remove({ force: true }).catch(() => undefined);
+        }
+        this.releaseNetworkSlot(network);
+        throw err;
+      }
       const inspect = await container.inspect().catch(() => null);
       const handle: InstanceHandle = {
         ...base,
@@ -255,7 +284,10 @@ export class DockerProvider implements RunnerProvider {
         cached?.endpoint ?? this.endpointFromInspect(inspect, healthcheck);
       return this.probeFn(endpoint, healthcheck);
     } catch {
-      return { ok: false };
+      // H-3: 데몬 호출 실패(인스펙트 불가 등)는 "평가 불가" — 서비스
+      // unhealthy(ok:false)와 구분한다. 워커가 이 결과를 채점에 반영하면
+      // 데몬 장애가 팀 실수로 채점된다.
+      return { ok: false, unavailable: true };
     }
   }
 
@@ -361,6 +393,20 @@ export class DockerProvider implements RunnerProvider {
   async touchInstance(id: string): Promise<void> {
     const cached = this.registry.get(id);
     if (cached) cached.lastAccessedAt = new Date();
+  }
+
+  /**
+   * 생성 실패 경로용 네트워크 슬롯 반환 (createInstance의 내부 catch에서 호출).
+   * ensureNetwork가 증가시킨 카운트를 1 감소시킨다. seenNetworks는 유지한다 —
+   * 네트워크는 여전히 docker에 존재하며 다음 생성 시 재사용된다.
+   */
+  private releaseNetworkSlot(name: string): void {
+    const remaining = (this.networkInstanceCounts.get(name) ?? 0) - 1;
+    if (remaining > 0) {
+      this.networkInstanceCounts.set(name, remaining);
+    } else {
+      this.networkInstanceCounts.delete(name);
+    }
   }
 
   /**
@@ -477,8 +523,10 @@ export class DockerProvider implements RunnerProvider {
     const capAdd: string[] = [];
     if (ports.some((p) => p.internal < 1024)) capAdd.push('NET_BIND_SERVICE');
 
-    const memoryBytes = resources.memoryMb ? resources.memoryMb * 1024 * 1024 : undefined;
-    const cpuShares = parseCpuShares(resources.cpu);
+    // M-5 (security): 미지정 리소스에도 기본 상한을 적용한다 — 메모리 상한
+    // 없는 컨테이너의 호스트 고갈(크로스팀 DoS) 방지. spec.resources로 오버라이드.
+    const memoryBytes = (resources.memoryMb ?? DEFAULT_MEMORY_MB) * 1024 * 1024;
+    const cpuShares = parseCpuShares(resources.cpu) ?? DEFAULT_CPU_SHARES;
 
     const hostConfig: Record<string, unknown> = {
       RestartPolicy: { Name: 'unless-stopped' },
@@ -490,14 +538,13 @@ export class DockerProvider implements RunnerProvider {
       PidsLimit: DEFAULT_PIDS_LIMIT,
       // 팀별 격리 네트워크 (FR-A8) — 미지정 시 기본 bridge
       NetworkMode: networkMode ?? 'bridge',
+      // 메모리 상한 (M-5) — 스왑 포함 (MemorySwap == Memory면 스왑 사용 불가)
+      Memory: memoryBytes,
+      MemorySwap: memoryBytes,
+      // CPU share 할당 (M-5 기본 1024 = 코어 1개)
+      CpuShares: cpuShares,
     };
     if (capAdd.length > 0) hostConfig.CapAdd = capAdd;
-    if (memoryBytes !== undefined) {
-      hostConfig.Memory = memoryBytes;
-      // 스왑 포함 상한 (MemorySwap == Memory면 스왑 사용 불가)
-      hostConfig.MemorySwap = memoryBytes;
-    }
-    if (cpuShares !== undefined) hostConfig.CpuShares = cpuShares;
 
     return {
       Image: image,
@@ -625,8 +672,6 @@ function parseCpuShares(cpu: string | undefined): number | undefined {
   if (!cpu) return undefined;
   const n = Number(cpu);
   if (!Number.isFinite(n) || n <= 0) return undefined;
-  // 소수(코어 비율)로 추정되는 값은 1024 기준 shares로 환산
-  if (n < 1) return Math.round(n * 1024);
-  // 1 이상: 코어 수로 보고 shares 환산 (docker 기본 코어당 1024)
+  // 소수(코어 비율)와 정수(코어 수) 모두 동일 규칙: 코어당 1024 shares (docker 기본)
   return Math.round(n * 1024);
 }

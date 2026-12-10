@@ -5,19 +5,28 @@
 	auto_https {$FLAGSTORM_AUTO_HTTPS:off}
 }
 
-# 메인 도메인: API/WS는 서버, 나머지는 웹 정적
-{$FLAGSTORM_DOMAIN:localhost} {
+# 메인 도메인: API/WS는 서버, 나머지는 웹 정적.
+# 스킴 플레이스홀더: 기본 http:// → :80에서 HTTP 서비스 (auto_https off 기본값과
+# 짝 — hostname만 쓰면 Caddy가 :443만으로 적응한다).
+# 프로덕션 HTTPS: FLAGSTORM_AUTO_HTTPS에 유효 값(disable_redirects 등) 지정 +
+# FLAGSTORM_SITE_SCHEME을 빈 값으로 → 자동 HTTPS :443.
+{$FLAGSTORM_SITE_SCHEME:http://}{$FLAGSTORM_DOMAIN:localhost} {
+	# 응답 압축 — 서버에 compress 플러그인이 없어 JSON API가 무압축으로
+	# 나간다. 프록시 레이어에서 zstd/gzip으로 압축한다 (이미 압축된
+	# 응답은 Caddy가 건너뜀).
+	encode zstd gzip
+
 	handle /api/* {
-		reverse_proxy server:3000
+		reverse_proxy {$FLAGSTORM_SERVER_UPSTREAM:server:3000}
 	}
 	handle /ws {
-		reverse_proxy server:3000
+		reverse_proxy {$FLAGSTORM_SERVER_UPSTREAM:server:3000}
 	}
 	handle /healthz {
-		reverse_proxy server:3000
+		reverse_proxy {$FLAGSTORM_SERVER_UPSTREAM:server:3000}
 	}
 	handle /readyz {
-		reverse_proxy server:3000
+		reverse_proxy {$FLAGSTORM_SERVER_UPSTREAM:server:3000}
 	}
 	# /metrics는 비인증 (서버측 문서화된 결정 — NFR-7). 외부 노출을 제한하려면
 	# 아래 basicauth를 활성화 (해시는 `caddy hash-password`로 생성)하거나,
@@ -26,7 +35,7 @@
 		# basicauth {
 		# 	admin {$FLAGSTORM_METRICS_USER:metrics} {$FLAGSTORM_METRICS_PASSWORD_HASH}
 		# }
-		reverse_proxy server:3000
+		reverse_proxy {$FLAGSTORM_SERVER_UPSTREAM:server:3000}
 	}
 	handle {
 		reverse_proxy web:8080
@@ -36,6 +45,7 @@
 # 팀 와일드카드 서브도메인: {team}.{FLAGSTORM_DOMAIN} → 웹 앱
 # (앱 계층에서 Host 헤더로 팀/이벤트 식별 — 조사 03 §4 호스트 기반 라우팅)
 # web은 비루트 nginx로 8080에서 서비스된다 (Dockerfile.web EXPOSE 8080).
-*.{$FLAGSTORM_DOMAIN:localhost} {
+{$FLAGSTORM_SITE_SCHEME:http://}*.{$FLAGSTORM_DOMAIN:localhost} {
+	encode zstd gzip
 	reverse_proxy web:8080
 }

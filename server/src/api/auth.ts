@@ -9,7 +9,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import argon2 from 'argon2';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import type { User, UserRole } from '@flagstorm/shared';
 import { users } from '../db/schema.js';
 import type { Db } from '../db/client.js';
@@ -188,6 +188,22 @@ const registerSchema = z.object({
   locale: z.enum(['ko', 'en']).optional(),
 });
 
+/**
+ * H3 — 등록 역할 결정 (first-user-admin 부트스트랩, review-testing 권장).
+ *
+ * 갭: 플랫폼에 초기 운영자 진입 경로가 없다 — PATCH /api/admin/users/:userId
+ * 는 이미 organizer/admin이 있어야 호출 가능(닭-달걀), 등록 시 역할 선택지도
+ * 없다. 결정: organizer/admin이 전혀 없는 상태에서 첫 등록자가 admin이
+ * 된다. 이후 등록은 기본 player, 다수 운영자는 admin이
+ * PATCH /admin/users/:userId로 승격시킨다 (다수 운영자 대회 대비).
+ *
+ * 경합: 동시 첫 등록 2건이 모두 managerCount=0을 보면 둘 다 admin이 될 수
+ * 있다 — 무해 (둘 다 관리자 권한). 결정적 단위 테스트 가능 PURE 함수.
+ */
+export function decideInitialRole(existingManagerCount: number): UserRole {
+  return existingManagerCount === 0 ? 'admin' : 'player';
+}
+
 const loginSchema = z.object({
   email: z.string().email().max(320),
   password: z.string().min(1).max(128),
@@ -208,43 +224,62 @@ export function authRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAsy
   return async function authPlugin(app: FastifyInstance) {
     const { db } = deps;
 
-    app.post('/auth/register', async (req, reply) => {
-      const parsed = registerSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw app.httpErrors.badRequest(
-          parsed.error.issues
-            .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)
-            .join('; '),
-        );
-      }
-      const body = parsed.data;
-      // 스키마가 cittext가 아니라 앱 계층에서 소문자 정규화
-      const email = body.email.toLowerCase();
-      const passwordHash = await argon2.hash(body.password, {
-        type: argon2.argon2id,
-      });
-      let row;
-      try {
-        [row] = await db
-          .insert(users)
-          .values({
-            email,
-            passwordHash,
-            displayName: body.displayName,
-            locale: body.locale ?? 'ko',
-          })
-          .returning();
-      } catch (err) {
-        if ((err as { code?: string }).code === '23505') {
-          throw app.httpErrors.conflict('Email already registered');
+    // 가입 스팸 완화: 로그인과 동일 패턴의 라우트 레벨 레이트 리밋
+    // (전역 기본값과 별개 — 계정 대량 생성 완화). 상한은 플랫폼 표준
+    // 분당 한계(60)와 동일한 규모로 잡는다.
+    app.post(
+      '/auth/register',
+      {
+        config: {
+          rateLimit: { max: 60, timeWindow: '1 minute' },
+        },
+      },
+      async (req, reply) => {
+        const parsed = registerSchema.safeParse(req.body);
+        if (!parsed.success) {
+          throw app.httpErrors.badRequest(
+            parsed.error.issues
+              .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)
+              .join('; '),
+          );
         }
-        throw err;
-      }
-      const user = mapUser(row);
-      const token = signToken({ sub: user.id, role: user.role }, options.sessionSecret);
-      reply.setCookie(SESSION_COOKIE, token, cookieOptions(options));
-      return reply.code(201).send({ user, token });
-    });
+        const body = parsed.data;
+        // 스키마가 cittext가 아니라 앱 계층에서 소문자 정규화
+        const email = body.email.toLowerCase();
+        const passwordHash = await argon2.hash(body.password, {
+          type: argon2.argon2id,
+        });
+        // H3 — first-user-admin 부트스트랩: organizer/admin이 없는 플랫폼의
+        // 첫 등록자를 admin으로 (초기 운영자 진입 경로). 이후 기본 player.
+        const [{ managerCount }] = await db
+          .select({ managerCount: sql<number>`COUNT(*)::int` })
+          .from(users)
+          .where(inArray(users.role, ['organizer', 'admin']));
+        const initialRole = decideInitialRole(managerCount);
+        let row;
+        try {
+          [row] = await db
+            .insert(users)
+            .values({
+              email,
+              passwordHash,
+              displayName: body.displayName,
+              locale: body.locale ?? 'ko',
+              role: initialRole,
+            })
+            .returning();
+        } catch (err) {
+          if ((err as { code?: string }).code === '23505') {
+            throw app.httpErrors.conflict('Email already registered');
+          }
+          throw err;
+        }
+        const user = mapUser(row);
+        const token = signToken({ sub: user.id, role: user.role }, options.sessionSecret);
+        reply.setCookie(SESSION_COOKIE, token, cookieOptions(options));
+        return reply.code(201).send({ user, token });
+      },
+    );
 
     // 브루트포스 완화: 로그인 전용 레이트 리밋 (전역 기본값과 별개)
     app.post(

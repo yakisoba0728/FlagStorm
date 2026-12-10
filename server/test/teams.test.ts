@@ -339,4 +339,59 @@ describe('팀 API (통합)', () => {
     });
     expect(res.statusCode).toBe(404);
   });
+
+  it('M5 — 사용자당 이벤트별 팀 생성 수 상한 (3개 초과 생성 409)', async () => {
+    await setup();
+    const { slug, headers } = await freshEvent('teamcap');
+    for (let i = 1; i <= 3; i++) {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/teams`,
+        headers,
+        payload: { name: `Team ${i}` },
+      });
+      expect(res.statusCode, `team ${i}`).toBe(201);
+    }
+    const fourth = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/teams`,
+      headers,
+      payload: { name: 'Team 4' },
+    });
+    expect(fourth.statusCode).toBe(409);
+  });
+
+  it('M5 — 팀 정원(12명) 초과 조인 409', async () => {
+    await setup();
+    const { slug, headers } = await freshEvent('teamfull');
+    const team = (
+      await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/teams`,
+        headers,
+        payload: { name: 'Full Team' },
+      })
+    ).json() as Team;
+
+    // 생성자(captain) 포함 12명까지 조인 허용 — 11명 추가 조인
+    for (let i = 0; i < 11; i++) {
+      const member = await registerUser(ctx.app);
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/events/${slug}/teams/join`,
+        headers: member.headers,
+        payload: { joinCode: team.joinCode },
+      });
+      expect(res.statusCode, `member ${i + 2}`).toBe(201);
+    }
+    // 13번째 조인 — 정원 초과 409
+    const extra = await registerUser(ctx.app);
+    const overflow = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/events/${slug}/teams/join`,
+      headers: extra.headers,
+      payload: { joinCode: team.joinCode },
+    });
+    expect(overflow.statusCode).toBe(409);
+  });
 });

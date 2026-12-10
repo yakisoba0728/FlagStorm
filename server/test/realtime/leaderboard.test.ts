@@ -135,6 +135,37 @@ describe.skipIf(!infraUp)('leaderboard service (integration)', () => {
     await cleanupEventRedis(redis, fx.eventId, fx.eventSlug);
   });
 
+  it('applyScoringEvent 원자성 (무결성 H1): 게이트+증분 Lua 단일 EVAL — total === Σ버킷, 멱등 재반영', async () => {
+    const fx = await seedFixture('atomic');
+    const svc = createLeaderboardService(redis, db);
+    // 혼합 타입 3건 — SADD(멱등 게이트) + ZINCRBY(총점) + HINCRBYFLOAT(버킷)이
+    // 단일 EVAL로 원자 커밋된다 (분리 왕복의 '적용됨 but 점수 없음' / total≠Σ버킷 차단)
+    await svc.applyScoringEvent(fx.eventId, { id: 9001, teamId: fx.teamA.id, type: 'FLAG_SOLVED', pointsDelta: 120 });
+    await svc.applyScoringEvent(fx.eventId, { id: 9002, teamId: fx.teamA.id, type: 'RULE_EFFECT', pointsDelta: -20 });
+    await svc.applyScoringEvent(fx.eventId, { id: 9003, teamId: fx.teamA.id, type: 'KOTH_HOLD', pointsDelta: 50 });
+    // 팀 없는 이벤트 — 게이트만 기록, 점수 증분 없음
+    await svc.applyScoringEvent(fx.eventId, { id: 9004, teamId: null, type: 'PHASE_BONUS', pointsDelta: 77 });
+
+    const scoreA = Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamA.id));
+    expect(scoreA).toBe(150); // 120 - 20 + 50
+    const bd = await redis.hgetall(`lb:${fx.eventId}:bd:${fx.teamA.id}`);
+    // 무결성 불변식: total === Σ버킷 (증분 Redis 경로에서 성립)
+    const sumBuckets = Object.entries(bd).reduce((acc, [, v]) => acc + Number(v), 0);
+    expect(sumBuckets).toBe(scoreA);
+    expect(Number(bd.jeopardy)).toBe(120);
+    expect(Number(bd.penalty)).toBe(-20); // RULE_EFFECT 음수 → penalty
+    expect(Number(bd.koth)).toBe(50);
+
+    // 멱등: 같은 이벤트 id 재반영 — Lua 게이트(SADD 0)로 skip, 점수 불변
+    await svc.applyScoringEvent(fx.eventId, { id: 9001, teamId: fx.teamA.id, type: 'FLAG_SOLVED', pointsDelta: 120 });
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamA.id))).toBe(150);
+
+    // 팀 없는 이벤트(9004, delta 77)는 총점에 미합산 — zscore 부재 확인
+    expect(await redis.zscore(`lb:${fx.eventId}:scores`, 'teamless-sentinel')).toBeNull();
+    expect(Number(await redis.zscore(`lb:${fx.eventId}:scores`, fx.teamA.id))).toBe(150);
+    await cleanupEventRedis(redis, fx.eventId, fx.eventSlug);
+  });
+
   it('getLeaderboard: 랭킹 + 동점 teamId 결정적 처리 + myTeam', async () => {
     const fx = await seedFixture('rank');
     const svc = createLeaderboardService(redis, db);

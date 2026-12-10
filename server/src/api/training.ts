@@ -26,7 +26,14 @@ import { z } from 'zod';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { auditLog, challenges, events, users } from '../db/schema.js';
 import type { AppDeps } from '../app.js';
-import { assertEventWriter, badRequest, findEventBySlug } from './helpers.js';
+import {
+  assertEventReadable,
+  assertEventWriter,
+  badRequest,
+  findEventBySlug,
+  isSubmittableStatus,
+  rateLimitHit,
+} from './helpers.js';
 import { requireAuth, requireRole } from './auth.js';
 import {
   DEFAULT_LEVEL_THRESHOLDS,
@@ -201,6 +208,8 @@ async function buildBadgeState(
 async function awardNewBadges(
   db: AppDeps['db'],
   userId: string,
+  /** 감사 로그 actor 이름 (FR-O4 actor 귀속 — 미지정 시 userId 대체) */
+  displayName?: string,
 ): Promise<UserBadgeView[]> {
   const catalogRows = await db.select().from(badgesTable);
   const catalog = catalogRows.map(mapBadgeRow);
@@ -227,7 +236,7 @@ async function awardNewBadges(
       awarded.push(mapUserBadgeRow(row));
       await db.insert(auditLog).values({
         eventId: null,
-        actor: { type: 'user', id: userId, name: 'system' },
+        actor: { type: 'user', id: userId, name: displayName ?? userId },
         action: 'training.badge.earned',
         after: { userId, badgeId: c.badgeId, badgeSlug: c.slug, reason: c.reason },
       });
@@ -258,6 +267,8 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
       '/events/:slug/training/paths',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
+        // M4 — draft 이벤트는 비라이터에게 404 (서브리지소트 공개 읽기 게이트)
+        assertEventReadable(app, req.user, event);
         const section = getTrainingSection(event.config);
         const raw = Array.isArray(section.paths) ? section.paths : [];
         const paths: TrainingPath[] = [];
@@ -393,32 +404,31 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
         // 이벤트 조회 (스코핑/게이팅의 앵커) — 없으면 404
         const event = await findEventBySlug(db, body.eventSlug, app);
 
-        // 상태 게이트 — 다른 채점 엔드포인트와 동일 규칙 (published/live)
-        if (event.status !== 'published' && event.status !== 'live') {
+        // 상태 게이트 — 다른 채점 엔드포인트와 동일 규칙 (M2 통합:
+        // helpers.ts isSubmittableStatus — published/live)
+        if (!isSubmittableStatus(event.status)) {
           throw app.httpErrors.conflict(
             `Training progress can only be recorded when the event is published or live (current: ${event.status})`,
           );
         }
 
-        // 사용자당 레이트 리밋 (M-2 — submissions.ts Redis 패턴: INCR + EXPIRE
-        // 60s, 초과 시 429 + Retry-After + 감사). XP가 사용자 단위이므로
+        // 사용자당 레이트 리밋 (M-2 — H2 공통 헬퍼 rateLimitHit: INCR +
+        // EXPIRE 60s, 초과 시 429 + Retry-After + 감사). XP가 사용자 단위이므로
         // 팀이 아닌 사용자 스코프 키를 사용한다.
         const trainingSection = getTrainingSection(event.config);
         const rlLimit =
           trainingSection.rateLimits?.advancesPerMinPerUser ??
           DEFAULT_TRAINING_ADVANCES_PER_MIN;
         const rlKey = `rl:${event.id}:user:${user.id}:training`;
-        const rlCount = await deps.redis.incr(rlKey);
-        if (rlCount === 1) await deps.redis.expire(rlKey, 60);
-        if (rlCount > rlLimit) {
-          const ttl = await deps.redis.ttl(rlKey);
+        const rl = await rateLimitHit(deps.redis, rlKey, rlLimit);
+        if (!rl.allowed) {
           await db.insert(auditLog).values({
             eventId: event.id,
             actor: { type: 'user', id: user.id, name: user.displayName },
             action: 'training.rate_limited',
-            after: { userId: user.id, pathSlug, count: rlCount, limit: rlLimit },
+            after: { userId: user.id, pathSlug, count: rl.count, limit: rlLimit },
           });
-          reply.header('Retry-After', String(ttl > 0 ? ttl : 60));
+          reply.header('Retry-After', String(rl.retryAfterSec));
           throw app.httpErrors.tooManyRequests(
             'Training progress rate limit exceeded',
           );
@@ -551,7 +561,7 @@ export function trainingRoutes(deps: TrainingDeps): FastifyPluginAsync {
           .returning();
 
         // 배지 평가 + 멱등 부여 (FR-T5)
-        const newBadges = await awardNewBadges(db, user.id);
+        const newBadges = await awardNewBadges(db, user.id, user.displayName);
 
         await db.insert(auditLog).values({
           eventId: null,

@@ -5,6 +5,13 @@
 > `docs/decisions.md` ADR-004, 기존 구현(`shared/src/types.ts`, `server/src/engines/`,
 > `server/src/db/schema.ts`, `server/src/api/submissions.ts`)
 
+> **구현 정합 노트 (2026-12-11)**: M4는 완료됨 (`docs/decisions.md` M2-M5 요약).
+> 설계 대비 구현 진화: 규칙 멱등 키에 재진입 깊이/효과 인덱스 추가
+> (`rule:{ruleId}:{eventId}:{uniqueRef}:{depth}:{effectIndex}` — 복수 효과 dedup
+> 유실 결함 수정), 헬스체크→규칙 트리거 배선(`service_check_ok/fail`) 포함.
+> 페이즈 테이블 2종(`phases`, `phase_snapshots`)이 `03-data-model.md` §1.15/§1.16에
+> 반영됨. FR-H1..H6 / FR-CU1..CU6 모두 구현.
+
 ## 1. 목표와 범위
 
 **M4 완료 게이트** (헌장 §5, `docs/01-charter.md:75`): **규칙 DSL 테스트 + 하이브리드 대회 E2E**.

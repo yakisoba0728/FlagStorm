@@ -2,9 +2,14 @@
  * 감사 로그 조회 API (MUST #4 / FR-O4) — 기존 auditLog 테이블을 읽는
  * 필터+페이지네이션 쿼리 엔드포인트.
  *
+ * 접근 제어 (보안 라운드3 픽스): 감사 데이터는 운영 조치 전체를 담므로
+ * organizer/admin 전용이다 (전체 인증 사용자 노출은 과다 — MEDIUM).
+ *
  * 스키마에 entityType/entityId 컬럼이 없으므로 계약 형태를 유지한다:
  * - entityType은 action의 접두어 (예: 'announcement.published' → 'announcement')
  * - entityId는 after/before 객체에서 첫 `*Id` 필드 (없으면 null)
+ * - actor는 문자열로 정규화 (jsonb 객체{type,id,name} → 이름 또는 id —
+ *   프론트 AuditLogViewer가 ReactNode로 렌더하므로 객체면 React 크래시)
  * 쓰기 측 액션 명명(rule: `도메인.동작`)은 기존 라우트들을 따른다.
  */
 import { and, count, desc, eq, sql } from 'drizzle-orm';
@@ -13,7 +18,7 @@ import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import type { AppDeps } from '../app.js';
 import { auditLog, type AuditLogRow } from '../db/schema.js';
 import { findEventBySlug } from './helpers.js';
-import { requireAuth } from './auth.js';
+import { requireRole } from './auth.js';
 
 const auditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -24,7 +29,24 @@ const auditQuerySchema = z.object({
   action: z.string().min(1).max(200).optional(),
 });
 
-/** 감사 행 → 계약 형태 엔트리 (entityType/entityId 파생) */
+/**
+ * actor jsonb를 표시 문자열로 정규화 (보안 라운드3 픽스 #3).
+ * DB 저장 형태는 {type, id, name} 객체지만 프론트(AuditEntry.actor: string)는
+ * 문자열을 기대한다 — 객체를 그대로 보내면 React가 "Objects are not valid
+ * as a React child"로 크래시한다. 우선순위는 이름 > id > 'unknown'.
+ */
+function actorToString(actor: unknown): string {
+  if (actor && typeof actor === 'object') {
+    const a = actor as { name?: unknown; id?: unknown };
+    if (typeof a.name === 'string' && a.name) return a.name;
+    if (typeof a.id === 'string' && a.id) return a.id;
+    return 'unknown';
+  }
+  if (actor === null || actor === undefined) return 'unknown';
+  return String(actor);
+}
+
+/** 감사 행 → 계약 형태 엔트리 (entityType/entityId 파생, actor 문자열 정규화) */
 function toAuditEntry(row: AuditLogRow) {
   const action = row.action;
   const entityType = action.split('.')[0] ?? action;
@@ -38,7 +60,7 @@ function toAuditEntry(row: AuditLogRow) {
   return {
     id: row.id,
     createdAt: row.createdAt.toISOString(),
-    actor: row.actor,
+    actor: actorToString(row.actor),
     action,
     entityType,
     entityId: pickEntityId(row.after) ?? pickEntityId(row.before),
@@ -49,7 +71,7 @@ function toAuditEntry(row: AuditLogRow) {
 
 /**
  * 감사 로그 라우트:
- * - GET /api/events/:slug/audit — 인증 사용자 조회 가능 (FR-O4),
+ * - GET /api/events/:slug/audit — organizer/admin 전용 (FR-O4),
  *   최신순 페이지네이션 + actor/action 필터
  */
 export function auditRoutes(deps: AppDeps): FastifyPluginAsync {
@@ -58,7 +80,7 @@ export function auditRoutes(deps: AppDeps): FastifyPluginAsync {
   return async function auditPlugin(app: FastifyInstance) {
     app.get<{ Params: { slug: string } }>(
       '/events/:slug/audit',
-      { preHandler: requireAuth(app) },
+      { preHandler: requireRole(app, ['organizer', 'admin']) },
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
         const parsed = auditQuerySchema.safeParse(req.query);

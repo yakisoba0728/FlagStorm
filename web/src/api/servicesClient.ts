@@ -1,6 +1,6 @@
 /**
- * A&D 서비스 API 클라이언트 — client.ts와 별도 파일 (통합 충돌 방지).
- * 요청 전송/오류 정규화는 client.ts의 내보낸 헬퍼(normalizeError)를 재사용한다.
+ * A&D 서비스 API 클라이언트 — client.ts의 공용 jsonRequest를 사용한다
+ * (상대 `/api` 경로, 쿠키 세션, JSON 본문, 오류 정규화).
  *
  * 서버 계약 (server/src/api/services.ts):
  * - GET  /api/events/:slug/services          → {services:[...]} (팀 정보 포함)
@@ -18,7 +18,7 @@ import type {
   ServiceBundle,
   ServiceProtocol,
 } from '@flagstorm/shared';
-import { normalizeError } from './client';
+import { jsonRequest } from './client';
 
 /** 서버 응답: 공유 Service 엔티티 + 소유 팀 정보 (조인 파생 필드) */
 export interface AdService extends Service {
@@ -70,34 +70,11 @@ export interface AttackSubmissionResponse {
   teamScoreAfter: number;
 }
 
-/** client.ts와 동일한 전송 헬퍼 (별도 파일 — client.ts 미수정 제약) */
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: 'include',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let parsed: unknown = text;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // JSON이 아니면 원문 유지
-    }
-  }
-  if (!res.ok) {
-    throw normalizeError(res.status, parsed);
-  }
-  return parsed as T;
-}
-
 /** A&D 서비스 API — client.ts의 api 객체와 동일 스타일 */
 export const adApi = {
   /** 서버 응답 {services:[...]} 언랩 */
   async listServices(slug: string): Promise<AdService[]> {
-    const res = await request<ListServicesResponse>(
+    const res = await jsonRequest<ListServicesResponse>(
       'GET',
       `/events/${encodeURIComponent(slug)}/services`,
     );
@@ -105,30 +82,30 @@ export const adApi = {
   },
   /** :id는 서비스 이름 또는 uuid 모두 허용 (서버 계약) */
   getService(slug: string, id: string): Promise<AdService> {
-    return request<AdService>(
+    return jsonRequest<AdService>(
       'GET',
       `/events/${encodeURIComponent(slug)}/services/${encodeURIComponent(id)}`,
     );
   },
   createService(slug: string, input: CreateServiceInput): Promise<AdService> {
-    return request<AdService>('POST', `/events/${encodeURIComponent(slug)}/services`, input);
+    return jsonRequest<AdService>('POST', `/events/${encodeURIComponent(slug)}/services`, input);
   },
   updateService(slug: string, id: string, patch: PatchServiceInput): Promise<AdService> {
-    return request<AdService>(
+    return jsonRequest<AdService>(
       'PATCH',
       `/events/${encodeURIComponent(slug)}/services/${encodeURIComponent(id)}`,
       patch,
     );
   },
   restartService(slug: string, id: string): Promise<AdService> {
-    return request<AdService>(
+    return jsonRequest<AdService>(
       'POST',
       `/events/${encodeURIComponent(slug)}/services/${encodeURIComponent(id)}/restart`,
     );
   },
   /** 서버는 204 No Content (빈 본문) */
   async deleteService(slug: string, id: string): Promise<void> {
-    await request<unknown>(
+    await jsonRequest<unknown>(
       'DELETE',
       `/events/${encodeURIComponent(slug)}/services/${encodeURIComponent(id)}`,
     );
@@ -138,7 +115,7 @@ export const adApi = {
     serviceId: string,
     input: SubmitAttackInput,
   ): Promise<AttackSubmissionResponse> {
-    return request<AttackSubmissionResponse>(
+    return jsonRequest<AttackSubmissionResponse>(
       'POST',
       `/events/${encodeURIComponent(slug)}/services/${encodeURIComponent(serviceId)}/attacks`,
       input,

@@ -76,7 +76,51 @@ describe.skipIf(!redisUp)('redis-publisher (integration)', () => {
     expect(msg.type).toBe('leaderboard');
     expect(msg.eventSlug).toBe(slug);
     expect(msg.entries).toEqual(entries);
+    // 발행측 seq 스탬프 (FR-R2) — 피드 없음 → 0
+    expect(msg.seq).toBe(0);
     expect(errors).toHaveLength(0);
+  });
+
+  it('publishLeaderboard 코얼레스 (성능 H-3): 창 내 연속 발행은 선두 즉시 + 트레일링 1회로 수렴', async () => {
+    const slug = uniqueSlug('pub-coal');
+    const localErrors: Array<{ op: string; err: unknown }> = [];
+    const pub = createRedisPublisher(redis, (op, err) => localErrors.push({ op, err }), {
+      leaderboardWindowMs: 300,
+    });
+    const channel = rtChannel(slug, 'leaderboard');
+    const msgs: Array<Record<string, unknown>> = [];
+    const handler = (_ch: string, m: string) => {
+      msgs.push(JSON.parse(m) as Record<string, unknown>);
+    };
+    sub.on('message', handler);
+    await sub.subscribe(channel); // 서버 ack까지 — 이후 발행은 반드시 전달됨
+    try {
+      const e1 = {
+        rank: 1,
+        teamId: '11111111-1111-4111-8111-111111111111',
+        teamSlug: 'alpha',
+        teamName: 'Alpha',
+        total: 100,
+        breakdown: { jeopardy: 100, attack: 0, defense: 0, koth: 0, bonus: 0, penalty: 0 },
+      };
+      // 선두 발행(즉시) + 창 내 2건(코얼레스 — 트레일링에서 최신 1회만)
+      await pub.publishLeaderboard(slug, [e1]);
+      await pub.publishLeaderboard(slug, [{ ...e1, total: 200 }]);
+      await pub.publishLeaderboard(slug, [{ ...e1, total: 300 }]);
+      // 트레일링 플러시 대기 (창 300ms + 마진)
+      await waitFor(() => msgs.length, (n) => n >= 2, 3000);
+      expect(msgs).toHaveLength(2); // 3회 호출 → 선두 1 + 트레일링 1로 수렴
+      expect((msgs[0]!.entries as Array<{ total: number }>)[0]!.total).toBe(100);
+      expect((msgs[1]!.entries as Array<{ total: number }>)[0]!.total).toBe(300); // 최신 상태 wins
+      // phaseId가 다르면 별도 슬롯 — 통합/페이즈 발행이 서로 코얼레스되지 않음
+      await pub.publishLeaderboard(slug, [e1], 'phase-1');
+      await waitFor(() => msgs.length, (n) => n >= 3, 3000);
+      expect(msgs[2]!.phaseId).toBe('phase-1');
+    } finally {
+      sub.off('message', handler);
+      await sub.unsubscribe(channel);
+    }
+    expect(localErrors).toHaveLength(0);
   });
 
   it('publishFeedItem: seq 단조 증가 + id 자동 생성 + 스트림 기록', async () => {

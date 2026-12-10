@@ -92,7 +92,9 @@ export function KingOfTheHillCard({ hill, onCapture, capturing = false, canCaptu
         {heldMs !== null && (
           <div>
             <dt>{t('koth.holdingFor')}</dt>
-            <dd data-testid="koth-hill-timer" aria-live="polite">
+            {/* 1초 주기 갱신 값이라 aria-live 제외 — 초 단위 announce는
+                스크린리더를 과잉 점유한다 (NFR-4). 소유권 변경(dd)만 live. */}
+            <dd data-testid="koth-hill-timer">
               {formatHoldDuration(heldMs)}
             </dd>
           </div>

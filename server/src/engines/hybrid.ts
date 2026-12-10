@@ -102,16 +102,28 @@ export interface RankedTeamAggregate extends TeamAggregate, RankableTeam {
 /**
  * 페이즈 점수 정규화 (M4 §3.3).
  * percent_of_max: floor(total × 100 / phaseMax) — 관측 최대 기준 백분율.
- * phaseMax 누락/0 이하이면 원점수 폴백 (문서화된 결정).
+ * phaseMax 누락/비유한/0 이하이면 원점수 폴백 (문서화된 결정).
+ * 비유한 total은 0으로 취급 — NaN이 집계 전체로 전파되는 것을 차단
+ * (M4/scoring-b, 스펙 §7 NaN 엣지).
  */
 export function normalizePhaseTotal(
   total: number,
   normalize: PhaseNormalization = 'none',
   phaseMax?: number | null,
 ): number {
-  if (normalize !== 'percent_of_max') return total;
-  if (phaseMax === undefined || phaseMax === null || phaseMax <= 0) return total;
-  return Math.floor((total * 100) / phaseMax);
+  const safeTotal = Number.isFinite(total) ? total : 0;
+  if (normalize !== 'percent_of_max') return safeTotal;
+  // 비유한 phaseMax는 `<= 0` 비교를 통과하지 못한다(NaN <= 0 === false) —
+  // Number.isFinite로 별도 가드해야 폴백이 결정적이다.
+  if (
+    phaseMax === undefined ||
+    phaseMax === null ||
+    !Number.isFinite(phaseMax) ||
+    phaseMax <= 0
+  ) {
+    return safeTotal;
+  }
+  return Math.floor((safeTotal * 100) / phaseMax);
 }
 
 /** 전략별 기본 가중치 — sum/carry_forward: 1, weighted: 100, replacement: 0(무시) */
@@ -159,7 +171,13 @@ export function aggregateTeamPhases(
       // replacement: 가중치 무시 — 페이즈 점수 자체가 기여분
       contribution = normalizedTotal;
     } else {
-      const weight = phase.weight ?? defaultWeightForStrategy(strategy);
+      // 비유한 가중치는 전략 기본값으로 폴백 (NaN 전파 방지 — M4/scoring-b).
+      // 명시적 유한 가중치(0 포함)는 그대로 사용된다 (?? 시맨틱 유지).
+      const rawWeight = phase.weight;
+      const weight =
+        rawWeight !== undefined && Number.isFinite(rawWeight)
+          ? rawWeight
+          : defaultWeightForStrategy(strategy);
       contribution = normalizedTotal * weight;
     }
     runningSum += contribution;
@@ -200,20 +218,37 @@ export function aggregateTeamPhases(
  * teamId 오름차순(로케일 무관)이다. rank 부여(동점 공유)는 총점 기준으로
  * aggregateLeaderboard에서 별도 수행한다.
  */
+/**
+ * ISO 문자열을 타임스탬프로 파싱한다. 미지정/파싱 실패(잘못된 문자열)는
+ * POSITIVE_INFINITY(체인에서 후순위)로 폴백한다 — Date.parse의 NaN이
+ * 비교기에서 NaN을 반환해 정렬 비결정성이 되는 것을 막는다 (스펙 §7 NaN).
+ */
+function parseAchievedAt(iso: string | null | undefined): number {
+  if (!iso) return Number.POSITIVE_INFINITY;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+}
+
+/** 체인 필드의 비유한 값(NaN/Infinity)은 폴백으로 대체 — 비교기 NaN 방지 */
+function finiteOr(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback;
+}
+
 function compareFRG3(a: RankedTeamAggregate, b: RankedTeamAggregate): number {
+  // total은 aggregateTeamPhases가 유한으로 보장 (비유한 입력 → 0 폴백)
   if (a.total !== b.total) return b.total - a.total;
-  const subA = a.submissionCount ?? 0;
-  const subB = b.submissionCount ?? 0;
+  const subA = finiteOr(a.submissionCount, 0);
+  const subB = finiteOr(b.submissionCount, 0);
   if (subA !== subB) return subB - subA;
-  const timeA = a.firstAchievedAt ? Date.parse(a.firstAchievedAt) : Number.POSITIVE_INFINITY;
-  const timeB = b.firstAchievedAt ? Date.parse(b.firstAchievedAt) : Number.POSITIVE_INFINITY;
+  const timeA = parseAchievedAt(a.firstAchievedAt);
+  const timeB = parseAchievedAt(b.firstAchievedAt);
   if (Number.isFinite(timeA) !== Number.isFinite(timeB)) {
     // 유한 시각이 우선 (미달성은 뒤로)
     return Number.isFinite(timeA) ? -1 : 1;
   }
   if (timeA !== timeB) return timeA - timeB;
-  const fbA = a.firstBloods ?? 0;
-  const fbB = b.firstBloods ?? 0;
+  const fbA = finiteOr(a.firstBloods, 0);
+  const fbB = finiteOr(b.firstBloods, 0);
   if (fbA !== fbB) return fbB - fbA;
   // 최종 결정적 tie-break: teamId 오름차순 (코드포인트 — 로케일 무관)
   return a.teamId < b.teamId ? -1 : a.teamId > b.teamId ? 1 : 0;

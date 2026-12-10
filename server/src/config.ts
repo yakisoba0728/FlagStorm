@@ -34,6 +34,14 @@ const ConfigSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   /** 전역 레이트 리밋 시간 창(초) (기본 60) */
   RATE_LIMIT_WINDOW_SEC: z.coerce.number().int().positive().default(60),
+  /**
+   * 인스턴스 헬스 프로브 대상 호스트 (H-4). DockerProvider가 노출하는
+   * 엔드포인트의 호스트 부분이다. 배포 토폴로지(서버가 compose 브리지의 별도
+   * 컨테이너)에서는 팀 컨테이너에 도달 가능한 호스트/IP를 지정해야 한다 —
+   * 기본 'localhost'는 서버 자기 루프백을 가리켜 sibling 컨테이너 프로브가
+   * 항상 실패한다 (전 서비스 영구 down). 단독 호스트 배포에서는 기본값으로 충분.
+   */
+  INSTANCE_PROBE_HOST: z.string().min(1).default('localhost'),
 });
 
 export type AppConfig = z.output<typeof ConfigSchema> & {

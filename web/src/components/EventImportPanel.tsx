@@ -109,9 +109,8 @@ export function EventImportPanel({ slug }: EventImportPanelProps) {
 
         {message && (
           <p
-            className={message.kind === 'ok' ? 'field-error' : 'form-error'}
+            className={message.kind === 'ok' ? 'message-ok' : 'message-error'}
             role={message.kind === 'ok' ? 'status' : 'alert'}
-            style={message.kind === 'ok' ? { color: 'var(--success)' } : undefined}
           >
             {message.text}
           </p>

@@ -29,6 +29,15 @@ const ACTIONS: RangeEnvironmentAction[] = [
 ];
 
 /**
+ * 엔드포인트 → href. 서버(probe.ts toHttpUrl)는 `host:port` 또는 스킴 포함
+ * 절대 URL을 모두 허용하므로, 스킴이 없으면 프로토콜 상대 URL로 보정한다
+ * (`//http://...` 같은 이중 스킴 href 방지).
+ */
+export function endpointHref(endpoint: string): string {
+  return /^https?:\/\//i.test(endpoint) ? endpoint : `//${endpoint}`;
+}
+
+/**
  * 레인지 환경 카드 — FR-C2: 상태 배지, 엔드포인트 링크, 목표 체크리스트 +
  * 점수, 라이프사이클 액션 버튼(키보드 접근 가능, aria-label).
  */
@@ -70,7 +79,7 @@ export function RangeEnvironmentCard({
       {env.instance.endpoint && (
         <p className="challenge-meta">
           <a
-            href={`//${env.instance.endpoint}`}
+            href={endpointHref(env.instance.endpoint)}
             target="_blank"
             rel="noreferrer"
             data-testid="range-env-endpoint"

@@ -517,7 +517,7 @@ export function RulesEditor({ slug }: RulesEditorProps) {
               </label>
 
               {/* 조건 에디터 (AND 조합) */}
-              <div aria-label={t('rule.conditions')}>
+              <div role="group" aria-label={t('rule.conditions')}>
                 <strong>{t('rule.conditions')}</strong>
                 {draft.conditions.map((cond, ci) => (
                   <div key={ci} style={{ display: 'flex', gap: '0.3rem', marginTop: '0.25rem' }}>
@@ -566,7 +566,7 @@ export function RulesEditor({ slug }: RulesEditorProps) {
               </div>
 
               {/* 효과 에디터 */}
-              <div aria-label={t('rule.effects')}>
+              <div role="group" aria-label={t('rule.effects')}>
                 <strong>{t('rule.effects')}</strong>
                 {draft.effects.map((effect, ei) => (
                   <div key={ei} style={{ display: 'grid', gap: '0.25rem', marginTop: '0.25rem' }}>
@@ -777,7 +777,7 @@ export function RulesEditor({ slug }: RulesEditorProps) {
         </button>
 
         {simError && (
-          <p className="form-error" role="status">
+          <p className="form-error" role="alert">
             {simError}
           </p>
         )}
@@ -838,9 +838,8 @@ export function RulesEditor({ slug }: RulesEditorProps) {
 
       {message && (
         <p
-          className="form-error"
-          role="status"
-          style={message.kind === 'ok' ? { color: 'var(--success)' } : undefined}
+          className={message.kind === 'ok' ? 'message-ok' : 'message-error'}
+          role={message.kind === 'ok' ? 'status' : 'alert'}
         >
           {message.text}
         </p>

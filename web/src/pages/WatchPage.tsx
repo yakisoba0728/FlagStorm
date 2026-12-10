@@ -26,16 +26,17 @@ export default function WatchPage() {
     enabled: slug.length > 0,
   });
 
+  const socket = useEventSocket(slug, { token });
+  const useSocketData = socket.connected && socket.leaderboard !== null;
+
   const lbQuery = useQuery({
     queryKey: ['leaderboard', slug],
     queryFn: () => api.getLeaderboard(slug),
     enabled: slug.length > 0,
-    refetchInterval: 5000,
+    // WS 연결 중에는 폴링 불필요 (M3) — WS 불가 환경에서만 5초 폴백 (FR-R3)
+    refetchInterval: useSocketData ? false : 5000,
   });
 
-  const socket = useEventSocket(slug, { token });
-
-  const useSocketData = socket.connected && socket.leaderboard !== null;
   const entries = useSocketData ? (socket.leaderboard ?? []) : (lbQuery.data?.entries ?? []);
 
   if (eventQuery.isError) {
@@ -69,6 +70,10 @@ export default function WatchPage() {
             />
           )}
           {lbQuery.isPending && !useSocketData && <p>{t('common.loading')}</p>}
+          {/* WS 미연결 + REST 실패 — 빈 섹션 대신 오류 표시 (NFR-4) */}
+          {lbQuery.isError && !useSocketData && (
+            <p className="form-error">{t('common.error')}</p>
+          )}
         </section>
 
         <section aria-labelledby="watch-feed-heading">
