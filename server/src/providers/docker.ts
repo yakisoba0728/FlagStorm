@@ -133,6 +133,20 @@ export const DEFAULT_MEMORY_MB = 512;
 /** 기본 CPU shares (docker 기본값: 코어 1개당 1024) */
 export const DEFAULT_CPU_SHARES = 1024;
 
+/**
+ * 이미지 풀 최대 대기 (best-effort — 타임아웃 시 createContainer가 계속되고
+ * 이미지 부재를 보고한다, 풀 행시가 인스턴스 생성을 막지 않음). 보안 리뷰:
+ * attacker-influenced 네트워크 대기의 bounded await (가용성).
+ */
+export const IMAGE_PULL_TIMEOUT_MS = 120_000;
+
+/**
+ * Docker 이미지 참조 패턴 — getImage().pull() 전 spec.image(운영자 입력)를
+ * 검증한다 (SSRF/미검증 외부 리소스 fetch 방지). name[:tag][@digest] 커버 —
+ * 영숫자/점/언더스코어/슬래시/하이픈 허용, 공백·쿼트·셸 메문자 거부.
+ */
+export const IMAGE_REF_PATTERN = /^[A-Za-z0-9._/-]+(:[A-Za-z0-9._/-]+)?(@[A-Za-z0-9._+-]+)?$/;
+
 /** 라벨 스킴 — listInstances 필터링과 운영 대시보드 그룹핑에 사용 */
 export const LABEL_EVENT = 'flagstorm.event';
 export const LABEL_TEAM = 'flagstorm.team';
@@ -188,12 +202,33 @@ export class DockerProvider implements RunnerProvider {
       // 이미지 보장 (멱등, best-effort): dockerode createContainer는 미존재
       // 이미지를 auto-pull하지 않는다 (Engine API 동작) — CI 등 신규 러너에서
       // 이미지 미캐시 시 "No such image"로 생성 실패한다. 명시적으로 풀한다
-      // (캐시된 이미지는 no-op). 풀 실패가 인스턴스 실패로 번지지 않게
-      // best-effort — 이미지 부재는 createContainer가 명확히 보고한다.
-      await docker
-        .getImage(spec.image ?? this.defaultImage)
-        .pull()
-        .catch(() => undefined);
+      // (캐시된 이미지는 no-op).
+      // 보안 리뷰 대응: (1) spec.image(운영자 입력)를 이미지 참조 패턴으로
+      // 검증 (SSRF/미검증 외부 fetch 방지); (2) 풀에 타임아웃 (가용성 — 풀
+      // 행시가 인스턴스 생성을 막지 않음); (3) 실패는 warn 로그 (이미지 이름은
+      // 비기민)하되 인스턴스 실패로 전파하지 않는다 (best-effort — 이미지
+      // 부재는 createContainer가 명확히 보고한다).
+      const image = spec.image ?? this.defaultImage;
+      if (!IMAGE_REF_PATTERN.test(image)) {
+        throw new Error(`Invalid Docker image reference: ${image}`);
+      }
+      await Promise.race([
+        docker.getImage(image).pull(),
+        new Promise((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(`image pull timeout after ${IMAGE_PULL_TIMEOUT_MS}ms`),
+              ),
+            IMAGE_PULL_TIMEOUT_MS,
+          ).unref(),
+        ),
+      ]).catch((err: unknown) => {
+        console.warn(
+          `[docker] image pull failed/timeout (${image}):`,
+          err instanceof Error ? err.message : err,
+        );
+      });
       let container: DockerContainerLike & { Id?: string } | undefined;
       try {
         container = await docker.createContainer(this.buildContainerConfig(spec, network));
