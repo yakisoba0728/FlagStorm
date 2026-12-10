@@ -166,12 +166,15 @@ export function setup() {
       params: JSON_HEADERS,
     });
   }
-  // 등록 청킹 — 1000 동시 argon2 해시가 서버를 과부하해 등록이 통째로 실패하는
-  // 것을 완화한다 (runF2 teams=0의 추정 원인). 250개 배치로 나눠 전송한다.
+  // 등록 청킹 + 페이싱 — /auth/register 라우트 리밋이 IP당 60/분(auth.ts)이라
+  // 1000명을 한 번에 보내면 대부분 429를 받는다 (runF2 teams=0의 추정 원인).
+  // 55명 배치 × ~58초 간격으로 리밋 내 전송 (1000명 ≈ 18분 — setupTimeout
+  // 30m가 커버). 팀 생성에는 라우트 레벨 리밋이 없어 250 청킹 유지.
   const regRes = [];
-  const REG_CHUNK = 250;
+  const REG_CHUNK = 55;
   for (let i = 0; i < regRequests.length; i += REG_CHUNK) {
     regRes.push(...http.batch(regRequests.slice(i, i + REG_CHUNK)));
+    if (i + REG_CHUNK < regRequests.length) sleep(58_000);
   }
   const registered = regRes.filter((r) => r.status === 201);
   check(
