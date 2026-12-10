@@ -112,6 +112,11 @@
 - FR-J11: 소급 재계산 엔진 (풀이 시점 점수는 원장 보존됨, 재계산은 미구현) — 2026-12-11 추가
 - FR-H5: qualifier 컷오프 자동 배제 (현재 `advanced` 플래그 기록만, 전 페이즈 참여) — 2026-12-11 추가
 - FR-R3: SSE 폴백 (읽기 전용) — 2026-12-11 추가
+- TRUST_PROXY 기본 신뢰 범위 좁히기: compose 네트워크 IPAM 고정 서브넷 +
+  프록시 CIDR 전용 신뢰 (보안 리뷰 제안 — 팀 컨테이너 등 다른 Docker
+  네트워크의 XFF 위조로 레이트 리밋 키 회전 방지). 현재는 기본값
+  `loopback,linklocal,uniquelocal` + `FLAGSTORM_TRUST_PROXY` env 조기로
+  대응 — 2026-12-11 추가
 - FR-R2: 서버측 fromSeq 갭 충전 (현재 연결 시 초기 스냅샷 + 최근 20건 재생) — 2026-12-11 추가
 - FR-P1: OpenAPI 스펙 문서화 — 2026-12-11 추가
 - FR-U4: OAuth2/OIDC 확장 지점 (인터페이스) — 2026-12-11 추가
