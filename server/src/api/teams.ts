@@ -119,7 +119,12 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
           team = await db.transaction(async (tx) => {
             // M5 — 사용자당 이벤트별 팀 생성 수 상한 (리더보드 그라인딩 방지).
             // COUNT-then-INSERT 경합 방지 (보안 리뷰 지적 #3): 카운트와 INSERT를
-            // 같은 트랜잭션에서 수행해 동시 생성이 상시를 초과하는 것을 좁힌다.
+            // 같은 트랜잭션에서 수행한다. 보안 리뷰(2차) 지적 #1 — read committed
+            //에서는 카운트-인서트가 여전히 경합할 수므로 (event, user) 단위
+            // 어드바이저 락으로 동시 생성을 직렬화한다 (트랜잭션 종료 시 자동 해제).
+            await tx.execute(
+              sql`SELECT pg_advisory_xact_lock(hashtext(${event.id} || ':' || ${user.id})::bigint)`,
+            );
             const [{ createdCount }] = await tx
               .select({ createdCount: sql<number>`COUNT(*)::int` })
               .from(teams)
@@ -195,6 +200,11 @@ export function teamRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginAs
         // 방지 (보안 리뷰 지적 #3): 카운트와 INSERT를 같은 트랜잭션에서 수행해
         // 동시 조인이 정원을 초과하는 것을 좁힌다.
         const member = await db.transaction(async (tx) => {
+          // 보안 리뷰(2차) 지적 #2: COUNT-then-INSERT 경합 방지 — 팀 행을
+          // 잠가(FOR UPDATE) 같은 팀에 대한 동시 조인을 직렬화한다 (정원 초과 방지).
+          await tx.execute(
+            sql`SELECT id FROM teams WHERE id = ${team.id} FOR UPDATE`,
+          );
           const [{ memberCount }] = await tx
             .select({ memberCount: sql<number>`COUNT(*)::int` })
             .from(teamMembers)

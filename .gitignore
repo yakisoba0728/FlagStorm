@@ -9,5 +9,7 @@ build/
 coverage/
 playwright-report/
 test-results/
+# k6 부하 테스트 출력 (운영 아티팩트 — 대용량 로그 커밋 제외)
+loadtest/results/
 *.tsbuildinfo
 .DS_Store

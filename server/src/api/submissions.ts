@@ -129,6 +129,12 @@ async function assertChallengeUnlocked(
   isWriter: boolean,
 ): Promise<void> {
   if (isWriter) return;
+  // 보안 리뷰(2차) 지적: 문제 상태 차원 누락 — 비라이터는 게시된 문제만
+  // 제출/구매 대상이다. 미게시(draft 등) 문제는 존재 자체를 노출하지 않고
+  // 404를 반환한다 (visibility/enumeration 갭 방지).
+  if (challenge.status !== 'published') {
+    throw httpError(404, 'Challenge not found');
+  }
   const { solvedIds, countByCategory } = await teamSolveStats(db, team.id);
   const previousId = await findPreviousPublishedChallenge(db, event.id, challenge);
   const unlocked = isChallengeUnlocked(
@@ -141,7 +147,9 @@ async function assertChallengeUnlocked(
     },
   );
   if (!unlocked) {
-    throw httpError(409, `Challenge is not yet unlocked: ${challenge.slug}`);
+    // 비라이터 rejection 메시지에는 문제 슬러그를 노출하지 않는다
+    // (enumeration 갭 방지 — 상태 코드와 일반 메시지로만 전달).
+    throw httpError(409, 'Challenge is not yet unlocked');
   }
 }
 

@@ -224,7 +224,9 @@ export async function createChallenge(
     method: 'POST',
     url: `/api/events/${eventSlug}/challenges`,
     headers,
-    payload,
+    // 테스트 문제 기본 상태 'published' — 라우트 기본값 'draft'는 비라이터
+    // 제출 게이트(FR-J6 문제 상태 검사)에서 404 된다. 명시적 status가 있으면 우선.
+    payload: { status: 'published', ...payload },
   });
   if (res.statusCode !== 201) {
     throw new Error(`create challenge failed: ${res.statusCode} ${res.body}`);

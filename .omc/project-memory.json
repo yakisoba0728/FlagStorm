@@ -288,8 +288,8 @@
     },
     {
       "path": "server/src/api/submissions.ts",
-      "accessCount": 19.607801821974903,
-      "lastAccessed": 1796922854407,
+      "accessCount": 21.48009473578012,
+      "lastAccessed": 1796923661558,
       "type": "file"
     },
     {
@@ -306,20 +306,14 @@
     },
     {
       "path": "server/src/api/teams.ts",
-      "accessCount": 8.828705470195782,
-      "lastAccessed": 1796922916330,
+      "accessCount": 10.773080661482185,
+      "lastAccessed": 1796923703498,
       "type": "file"
     },
     {
       "path": "server/src/api/challenges.ts",
       "accessCount": 9.943199455023121,
       "lastAccessed": 1796921473165,
-      "type": "file"
-    },
-    {
-      "path": "server/src/api/announcements.ts",
-      "accessCount": 1.9999925551135518,
-      "lastAccessed": 1796919369059,
       "type": "file"
     },
     {
@@ -338,12 +332,6 @@
       "path": "server/src/app.ts",
       "accessCount": 3.995832172211774,
       "lastAccessed": 1796919645390,
-      "type": "file"
-    },
-    {
-      "path": "server/src/realtime/redis-publisher.ts",
-      "accessCount": 1.9999399450927933,
-      "lastAccessed": 1796919405596,
       "type": "file"
     },
     {
@@ -480,8 +468,8 @@
     },
     {
       "path": "server/test/hybrid-flow.test.ts",
-      "accessCount": 1.999985840322776,
-      "lastAccessed": 1796920315215,
+      "accessCount": 2.9430294247209234,
+      "lastAccessed": 1796923916543,
       "type": "file"
     },
     {
@@ -542,6 +530,18 @@
       "path": "server/src/db/client.ts",
       "accessCount": 1,
       "lastAccessed": 1796922898111,
+      "type": "file"
+    },
+    {
+      "path": ".gitignore",
+      "accessCount": 1.9966366125904673,
+      "lastAccessed": 1796924233991,
+      "type": "file"
+    },
+    {
+      "path": "server/test/helpers.ts",
+      "accessCount": 1.999690746944336,
+      "lastAccessed": 1796924062746,
       "type": "file"
     }
   ],
