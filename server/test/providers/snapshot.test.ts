@@ -76,6 +76,10 @@ class FakeDockerClient implements DockerClientLike {
       State: 'running',
     }));
   }
+
+  getImage(_name: string) {
+    return { pull: async () => ({}) };
+  }
 }
 
 const RANGE_SPEC: InstanceSpec = {

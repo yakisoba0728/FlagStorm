@@ -48,6 +48,9 @@ vi.mock('dockerode', () => {
     async listContainers() {
       return [];
     }
+    getImage(_name: string) {
+      return { pull: async () => ({}) };
+    }
   }
   return { default: MockDockerClient };
 });
@@ -148,6 +151,10 @@ class FakeDockerClient implements DockerClientLike {
       Id: id,
       State: c.inspectState,
     }));
+  }
+
+  getImage(_name: string) {
+    return { pull: async () => ({}) };
   }
 }
 

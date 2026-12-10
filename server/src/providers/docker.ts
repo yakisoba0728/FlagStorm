@@ -83,6 +83,11 @@ export interface DockerNetworkLike {
  * dockerode 인스턴스가 구조적으로 만족하는 최소 인터페이스.
  * 기본 팩토리는 `new Docker()`(dockerode)를 반환한다.
  */
+/** dockerode Image 호환 — pull()만 사용 (미존재 이미지 풀, 멱등). */
+export interface DockerImageLike {
+  pull(): Promise<unknown>;
+}
+
 export interface DockerClientLike {
   createContainer(opts: Record<string, unknown>): Promise<DockerContainerLike & { Id?: string }>;
   getContainer(id: string): DockerContainerLike;
@@ -95,6 +100,11 @@ export interface DockerClientLike {
   createNetwork(opts: Record<string, unknown>): Promise<DockerNetworkLike>;
   /** 네트워크 삭제 — 마지막 인스턴스 destroy 시 팀별 네트워크 정리용 */
   removeNetwork(nameOrId: string): Promise<unknown>;
+  /**
+   * 이미지 조회 (풀용) — dockerode getImage() 호환. createContainer는
+   * 미존재 이미지를 auto-pull하지 않으므로 프로바이더가 명시적으로 풀한다.
+   */
+  getImage(name: string): DockerImageLike;
 }
 
 export interface DockerProviderOptions {
@@ -175,6 +185,15 @@ export class DockerProvider implements RunnerProvider {
     try {
       const docker = await this.clientPromise;
       const network = await this.ensureNetwork(spec);
+      // 이미지 보장 (멱등, best-effort): dockerode createContainer는 미존재
+      // 이미지를 auto-pull하지 않는다 (Engine API 동작) — CI 등 신규 러너에서
+      // 이미지 미캐시 시 "No such image"로 생성 실패한다. 명시적으로 풀한다
+      // (캐시된 이미지는 no-op). 풀 실패가 인스턴스 실패로 번지지 않게
+      // best-effort — 이미지 부재는 createContainer가 명확히 보고한다.
+      await docker
+        .getImage(spec.image ?? this.defaultImage)
+        .pull()
+        .catch(() => undefined);
       let container: DockerContainerLike & { Id?: string } | undefined;
       try {
         container = await docker.createContainer(this.buildContainerConfig(spec, network));

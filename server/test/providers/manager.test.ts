@@ -239,6 +239,9 @@ describe('InstanceManager × 실제 프로바이더', () => {
       async removeNetwork() {
         return {};
       },
+      getImage() {
+        return { pull: async () => ({}) };
+      },
     };
     const provider = new DockerProvider({ docker: client });
     const manager = new InstanceManager(provider, new MemoryInstanceStore());
