@@ -153,6 +153,48 @@ export interface ScoringPipelineDeps {
  * submissions/services/hills/phases/admin의 중복된 4단계 시퀀스를 단일
  * 경로로 통합한다. 빈 초안이면 원장/발행 모두 생략한다.
  */
+/**
+ * 이벤트별 리더보드 발행 큐 — 같은 이벤트의 비동기 발행을 직렬화한다 (보안
+ * 리뷰: out-of-order race — 나중 스냅샷이 먼저 발행되어 최신 상태가 과거로
+ * 덮이는 것 방지). 이벤트 간에는 독립 발행 (교차 차단 없음). 실패 시 유한
+ * 재시도(3회, 소액 백오프) 후 주기적 스냅샷 스케줄러(60s, startSnapshotScheduler)에
+ * 보상 위임 — WS 클라이언트는 다음 발행에서 교정된다. console.error는 스냅샷
+ * 스케줄러의 에러 핸들링 패턴과 동일 (관측성 패리티).
+ */
+const leaderboardPublishQueues = new Map<string, Promise<void>>();
+
+function enqueueLeaderboardPublish(
+  deps: ScoringPipelineDeps,
+  eventSlug: string,
+): void {
+  const prev = leaderboardPublishQueues.get(eventSlug) ?? Promise.resolve();
+  const current = prev.then(async () => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const lb = await deps.leaderboard.getLeaderboard(eventSlug);
+        await deps.publisher.publishLeaderboard(eventSlug, lb.entries);
+        return;
+      } catch (err) {
+        if (attempt === 3) {
+          console.error(
+            '[submit] leaderboard publish failed after 3 attempts',
+            err,
+          );
+        } else {
+          await new Promise((r) => setTimeout(r, 100 * attempt));
+        }
+      }
+    }
+  });
+  // 큐가 한산해지면 Map 참조 정리 (이벤트별 무한 증가 방지).
+  void current.finally(() => {
+    if (leaderboardPublishQueues.get(eventSlug) === current) {
+      leaderboardPublishQueues.delete(eventSlug);
+    }
+  });
+  leaderboardPublishQueues.set(eventSlug, current);
+}
+
 export async function persistAndPublishScoringEvents(
   deps: ScoringPipelineDeps,
   eventId: string,
@@ -171,16 +213,9 @@ export async function persistAndPublishScoringEvents(
   }
   // 리더보드 발행은 제출 응답을 블로킹하지 않는다 (최종 일관성). applyScoringEvent가
   // Redis sorted set을 이미 동기 갱신하므로 발행은 WS 브로드캐스트뿐 — 비동기화해도
-  // NFR "제출→리더보드 반영 < 2초"는 충족 (발행은 수 ms~수 초 내). 실패는 제출에
-  // 영향 없음 — 다음 발행/주기 스냅샷이 보상한다.
-  void (async () => {
-    try {
-      const lb = await deps.leaderboard.getLeaderboard(eventSlug);
-      await deps.publisher.publishLeaderboard(eventSlug, lb.entries);
-    } catch (err) {
-      console.error('[submit] leaderboard publish failed', err);
-    }
-  })();
+  // NFR "제출→리더보드 반영 < 2초"는 충족. 이벤트별 큐가 발행을 직렬화 (순서
+  // 보장) + 유한 재시도, 최종 보상은 주기 스냅샷 스케줄러가 담당한다.
+  enqueueLeaderboardPublish(deps, eventSlug);
   return persisted;
 }
 
