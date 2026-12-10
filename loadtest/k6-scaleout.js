@@ -46,7 +46,12 @@ const RATE = parseInt(__ENV.RATE || '100', 10);
 const DURATION = __ENV.DURATION || '5m';
 const RUN_TAG = (__ENV.RUN_TAG || 'so').toLowerCase().replace(/[^a-z0-9-]/g, '');
 
-const JSON_HEADERS = { headers: { 'Content-Type': 'application/json' } };
+// per-request timeout — 응답이 유실되면 http.batch가 무한히 대기해 setup이
+// 멈추는runs (관측: chunk 1 후 진전 없음)을 방지한다.
+const JSON_HEADERS = {
+  headers: { 'Content-Type': 'application/json' },
+  timeout: '45s',
+};
 
 /** 명시적 Cookie + Bearer 병행 — 쿠키 저리와 무관하게 결정론적 신원 */
 function authHeaders(token) {
@@ -56,6 +61,7 @@ function authHeaders(token) {
       Cookie: `flagstorm_session=${token}`,
       Authorization: `Bearer ${token}`,
     },
+    timeout: '45s',
   };
 }
 
