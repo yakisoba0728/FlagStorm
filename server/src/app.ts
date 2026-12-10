@@ -171,6 +171,12 @@ export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
   const app = Fastify({
     // 구조화 JSON 로깅 (pino 기본 출력 = JSON 라인, NFR-7)
     logger: { level: options.logLevel ?? 'info' },
+    // 리버스 프록시(Caddy 등) 뒤에서 X-Forwarded-For를 신뢰해 request.ip를
+    // 실제 클라이언트 IP로 해석한다 — 없으면 프록시 뒤 전 트래픽이 프록시
+    // IP 단일 클라이언트로 집계돼 per-IP 레이트 리밋이 무력화된다.
+    // 트레이드오프: 프록시 없는 직접 노출 시 XFF 위조 가능 — 그 경우
+    // ['loopback', 'uniquelocal'] 등 신뢰Hop 범위로 좁힌다.
+    trustProxy: true,
   });
 
   // ── 플러그인 ────────────────────────────────────────────
