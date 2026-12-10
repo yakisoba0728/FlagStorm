@@ -258,10 +258,14 @@ export class DockerProvider implements RunnerProvider {
       return handle;
     } catch (err) {
       // 원시 docker 오류를 호출자에게 던지지 않는다 — error 상태 핸들 반환
+      const message = err instanceof Error ? err.message : String(err);
+      // 관측성: 인스턴스 생성 실패 근본 원인을 서버 로그에 남긴다 (디버깅 —
+      // e2e/운영에서 'error' 상태의 원인 파악, 예: 이미지 풀/네트워크/설정).
+      console.error(`[docker] instance creation failed: ${message}`);
       const handle: InstanceHandle = {
         ...base,
         status: 'error',
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
       };
       this.registry.set(handle.id, handle);
       return handle;
