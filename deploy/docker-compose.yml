@@ -71,6 +71,11 @@ services:
       # M1 근거: RATE_LIMIT_MAX=30000 오버라이드로 측정 (.env.example 참조).
       RATE_LIMIT_MAX: ${FLAGSTORM_RATE_LIMIT_MAX:-300}
       RATE_LIMIT_WINDOW_SEC: ${FLAGSTORM_RATE_LIMIT_WINDOW_SEC:-60}
+      # 신뢰할 프록시 hop (X-Forwarded-For) — 쉼표 구분 이름 루프백/CIDR,
+      # 'true'는 모든 hop 신뢰. 기본은 로컬/사설 범위만: Caddy 등 로컬
+      # 프록시 뒤에서 XFF를 신뢰하고, 직접 노출 시 XFF 위조로 레이트
+      # 리밋을 우회하는 것을 차단한다 (.env.example 참조).
+      TRUST_PROXY: ${FLAGSTORM_TRUST_PROXY:-loopback,linklocal,uniquelocal}
       # DockerProvider가 데몬에 도달하기 위한 소켓 경로 (기본값 — 오버라이드 가능)
       DOCKER_HOST: ${FLAGSTORM_DOCKER_HOST:-unix:///var/run/docker.sock}
     volumes:
