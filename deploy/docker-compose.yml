@@ -5,6 +5,9 @@ name: flagstorm
 services:
   postgres:
     image: postgres:16-alpine
+    # 1000팀 동시 제출 검증 — 기본 max_connections(100)은 3레플리카×50 풀에
+    # 부족. 200으로 상향 (여분: 슈퍼유저/마이그레이션/모니터링).
+    command: ["postgres", "-c", "max_connections=200"]
     environment:
       POSTGRES_DB: ${FLAGSTORM_DB:-flagstorm}
       POSTGRES_USER: ${FLAGSTORM_DB_USER:-flagstorm}
@@ -17,10 +20,11 @@ services:
       timeout: 3s
       retries: 10
     # 리소스 제한 (M5 plan §3.3.4 — 중형 대회 기본값, 스케일아웃 시 상향)
+    # 1000팀 동시 제출 검증 — 150 커넥션 × work_mem 여유로 2G 상향.
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 2G
           cpus: "1.0"
         reservations:
           memory: 256M
