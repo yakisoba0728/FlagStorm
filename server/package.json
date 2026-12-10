@@ -1,0 +1,44 @@
+{
+  "name": "@flagstorm/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^10",
+    "@fastify/cors": "^10",
+    "@fastify/rate-limit": "^10",
+    "@fastify/sensible": "^6",
+    "@fastify/websocket": "^11",
+    "argon2": "^0.41",
+    "drizzle-orm": "^0.36",
+    "fastify": "^5",
+    "ioredis": "^5",
+    "nanoid": "^5",
+    "pg": "^8",
+    "zod": "^3.23",
+    "@flagstorm/shared": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/pg": "^8",
+    "drizzle-kit": "^0.28",
+    "fast-check": "^3",
+    "tsx": "^4",
+    "typescript": "^5.6",
+    "vitest": "^2"
+  }
+}

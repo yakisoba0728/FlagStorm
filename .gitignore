@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+*.log
+.env
+.env.*
+!.env.example
+.omc/state/sessions/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.DS_Store
