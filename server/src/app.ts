@@ -155,6 +155,8 @@ export interface AppOptions {
    * (예: Cloudflare — '104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22').
    */
   trustProxy?: boolean | string[];
+  /** 가입 라우트 레이트 리밋 (분당/IP — 기본 60, 부하 테스트 시 상향) */
+  registerRateLimit?: number;
 }
 
 /** corsOrigins 미지정 시 기본 허용 출처 (개발용) */

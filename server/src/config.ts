@@ -60,6 +60,11 @@ const ConfigSchema = z.object({
         .map((x) => x.trim())
         .filter((x) => x.length > 0);
     }),
+  /**
+   * 가입 라우트 레이트 리밋 (REGISTER_RATE_LIMIT, 분당/IP). 기본 60 —
+   * 부하 테스트에서는 대량 등록 처리를 위해 상향한다 (예: 1200).
+   */
+  REGISTER_RATE_LIMIT: z.coerce.number().int().positive().default(60),
 });
 
 export type AppConfig = z.output<typeof ConfigSchema> & {

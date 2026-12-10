@@ -318,6 +318,7 @@ export async function start(): Promise<{
     rateLimitWindowSec: config.RATE_LIMIT_WINDOW_SEC,
     logLevel: config.NODE_ENV === 'test' ? 'silent' : 'info',
     trustProxy: config.TRUST_PROXY,
+    registerRateLimit: config.REGISTER_RATE_LIMIT,
   };
 
   // Stream B 원장: 행 → 공유 엔티티 맵핑 어댑터

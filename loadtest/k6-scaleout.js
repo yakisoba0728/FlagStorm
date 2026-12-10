@@ -198,11 +198,19 @@ export function setup() {
   // 1000명을 한 번에 보내면 대부분 429를 받는다 (runF2 teams=0의 추정 원인).
   // 55명 배치 × ~58초 간격으로 리밋 내 전송 (1000명 ≈ 18분 — setupTimeout
   // 30m가 커버). 팀 생성에는 라우트 레벨 리밋이 없어 250 청킹 유지.
+  // 등록 청킹 — sleep 페이싱 없이 청크로 나눠 전송한다. 등록 라우트 리밋은
+  // 부하 테스트에서 상향되므로 (FLAGSTORM_REGISTER_RATE_LIMIT, 기본 60 →
+  // 1200) 청크당 500명 × 2배치가 분당 한도 내에 들어간다. sleep 기반 페이싱은
+  // 이 k6 환경에서 setup 정체를 유발해 제거했다 (관측: 청크 1 후 진전 없음 —
+  // final3/final4 런에서 재현).
   const regRes = [];
-  const REG_CHUNK = 55;
+  const REG_CHUNK = 500;
   for (let i = 0; i < regRequests.length; i += REG_CHUNK) {
     regRes.push(...http.batch(regRequests.slice(i, i + REG_CHUNK)));
-    if (i + REG_CHUNK < regRequests.length) sleep(58_000);
+    const sent = Math.min(i + REG_CHUNK, regRequests.length);
+    console.log(
+      `setup: registration ${sent}/${regRequests.length} — 누적 201: ${regRes.filter((r) => r.status === 201).length}`,
+    );
   }
   const registered = regRes.filter((r) => r.status === 201);
   check(

@@ -231,7 +231,10 @@ export function authRoutes(deps: AppDeps, options: AppOptions): FastifyPluginAsy
       '/auth/register',
       {
         config: {
-          rateLimit: { max: 60, timeWindow: '1 minute' },
+          rateLimit: {
+            max: options.registerRateLimit ?? 60,
+            timeWindow: '1 minute',
+          },
         },
       },
       async (req, reply) => {

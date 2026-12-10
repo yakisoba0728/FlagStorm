@@ -78,6 +78,9 @@ services:
       # 뒤에서는 프록시 CIDR을 FLAGSTORM_TRUST_PROXY에 명시 — 미포함 시
       # 전 트래픽이 프록시 단일 IP로 집계된다 (.env.example 참조).
       TRUST_PROXY: ${FLAGSTORM_TRUST_PROXY:-loopback,linklocal,uniquelocal}
+      # 가입 라우트 레이트 리밋 (분당/IP). 부하 테스트에서 대량 등록 처리
+      # 위해 상향 (기본 60 — 서버 config.ts 기본값과 동일).
+      REGISTER_RATE_LIMIT: ${FLAGSTORM_REGISTER_RATE_LIMIT:-60}
       # DockerProvider가 데몬에 도달하기 위한 소켓 경로 (기본값 — 오버라이드 가능)
       DOCKER_HOST: ${FLAGSTORM_DOCKER_HOST:-unix:///var/run/docker.sock}
     volumes:
