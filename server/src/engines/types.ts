@@ -9,6 +9,7 @@ import type {
   ChallengeConfig,
   EventConfig,
   ScoreBreakdown,
+  SuppressedRule,
 } from '@flagstorm/shared';
 import type { ScoringEventDraft } from '../ledger/types.js';
 
@@ -62,6 +63,27 @@ export interface JeopardySolveInput {
 export interface RuleEvaluationResult {
   events: ScoringEventDraft[];
   notifications: Array<{ channel: 'feed' | 'announcement'; message: string }>;
+  /**
+   * 억제된 발동 기록 (M4 §3.5.2/§3.5.3) — 사이클/깊이 상한/한계 초과.
+   * evaluateRules는 항상 채워 반환한다 (선택 필드인 이유는 외부 구현체의
+   * 하위 호환 — RulesEvaluator 계약 소비자는 빈 배열로 취급해도 된다).
+   */
+  suppressed?: SuppressedRule[];
+}
+
+/**
+ * 규칙 한계 검사 상태 (FR-CU6, M4 §3.5.3) — 호출자(API/워커 계층)가 주입한다.
+ *
+ * 진실 원천은 원장(scoring_events WHERE source='rule' 집계)이며 Redis는
+ * 캐시뿐이다 — Redis 유실 시 원장 재집계로 복원 (ADR-004 리플레이 원칙).
+ * evaluateRules는 이 객체를 읽기만 한다 (순수 함수 유지 — 변경 금지).
+ * 같은 트리거 인스턴스 재평가 시 결정적 키로 중복 카운트를 방지한다.
+ */
+export interface RuleUsageState {
+  /** key: `{ruleId}:{trigger}:{teamId}` → 발동 횟수 */
+  activations: Record<string, number>;
+  /** key: ruleId → 직전 1시간 규칙 효과 점수 합 (양수 효과) */
+  pointsLastHour: Record<string, number>;
 }
 
 /** 규칙 트리거 컨텍스트 */

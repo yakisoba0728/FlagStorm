@@ -54,3 +54,55 @@
 {"t":0,"agent":"am1-loa","agent_type":"m1-loadtest-gate","event":"agent_start","parent_mode":"autopilot"}
 {"t":0,"agent":"am1-e2e","agent_type":"m1-e2e-gate","event":"agent_stop","success":true,"duration_ms":982513}
 {"t":0,"agent":"am1-loa","agent_type":"m1-loadtest-gate","event":"agent_stop","success":true,"duration_ms":2534669}
+{"t":0,"agent":"am2-ad-","agent_type":"m2-ad-mode","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am3-kot","agent_type":"m3-koth-mode","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"abc9fe4","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"am3-kot","agent_type":"m3-koth-mode","event":"agent_stop","success":true,"duration_ms":567096}
+{"t":0,"agent":"am2-ad-","agent_type":"m2-ad-mode","event":"agent_stop","success":true,"duration_ms":634218}
+{"t":0,"agent":"am2m3-i","agent_type":"m2m3-integration","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"asecuri","agent_type":"security-fixes","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am4-pla","agent_type":"m4-plan","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am5-pla","agent_type":"m5-plan","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am4-pla","agent_type":"m4-plan","event":"agent_stop","success":true,"duration_ms":126172}
+{"t":0,"agent":"am4-fou","agent_type":"m4-foundation","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am5-pla","agent_type":"m5-plan","event":"agent_stop","success":true,"duration_ms":240085}
+{"t":0,"agent":"am5-imp","agent_type":"m5-implementation","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"asecuri","agent_type":"security-fixes","event":"agent_stop","success":true,"duration_ms":479736}
+{"t":0,"agent":"a70eaab","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"am4-fou","agent_type":"m4-foundation","event":"agent_stop","success":true,"duration_ms":604225}
+{"t":0,"agent":"am2m3-i","agent_type":"m2m3-integration","event":"agent_stop","success":true,"duration_ms":779936}
+{"t":0,"agent":"am4-con","agent_type":"m4-continuation","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am2m3-a","agent_type":"m2m3-architect-review","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am2m3-s","agent_type":"m2m3-security-review","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am2m3-c","agent_type":"m2m3-code-review","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am2m3-s","agent_type":"m2m3-security-review","event":"agent_stop","success":true,"duration_ms":216667}
+{"t":0,"agent":"am5-imp","agent_type":"m5-implementation","event":"agent_stop","success":true,"duration_ms":839854}
+{"t":0,"agent":"am2m3-a","agent_type":"m2m3-architect-review","event":"agent_stop","success":true,"duration_ms":294003}
+{"t":0,"agent":"am2m3-c","agent_type":"m2m3-code-review","event":"agent_stop","success":true,"duration_ms":359230}
+{"t":0,"agent":"am2m3-s","agent_type":"m2m3-server-fixes","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am2m3-w","agent_type":"m2m3-web-fixes","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"a3a17c2","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"a3e9974","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"am4-con","agent_type":"m4-continuation","event":"agent_stop","success":true,"duration_ms":1382391}
+{"t":0,"agent":"am5-int","agent_type":"m5-integration","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am4-con","agent_type":"m4-continuation","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am2m3-w","agent_type":"m2m3-web-fixes","event":"agent_stop","success":true,"duration_ms":984396}
+{"t":0,"agent":"am2m3-w","agent_type":"m2m3-web-fixes","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am4-con","agent_type":"m4-continuation","event":"agent_stop","success":true,"duration_ms":85736}
+{"t":0,"agent":"ac39297","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"am2m3-w","agent_type":"m2m3-web-fixes","event":"agent_stop","success":true,"duration_ms":414904}
+{"t":0,"agent":"am2m3-w","agent_type":"m2m3-web-fixes","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am2m3-w","agent_type":"m2m3-web-fixes","event":"agent_stop","success":true,"duration_ms":49963}
+{"t":0,"agent":"am2m3-s","agent_type":"m2m3-server-fixes","event":"agent_stop","success":true,"duration_ms":1577115}
+{"t":0,"agent":"am2m3-s","agent_type":"m2m3-server-fixes","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"a8e623e","agent_type":"m2m3-server-fixes","event":"agent_stop","success":true,"duration_ms":201961}
+{"t":0,"agent":"am5-int","agent_type":"m5-integration","event":"agent_stop","success":true,"duration_ms":1041381}
+{"t":0,"agent":"am5-int","agent_type":"m5-integration","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"am5-int","agent_type":"m5-integration","event":"agent_stop","success":true,"duration_ms":76800}
+{"t":0,"agent":"a8822c7","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"a7fcf32","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"am2m3-s","agent_type":"m2m3-server-fixes","event":"agent_stop","success":true,"duration_ms":1236445}
+{"t":0,"agent":"am2m3-s","agent_type":"m2m3-server-fixes","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"afinal-","agent_type":"final-verify","event":"agent_start","parent_mode":"autopilot"}
+{"t":0,"agent":"a049d04","agent_type":"untracked-native-fork","event":"agent_stop","success":true,"synthetic":true,"telemetry_status":"unmatched_stop","reason":"SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."}
+{"t":0,"agent":"afinal-","agent_type":"final-verify","event":"agent_stop","success":true,"duration_ms":369984}

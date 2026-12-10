@@ -293,9 +293,11 @@ export interface AttackPointInput {
  *   팀Id는 공격팀, 대상은 subject.targetServiceId/targetTeamId로 기록.
  *
  * 방어: 비유한 weight/basePoints는 점수 0으로 처리한다 (예외 던지지 않음).
+ * input.attack가 없으면(런타임 우회) 빈 배열 — 무조건 deref로 인한 크래시 방지 (L6).
  */
 export function computeAttackPointEvents(input: AttackPointInput): ScoringEventDraft[] {
-  const raw = input.attack ? input.weight * input.basePoints : NaN;
+  if (!input.attack) return [];
+  const raw = input.weight * input.basePoints;
   const delta = Number.isFinite(raw) ? Math.floor(raw) : 0;
   return [
     {

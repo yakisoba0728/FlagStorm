@@ -59,6 +59,47 @@ export function mapEvent(row: EventRow): Event {
   };
 }
 
+/**
+ * 공개(관전) 뷰 이벤트 — 내부 필드 제외된 축소 형태.
+ * mapEvent와 달리 scoringRules/createdBy/eventDomain/config를 노출하지 않는다.
+ */
+export interface PublicEvent {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  status: Event['status'];
+  modes: Event['modes'];
+  startsAt: string | null;
+  endsAt: string | null;
+  defaultLocale: Event['defaultLocale'];
+}
+
+/**
+ * 공개(관전) 관점 이벤트 맵핑 — 내부 필드를 가린다 (NFR-6).
+ * - 작성자/운영자(라이터): 전체 형태 (mapEvent와 동일)
+ * - 그 외(비로그인/참가자): id/slug/name/description/status/modes/startsAt/
+ *   endsAt/defaultLocale만 반환 (scoringRules, createdBy, 내부 eventDomain 제외)
+ */
+export function mapEventForPublic(
+  row: EventRow,
+  isWriter: boolean,
+): Event | PublicEvent {
+  const base = mapEvent(row);
+  if (isWriter) return base;
+  return {
+    id: base.id,
+    slug: base.slug,
+    name: base.name,
+    description: base.description,
+    status: base.status,
+    modes: base.modes,
+    startsAt: base.startsAt,
+    endsAt: base.endsAt,
+    defaultLocale: base.defaultLocale,
+  };
+}
+
 export function mapTeam(row: TeamRow, memberCount?: number): Team {
   return {
     id: row.id,

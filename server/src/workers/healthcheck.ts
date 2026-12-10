@@ -13,6 +13,9 @@
  * - 멱등성: 결정적 상태 전환에서만 이벤트를 방출하고, 초안에 결정적
  *   멱등성 키(`hc:{instanceId}:{n}:{state}`)를 부여한다. 같은 상태 반복은
  *   중복 이벤트를 만들지 않는다 (원장 중복 키 방지, data-model §3.2).
+ *   `scoreEveryTick: true`이면 매 결정적 틱마다 방출한다 (FR-A2 틱 기반
+ *   누적 채점) — 이 경우 중복 차지는 호출자(영속화 계층)의 틱 정렬 멱등 키
+ *   (`ad_def:{serviceId}:{tickTs}`)가 담당한다.
  *
  * 인스턴스 상태 갱신: 워커는 인스턴스별 헬스 상태(up/down/flaky_*)를 내부
  * 추적하고 `getHealthState()`로 노출한다. Service.status 같은 도메인 상태와의
@@ -119,14 +122,25 @@ export class MemoryHealthHistoryStore implements HealthHistoryStore {
 /**
  * Redis 최소 클라이언트 계약 — ioredis가 구조적으로 만족한다.
  * 키 규약: `hc:{instanceId}` 해시 (data-model §2), 필드 = 순번(문자열 숫자).
+ * 선택 메서드(L3 수정): `incr` — 원자 카운터(시퀀스), `hDel` — 필드 트림.
+ * 미지원 시 해시 길이 기반 시퀀스 + 무트림으로 폴백(단일 노드 가정, 기존 동작).
  */
 export interface RedisLike {
   hSet(key: string, field: string | number, value: string | number): Promise<unknown>;
   hGetAll(key: string): Promise<Record<string, string>>;
   del(key: string | string[]): Promise<unknown>;
+  /** 원자 카운터 — 동시 multi-node append의 읽기-수정-쓰기 충돌 방지 (L3) */
+  incr?(key: string): Promise<number>;
+  /** 해시 필드 삭제 — 이력 창 트림용 (L3) */
+  hDel?(key: string, ...fields: Array<string | number>): Promise<unknown>;
 }
 
-/** Redis 이력 스토어 — 멀티 노드 워커에서 이력 공유 (연구 §5.2 근거) */
+/**
+ * Redis 이력 스토어 — 멀티 노드 워커에서 이력 공유 (연구 §5.2 근거).
+ * L3 수정: 시퀀스를 INCR 원자 카운터(`hc:{id}:seq`)로 발급해 동시 append
+ * 충돌(seq last-write-wins)을 제거하고, HISTORY_CAP 초과 시 가장 오래된
+ * 필드를 HDEL로 트림한다(무한 성장 방지 — MemoryHealthHistoryStore와 동일 캡).
+ */
 export class RedisHealthHistoryStore implements HealthHistoryStore {
   private readonly client: RedisLike;
   private readonly keyPrefix: string;
@@ -148,13 +162,37 @@ export class RedisHealthHistoryStore implements HealthHistoryStore {
   }
 
   async append(instanceId: string, result: { ok: boolean }): Promise<void> {
-    const all = await this.client.hGetAll(this.key(instanceId));
-    const seq = Object.keys(all).length;
-    await this.client.hSet(this.key(instanceId), String(seq), result.ok ? '1' : '0');
+    const key = this.key(instanceId);
+    let seq: number;
+    if (this.client.incr) {
+      // INCR 기반 시퀀스 — 동시 append에도 고유 순번 보장 (L3 경합 수정)
+      seq = await this.client.incr(`${key}:seq`);
+    } else {
+      // 폴백: 해시 길이 기반 시퀀스 (기존 동작, 단일 노드 가정)
+      const all = await this.client.hGetAll(key);
+      seq = Object.keys(all).length;
+    }
+    await this.client.hSet(key, String(seq), result.ok ? '1' : '0');
+    // 트림 — HISTORY_CAP 초과 시 가장 오래된 필드 삭제 (무한 성장 방지, L3)
+    if (this.client.hDel) {
+      const all = await this.client.hGetAll(key);
+      const fields = Object.keys(all)
+        .map(Number)
+        .filter((n) => Number.isFinite(n))
+        .sort((a, b) => a - b);
+      if (fields.length > HISTORY_CAP) {
+        await this.client.hDel(
+          key,
+          ...fields.slice(0, fields.length - HISTORY_CAP),
+        );
+      }
+    }
   }
 
   async clear(instanceId: string): Promise<void> {
-    await this.client.del(this.key(instanceId));
+    const key = this.key(instanceId);
+    // 시퀀스 카운터 키까지 함께 삭제 (재시작 시 시퀀스 재사용 방지)
+    await this.client.del([key, `${key}:seq`]);
   }
 }
 
@@ -170,6 +208,33 @@ export interface HealthStateChange {
   at: Date;
 }
 
+/**
+ * 헬스체크 → 규칙 엔진 트리거 정보 (M4 T7, §3.5.5).
+ * 결정적 전환(up↔down)에서만 방출된다:
+ * - 'up'   → trigger 'service_check_ok'
+ * - 'down' → trigger 'service_check_fail'
+ * 소비 계층(예: workers/index.ts createHealthRuleTriggerHandler)이 이 정보를
+ * RuleTriggerContext subject로 변환해 규칙을 평가한다. 멱등성: uniqueRef는
+ * `{instanceId}:{state}:{at}`에서 결정적으로 파생된다 (재시도 시 원장 dedup).
+ */
+export interface HealthRuleTriggerInfo {
+  name: 'service_check_ok' | 'service_check_fail';
+  instanceId: string;
+  instanceName: string;
+  /** 결정적 상태 ('up' → service_check_ok, 'down' → service_check_fail) */
+  state: 'up' | 'down';
+  /** 인스턴스 소유 팀 (없으면 null — 규칙은 팀 조건 없이 평가 가능) */
+  teamId: string | null;
+  /** 헬스 프로브 원본 결과 (규칙 조건 category/points/tag와 독립 — subject로 전달) */
+  health: {
+    ok: boolean;
+    status?: number;
+    tcpConnected?: boolean;
+  };
+  /** 전이 판정 시각 (결정적 멱등 키의 시간 성분) */
+  at: Date;
+}
+
 export interface HealthCheckWorkerDeps {
   provider: RunnerProvider;
   /** 상태 판정 콜백 (기본: 내장 2-of-3). 통합 시 Stream E 엔진으로 교체 지점 */
@@ -178,6 +243,15 @@ export interface HealthCheckWorkerDeps {
   historyStore?: HealthHistoryStore;
   /** 테스트 주입용 시계 */
   now?: () => Date;
+  /**
+   * 오류 보고 콜백 (L4) — 프로바이더 조회(list) 또는 개별 인스턴스 체크(check)
+   * 실패 시 호출된다. 미지정 시 오류는 삼켜진다(fail-open) — 지속적 프로바이더
+   * 실패의 가시성이 사라지므로 운영 와이어링에서는 onError 보고를 권장한다.
+   */
+  onError?: (
+    err: unknown,
+    context: { phase: 'list' | 'check'; instanceId?: string },
+  ) => void;
 }
 
 export interface HealthCheckWorkerOptions {
@@ -185,8 +259,22 @@ export interface HealthCheckWorkerOptions {
   checkIntervalSec?: number;
   /** 결정적 상태 전환 시 채점 이벤트 초안 콜백 (원장 append는 호출자 책임) */
   onScore?: (drafts: ScoringEventDraft[]) => Promise<void> | void;
+  /**
+   * 매 체크 틱마다 onScore 방출 (FR-A2 틱 기반 누적 채점) — 결정적 상태
+   * (up/down)인 모든 틱에서 초안을 방출한다. 호출자(영속화 계층)는 엔진의
+   * 틱 정렬 멱등 키(`ad_def:{serviceId}:{tickTs}`)로 같은 틱 창 중복을
+   * 차단하므로 초안 키가 틱마다 달라도 원장 중복 지급은 없다.
+   * 기본 false — 결정적 전환당 1회 (기존 동작, 하위 호환).
+   */
+  scoreEveryTick?: boolean;
   /** 모든 상태 전이(플래키 포함) 알림 콜백 — 감사/퍼블리셔 연결 지점 */
   onStateChange?: (change: HealthStateChange) => Promise<void> | void;
+  /**
+   * 결정적 전환 시 규칙 트리거 콜백 (M4 T7, §3.5.5) — 'service_check_ok'(up)/
+   * 'service_check_fail'(down). 규칙 평가/영속화는 호출자 계층이 수행한다.
+   * 미지정 시 규칙 트리거 미발동 (하위 호환).
+   */
+  onRuleTrigger?: (info: HealthRuleTriggerInfo) => Promise<void> | void;
   /** 초안 점수 오버라이드 — 이벤트 설정(방어 점수율/페널티)에서 호출자가 계산해 주입 */
   points?: { up?: number; down?: number };
 }
@@ -255,14 +343,17 @@ export class HealthCheckWorker {
         eventId: this.eventId,
         status: ['running'],
       });
-    } catch {
-      return; // 프로바이더 조회 실패는 이번 틱만 건너뛴다
+    } catch (err) {
+      // 프로바이더 조회 실패는 이번 틱만 건너뛴다 (fail-open) — onError 보고 (L4)
+      this.deps.onError?.(err, { phase: 'list' });
+      return;
     }
     for (const inst of instances) {
       try {
         await this.checkInstance(inst);
-      } catch {
-        // 개별 인스턴스 실패가 전체 스윕을 중단시키지 않는다
+      } catch (err) {
+        // 개별 인스턴스 실패가 전체 스윕을 중단시키지 않는다 — onError 보고 (L4)
+        this.deps.onError?.(err, { phase: 'check', instanceId: inst.id });
       }
     }
   }
@@ -287,14 +378,30 @@ export class HealthCheckWorker {
       });
     }
 
-    // 결정적 전환에서만 채점 이벤트 (같은 상태 반복 → 중복 없음)
+    // 결정적 전환 감지 (같은 상태 반복 → 전이 아님)
     const last = this.lastDecisive.get(inst.id) ?? null;
-    if (evaluation.state === 'up' && last !== 'up') {
+    const decisiveUp = evaluation.state === 'up';
+    const decisiveDown = evaluation.state === 'down';
+    const transitionedUp = decisiveUp && last !== 'up';
+    const transitionedDown = decisiveDown && last !== 'down';
+
+    // 규칙 트리거 (M4 T7) — 결정적 **전이**에서만 방출 (기존 시맨틱 유지)
+    if (transitionedUp) {
       this.lastDecisive.set(inst.id, 'up');
-      await this.emitScore(inst, 'up', result);
-    } else if (evaluation.state === 'down' && last !== 'down') {
+      await this.emitRuleTrigger(inst, 'service_check_ok', 'up', result);
+    } else if (transitionedDown) {
       this.lastDecisive.set(inst.id, 'down');
-      await this.emitScore(inst, 'down', result);
+      await this.emitRuleTrigger(inst, 'service_check_fail', 'down', result);
+    }
+
+    // 채점 초안 방출 — scoreEveryTick이면 매 결정적 틱(FR-A2 누적),
+    // 기본은 결정적 전환만 (기존 동작).
+    if (this.opts.scoreEveryTick) {
+      if (decisiveUp) await this.emitScore(inst, 'up', result);
+      else if (decisiveDown) await this.emitScore(inst, 'down', result);
+    } else {
+      if (transitionedUp) await this.emitScore(inst, 'up', result);
+      else if (transitionedDown) await this.emitScore(inst, 'down', result);
     }
   }
 
@@ -329,6 +436,29 @@ export class HealthCheckWorker {
       },
     };
     await this.opts.onScore([draft]);
+  }
+
+  /** 결정적 전환 → 규칙 트리거 발동 (M4 T7 — 소비자는 onRuleTrigger로 주입) */
+  private async emitRuleTrigger(
+    inst: InstanceHandle,
+    name: 'service_check_ok' | 'service_check_fail',
+    state: 'up' | 'down',
+    result: HealthProbeResult,
+  ): Promise<void> {
+    if (!this.opts.onRuleTrigger) return;
+    await this.opts.onRuleTrigger({
+      name,
+      instanceId: inst.id,
+      instanceName: inst.spec.name,
+      state,
+      teamId: inst.spec.teamId || null,
+      health: {
+        ok: result.ok,
+        ...(result.status !== undefined ? { status: result.status } : {}),
+        ...(result.tcpConnected !== undefined ? { tcpConnected: result.tcpConnected } : {}),
+      },
+      at: this.deps.now(),
+    });
   }
 }
 

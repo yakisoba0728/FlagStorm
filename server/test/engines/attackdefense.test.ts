@@ -271,6 +271,17 @@ describe('computeAttackPointEvents', () => {
     expect(a[0]!.idempotencyKey).toBe('ad_atk:sub-1');
   });
 
+  it('input.attack 누락(런타임 우회) → 빈 배열, 크래시 없음 (L6)', () => {
+    // attack 필드가 없는 입력 — 가드 전에는 무조건 deref로 크래시
+    const input = {
+      eventId: 'e1',
+      teamId: 't-attacker',
+      weight: 2,
+      basePoints: 100,
+    } as Parameters<typeof computeAttackPointEvents>[0];
+    expect(computeAttackPointEvents(input)).toEqual([]);
+  });
+
   it('소수 배점 → floor (예: 99 × 1.0 = 99, 33 × 1.5 = 49)', () => {
     const d1 = computeAttackPointEvents({
       eventId: 'e', teamId: 't',

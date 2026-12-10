@@ -15,7 +15,10 @@ import { foldScoringEvents } from '../../src/ledger/store.js';
 import type { FoldableEvent } from '../../src/ledger/types.js';
 
 /** 테스트 측 독립 기대 매핑 (구현의 BUCKET_BY_TYPE과 별개로 재서술) */
-const EXPECTED_BUCKET: Record<ScoringEventType, 'jeopardy' | 'attack' | 'defense' | 'koth' | 'bonus' | 'penalty'> = {
+const EXPECTED_BUCKET: Record<
+  ScoringEventType,
+  'jeopardy' | 'attack' | 'defense' | 'koth' | 'bonus' | 'penalty' | 'range'
+> = {
   FLAG_SOLVED: 'jeopardy',
   FIRST_BLOOD: 'jeopardy',
   SECOND_BLOOD: 'jeopardy',
@@ -29,6 +32,10 @@ const EXPECTED_BUCKET: Record<ScoringEventType, 'jeopardy' | 'attack' | 'defense
   DECAY_APPLY: 'penalty',
   ADMIN_ADJUSTMENT: 'penalty',
   RULE_EFFECT: 'bonus', // RULE_EFFECT는 부호로 결정 — 아래에서 별도 처리
+  // M5 레인지 채점 (FR-C1..C4) — range 버킷
+  RANGE_OBJECTIVE_POINT: 'range',
+  RANGE_UPTIME_BONUS: 'range',
+  RANGE_QUOTA_PENALTY: 'range',
 };
 
 function expectedBucket(type: ScoringEventType, delta: number): keyof ReturnType<typeof foldScoringEvents> {
@@ -76,14 +83,23 @@ describe('P1: foldScoringEvents 속성', () => {
           breakdown.defense +
           breakdown.koth +
           breakdown.bonus +
-          breakdown.penalty;
+          breakdown.penalty +
+          (breakdown.range ?? 0);
         const sumDelta = events.reduce((acc, e) => acc + e.pointsDelta, 0);
 
         // 불변식 1: 총점 보존
         expect(total).toBe(sumDelta);
 
         // 불변식 2: 독립 매핑으로 재계한 버킷별 기대값과 일치
-        const expected = { jeopardy: 0, attack: 0, defense: 0, koth: 0, bonus: 0, penalty: 0 };
+        const expected = {
+          jeopardy: 0,
+          attack: 0,
+          defense: 0,
+          koth: 0,
+          bonus: 0,
+          penalty: 0,
+          range: 0,
+        };
         for (const e of events) {
           expected[expectedBucket(e.type, e.pointsDelta)] += e.pointsDelta;
         }

@@ -8,6 +8,20 @@
       "when": 1796900796624,
       "tag": "0000_workable_jackal",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796906592327,
+      "tag": "0001_m4_hybrid",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796908693371,
+      "tag": "0002_m5_cyber_range_training",
+      "breakpoints": true
     }
   ]
 }

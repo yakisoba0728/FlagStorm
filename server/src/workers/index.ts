@@ -11,7 +11,12 @@
  * - 헬스 상태 판정을 Stream E 엔진으로 교체하려면 HealthCheckWorker의
  *   evaluateHealth 주입 지점을 사용한다 (workers/healthcheck.ts 상단 주석).
  */
+import { eq } from 'drizzle-orm';
 import type { ScoringEventDraft } from '../ledger/types.js';
+import type { ScoringRule } from '@flagstorm/shared';
+import type { AppDeps } from '../app.js';
+import type { Db } from '../db/client.js';
+import { events as eventsTable, teams as teamsTable } from '../db/schema.js';
 import {
   InstanceManager,
   MemoryInstanceStore,
@@ -24,9 +29,15 @@ import {
   HealthCheckWorker,
   type EvaluateHealthFn,
   type HealthHistoryStore,
+  type HealthRuleTriggerInfo,
   type HealthStateChange,
 } from './healthcheck.js';
 import { TtlReclaimWorker } from './ttl-reclaim.js';
+import {
+  PhaseSchedulerWorker,
+  type PhaseSchedulerDeps,
+  type PhaseSchedulerTickResult,
+} from './phase-scheduler.js';
 
 export {
   HealthCheckWorker,
@@ -41,17 +52,37 @@ export type {
   HealthCheckWorkerOptions,
   HealthEvaluation,
   HealthHistoryStore,
+  HealthRuleTriggerInfo,
   HealthState,
   HealthStateChange,
   RedisLike,
 } from './healthcheck.js';
 export { TtlReclaimWorker } from './ttl-reclaim.js';
 export type { TtlReclaimStartOptions, TtlReclaimWorkerDeps } from './ttl-reclaim.js';
+export {
+  PhaseSchedulerWorker,
+  PHASE_SCHEDULER_ACTOR,
+  type PhaseSchedulerDeps,
+  type PhaseSchedulerTickResult,
+} from './phase-scheduler.js';
 
 export interface EventWorkerEntry {
   healthWorker: HealthCheckWorker;
   ttlWorker: TtlReclaimWorker;
   instanceManager: InstanceManager;
+  /** 하이브리드 페이즈 자동 전이 워커 (M4 T5 — phaseScheduler deps 제공 시에만 생성) */
+  phaseScheduler?: PhaseSchedulerWorker;
+}
+
+/** 페이즈 스케줄러 설정 — 전이 실행기는 주입 (통상 performPhaseTransition 바인딩) */
+export interface PhaseSchedulerConfig {
+  db: Db;
+  /** 전이 실행기 — performPhaseTransition(api/phases.ts)을 AppDeps와 바인딩해 주입 */
+  performTransition: PhaseSchedulerDeps['performTransition'];
+  /** 스윕 주기(초), 기본 60 */
+  sweepIntervalSec?: number;
+  onError?: PhaseSchedulerDeps['onError'];
+  onTick?: PhaseSchedulerDeps['onTick'];
 }
 
 export interface CreateWorkersDeps {
@@ -64,6 +95,8 @@ export interface CreateWorkersDeps {
   historyStore?: HealthHistoryStore;
   /** 테스트 주입용 시계 */
   now?: () => Date;
+  /** 하이브리드 페이즈 스케줄러 (M4 T5 — 미지정 시 페이즈 워커 미생성, 하위 호환) */
+  phaseScheduler?: PhaseSchedulerConfig;
 }
 
 export interface StartEventOptions {
@@ -78,8 +111,19 @@ export interface StartEventOptions {
   onHealthStateChange?: (change: HealthStateChange) => Promise<void> | void;
   /** TTL 회수 전이 콜백 (감사/퍼블리시 연결 지점) */
   onTtlStateChange?: (transition: TtlTransition) => Promise<void> | void;
+  /**
+   * 결정적 헬스 전환 시 규칙 트리거 발동 (M4 T7) — 'service_check_ok'/'service_check_fail'.
+   * 미지정 시 규칙 트리거 미발동. 통상 createHealthRuleTriggerHandler가 반환한
+   * 핸들러를 (eventId, info) 시그니처로 연결한다.
+   */
+  onRuleTrigger?: (
+    eventId: string,
+    info: HealthRuleTriggerInfo,
+  ) => Promise<void> | void;
   /** 초안 점수 오버라이드 (이벤트 설정에서 계산해 주입) */
   points?: { up?: number; down?: number };
+  /** 페이즈 스케줄러 스윕 주기(초) override (phaseScheduler deps가 있을 때만 사용) */
+  phaseSweepIntervalSec?: number;
 }
 
 export interface WorkerRegistry {
@@ -117,6 +161,10 @@ export function createWorkers(deps: CreateWorkersDeps): WorkerRegistry {
       ...(opts.checkIntervalSec !== undefined ? { checkIntervalSec: opts.checkIntervalSec } : {}),
       ...(opts.onScore ? { onScore: opts.onScore } : {}),
       ...(opts.onHealthStateChange ? { onStateChange: opts.onHealthStateChange } : {}),
+      // 워커의 onRuleTrigger(info) → StartEventOptions의 (eventId, info)로 eventId 바인딩
+      ...(opts.onRuleTrigger
+        ? { onRuleTrigger: (info: HealthRuleTriggerInfo) => opts.onRuleTrigger!(eventId, info) }
+        : {}),
       ...(opts.points ? { points: opts.points } : {}),
     });
     ttlWorker.start(deps.provider, instanceManager, {
@@ -124,7 +172,23 @@ export function createWorkers(deps: CreateWorkersDeps): WorkerRegistry {
       ...(opts.instanceTtl ? { ttl: opts.instanceTtl } : {}),
     });
 
-    const entry: EventWorkerEntry = { healthWorker, ttlWorker, instanceManager };
+    // 하이브리드 페이즈 스케줄러 (M4 T5) — deps 제공 시에만 생성 (하위 호환)
+    let phaseScheduler: PhaseSchedulerWorker | undefined;
+    if (deps.phaseScheduler) {
+      phaseScheduler = new PhaseSchedulerWorker({
+        db: deps.phaseScheduler.db,
+        performTransition: deps.phaseScheduler.performTransition,
+        now,
+        ...(deps.phaseScheduler.onError ? { onError: deps.phaseScheduler.onError } : {}),
+        ...(deps.phaseScheduler.onTick ? { onTick: deps.phaseScheduler.onTick } : {}),
+      });
+      phaseScheduler.start(eventId, {
+        sweepIntervalSec:
+          opts.phaseSweepIntervalSec ?? deps.phaseScheduler.sweepIntervalSec,
+      });
+    }
+
+    const entry: EventWorkerEntry = { healthWorker, ttlWorker, instanceManager, ...(phaseScheduler ? { phaseScheduler } : {}) };
     registry.set(eventId, entry);
     return entry;
   }
@@ -134,6 +198,7 @@ export function createWorkers(deps: CreateWorkersDeps): WorkerRegistry {
     if (!entry) return;
     entry.healthWorker.stop();
     entry.ttlWorker.stop();
+    entry.phaseScheduler?.stop();
     registry.delete(eventId);
   }
 
@@ -145,5 +210,77 @@ export function createWorkers(deps: CreateWorkersDeps): WorkerRegistry {
       for (const id of [...registry.keys()]) stopEvent(id);
     },
     eventIds: () => [...registry.keys()],
+  };
+}
+
+/**
+ * 헬스체크 규칙 트리거 핸들러 (M4 T7, §3.5.5) — 결정적 헬스 전환을 규칙 엔진에
+ * 배선한다: 'service_check_ok'(up) / 'service_check_fail'(down) 트리거로 이벤트의
+ * scoringRules를 평가하고, RULE_EFFECT 초안을 원장에 append + 리더보드 반영/발행한다.
+ *
+ * 사용법 (index.ts 와이어링):
+ *   const onHealthRule = createHealthRuleTriggerHandler(deps);
+ *   workers.startEvent(ev.id, { onRuleTrigger: onHealthRule, ... });
+ *   // 시그니처: (eventId, info: HealthRuleTriggerInfo) => Promise<void>
+ *
+ * 멱등성 (ADR-004): 규칙 초안의 멱등 키는 evaluateRules가 생성하며, subject의
+ * uniqueRef를 `hc:{instanceId}:{state}:{at}`로 고정한다 — 같은 전환 재발화는
+ * 원장 UNIQUE 키로 dedup된다. 규칙 없는 이벤트는 평가를 건너뛴다 (성능).
+ */
+export function createHealthRuleTriggerHandler(
+  deps: Pick<
+    AppDeps,
+    'db' | 'rulesEvaluator' | 'ledger' | 'leaderboard' | 'publisher'
+  >,
+): (eventId: string, info: HealthRuleTriggerInfo) => Promise<void> {
+  return async (eventId: string, info: HealthRuleTriggerInfo): Promise<void> => {
+    const event = await deps.db.query.events.findFirst({
+      where: eq(eventsTable.id, eventId),
+    });
+    if (!event) return;
+    const rules = (event.scoringRules ?? []) as ScoringRule[];
+    if (rules.length === 0) return;
+
+    // 팀 슬러그 해석 (규칙 조건 field:'team'은 슬러그 비교 — evalTeam)
+    let teamSlug: string | null = null;
+    if (info.teamId) {
+      const team = await deps.db.query.teams.findFirst({
+        where: eq(teamsTable.id, info.teamId),
+      });
+      teamSlug = team?.slug ?? null;
+    }
+
+    const result = await deps.rulesEvaluator(rules, {
+      trigger: info.name,
+      subject: {
+        eventId: event.id,
+        teamId: info.teamId,
+        teamSlug,
+        instanceId: info.instanceId,
+        instanceName: info.instanceName,
+        state: info.state,
+        health: info.health,
+        // 결정적 멱등 키 성분 (재시도 안전): 인스턴스 × 상태 × 전이 시각
+        uniqueRef: `hc:${info.instanceId}:${info.state}:${info.at.toISOString()}`,
+      },
+      context: {
+        eventId: event.id,
+        startsAt: event.startsAt ? event.startsAt.toISOString() : null,
+        now: info.at.toISOString(),
+      },
+    });
+
+    if (result.events.length === 0) return;
+    const persisted = await deps.ledger.append(result.events);
+    for (const se of persisted) {
+      await deps.leaderboard.applyScoringEvent(event.id, {
+        teamId: se.teamId,
+        type: se.type,
+        pointsDelta: se.pointsDelta,
+        id: se.id,
+      });
+    }
+    const lb = await deps.leaderboard.getLeaderboard(event.slug);
+    await deps.publisher.publishLeaderboard(event.slug, lb.entries);
   };
 }

@@ -15,6 +15,7 @@ export const EMPTY_BREAKDOWN: ScoreBreakdown = {
   koth: 0,
   bonus: 0,
   penalty: 0,
+  range: 0,
 };
 
 /**
@@ -27,6 +28,7 @@ export const EMPTY_BREAKDOWN: ScoreBreakdown = {
  * - PHASE_BONUS → bonus
  * - RULE_EFFECT → pointsDelta >= 0 이면 bonus, 음수면 penalty
  * - DECAY_APPLY / ADMIN_ADJUSTMENT → penalty
+ * - RANGE_OBJECTIVE_POINT / RANGE_UPTIME_BONUS / RANGE_QUOTA_PENALTY → range
  * - 미등록 타입 → bonus (중립 기본값; total = Σ버킷 불변식 유지)
  */
 export function scoringTypeToBucket(type: string, pointsDelta?: number): Bucket {
@@ -51,6 +53,10 @@ export function scoringTypeToBucket(type: string, pointsDelta?: number): Bucket 
     case 'DECAY_APPLY':
     case 'ADMIN_ADJUSTMENT':
       return 'penalty';
+    case 'RANGE_OBJECTIVE_POINT':
+    case 'RANGE_UPTIME_BONUS':
+    case 'RANGE_QUOTA_PENALTY':
+      return 'range';
     default:
       return 'bonus';
   }

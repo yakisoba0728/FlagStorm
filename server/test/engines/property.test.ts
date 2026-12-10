@@ -8,7 +8,8 @@ import fc from 'fast-check';
 import type { RuleEffect, ScoringRule } from '@flagstorm/shared';
 import { normalizeFlag, validateFlag } from '../../src/engines/jeopardy.js';
 import { evaluateRules } from '../../src/engines/rules.js';
-import type { RuleTriggerContext } from '../../src/engines/types.js';
+import type { RuleTriggerContext, RuleUsageState } from '../../src/engines/types.js';
+import { foldPhaseScores } from '../../src/api/phases.js';
 
 const normArb = fc.record({
   trim: fc.boolean(),
@@ -66,6 +67,21 @@ const effectArb: fc.Arbitrary<RuleEffect> = fc.oneof(
     channel: fc.constantFrom('feed' as const, 'announcement' as const),
     message: fc.string({ minLength: 0, maxLength: 40 }),
   }),
+  // M4 §3.5.2: emit_trigger 재진입 효과 (깊이/사이클 가드 포함)
+  fc.record({
+    type: fc.constant('emit_trigger' as const),
+    trigger: fc.constantFrom(
+      'manual' as const,
+      'phase_started' as const,
+      'time_elapsed' as const,
+      'service_check_ok' as const,
+      'flag_submitted' as const,
+    ),
+    subjectOverrides: fc.option(
+      fc.record({ points: fc.integer({ min: 0, max: 1000 }) }),
+      { nil: undefined },
+    ),
+  }),
 );
 
 const ruleArb: fc.Arbitrary<ScoringRule> = fc.record({
@@ -100,6 +116,15 @@ const ruleArb: fc.Arbitrary<ScoringRule> = fc.record({
   ),
   effects: fc.array(effectArb, { minLength: 1, maxLength: 3 }),
   version: fc.integer({ min: 1, max: 100 }),
+  // M4 §3.5.1/§3.5.3: 우선순위와 한계 (선택 필드)
+  priority: fc.option(fc.integer({ min: 0, max: 10 }), { nil: undefined }),
+  limits: fc.option(
+    fc.record({
+      maxActivationsPerTrigger: fc.option(fc.integer({ min: 1, max: 50 }), { nil: undefined }),
+      maxPointsPerHour: fc.option(fc.integer({ min: 0, max: 5000 }), { nil: undefined }),
+    }),
+    { nil: undefined },
+  ),
 });
 
 const contextArb: fc.Arbitrary<RuleTriggerContext> = fc.record({
@@ -147,6 +172,70 @@ describe('P3: evaluateRules 멱등 키 결정성', () => {
           expect(event.idempotencyKey).toMatch(/^rule:[^:]+:.+:.+$/);
           expect(Number.isInteger(event.pointsDelta)).toBe(true);
         }
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it('M4: 다중 효과 규칙의 멱등 키가 효과 인덱스로 고유 (§3.5.4)', () => {
+    fc.assert(
+      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+        const { events } = evaluateRules(rules, trigger);
+        // 같은 규칙 내 채점 이벤트 키는 서로 달라야 한다 (결함 수정 불변식)
+        const byRule = new Map<string, string[]>();
+        for (const event of events) {
+          const ruleId = String(event.subject.ruleId);
+          byRule.set(ruleId, [...(byRule.get(ruleId) ?? []), event.idempotencyKey]);
+        }
+        for (const keys of byRule.values()) {
+          expect(new Set(keys).size).toBe(keys.length);
+        }
+      }),
+      { numRuns: 200 },
+    );
+  });
+});
+
+// ── P3b: M4 한계 주입 결정성/순수성 ────────────────────
+
+const usageArb: fc.Arbitrary<RuleUsageState> = fc.record({
+  activations: fc.dictionary(
+    fc.stringOf(fc.constantFrom('r', '1', ':', 'a', 'b'), { minLength: 1, maxLength: 12 }),
+    fc.integer({ min: 0, max: 100 }),
+  ),
+  pointsLastHour: fc.dictionary(
+    fc.stringOf(fc.constantFrom('r', '1', ':', 'a', 'b'), { minLength: 1, maxLength: 12 }),
+    fc.integer({ min: 0, max: 10000 }),
+  ),
+});
+
+describe('P3b: evaluateRules + RuleUsageState 결정성/순수성', () => {
+  it('같은 입력 + 같은 usage → 동일 출력, usage 불변 (한계 검사 순수성)', () => {
+    fc.assert(
+      fc.property(
+        fc.array(ruleArb, { maxLength: 4 }),
+        contextArb,
+        usageArb,
+        (rules, trigger, usage) => {
+          const snapshot = structuredClone(usage);
+          const first = evaluateRules(rules, trigger, { usage });
+          const second = evaluateRules(rules, trigger, { usage });
+          expect(second).toEqual(first);
+          // 순수성: 평가가 주입 상태를 변경하지 않는다
+          expect(usage).toEqual(snapshot);
+        },
+      ),
+      { numRuns: 150 },
+    );
+  });
+
+  it('재진입(emit_trigger) 포함 평가도 깊이 상한 내 종료 — throw 없음', () => {
+    fc.assert(
+      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+        // throw하면 fast-check가 실패로 보고 — 여기 도달하면 "미예외" 입증
+        const result = evaluateRules(rules, trigger);
+        expect(Array.isArray(result.events)).toBe(true);
+        expect(Array.isArray(result.suppressed)).toBe(true);
       }),
       { numRuns: 200 },
     );
@@ -220,6 +309,95 @@ describe('P5: validateFlag regex 분사 — 절대 throw하지 않고 시간 제
         expect(elapsed).toBeLessThan(500);
       }),
       { numRuns: 150 },
+    );
+  });
+});
+
+// ── M4 T9 확장: 결정성/불변식 속성 (규칙 DSL + 하이브리드 스냅샷) ───
+
+/**
+ * P6: 규칙 평가 입력 순서 무관성 (ADR-004 결정성 — M4 §3.5.1).
+ * evaluateRules는 priority 내림차순 + rule id 오름차순으로 정렬하므로
+ * 입력 배열 순서가 결과(이벤트/키/억제)에 영향 없다 — 같은 규칙 집합의
+ * 임의 순서는 리플레이 동등성을 보장해야 한다.
+ */
+describe('P6: evaluateRules 입력 순서 무관성 (결정적 정렬)', () => {
+  it('rules 배열을 뒤집어도/회전시켜도 동일한 평가 결과', () => {
+    fc.assert(
+      fc.property(fc.array(ruleArb, { maxLength: 5 }), contextArb, (rules, trigger) => {
+        const base = evaluateRules(rules, trigger);
+        const reversed = evaluateRules([...rules].reverse(), trigger);
+        const rotated =
+          rules.length > 1
+            ? evaluateRules([...rules.slice(1), rules[0]!], trigger)
+            : base;
+        expect(reversed).toEqual(base);
+        expect(rotated).toEqual(base);
+      }),
+      { numRuns: 150 },
+    );
+  });
+});
+
+/**
+ * P7: 페이즈 스냅샷 폴드 순수성 (FR-H6 불변성 — M4 §3.4).
+ * 페이즈 점수는 시간 창 내 원장 이벤트의 순수 함수다:
+ * - 창 내 이벤트 순서는 폴드 결과에 영향 없다 (리플레이 동일성, ADR-004).
+ * - 팀 없는 행은 총점에서 제외된다 (리더보드 시맨틱 일관성).
+ * 실제 구현 foldPhaseScores(api/phases.ts)로 검증한다.
+ */
+describe('P7: 페이즈 폴드 순수성 — 순서/팀-null 불변 (FR-H6)', () => {
+  const windowStart = new Date('2026-12-10T09:00:00Z');
+  const windowEnd = new Date('2026-12-10T12:00:00Z');
+
+  const rowArb = fc.record({
+    teamId: fc.constantFrom('team-a', 'team-b', 'team-c'),
+    type: fc.constantFrom(
+      'FLAG_SOLVED' as const,
+      'FIRST_BLOOD' as const,
+      'PHASE_BONUS' as const,
+      'RULE_EFFECT' as const,
+      'DECAY_APPLY' as const,
+    ),
+    pointsDelta: fc.integer({ min: -500, max: 500 }),
+    createdAt: fc.date({ min: windowStart, max: windowEnd }),
+  });
+
+  it('같은 창 내 이벤트 집합은 순서와 무관하게 같은 폴드 (리플레이 동일성)', () => {
+    fc.assert(
+      fc.property(fc.array(rowArb, { minLength: 1, maxLength: 8 }), (rows) => {
+        const fold = foldPhaseScores(rows);
+        const foldReversed = foldPhaseScores([...rows].reverse());
+        expect(foldReversed).toEqual(fold);
+      }),
+      { numRuns: 150 },
+    );
+  });
+
+  it('팀 없는 이벤트는 총점에서 제외된다 (리더보드 시맨틱 일관성)', () => {
+    fc.assert(
+      fc.property(fc.array(rowArb, { minLength: 1, maxLength: 6 }), (rows) => {
+        const withNulls = [
+          ...rows,
+          {
+            teamId: null as unknown as string,
+            type: 'FLAG_SOLVED' as const,
+            pointsDelta: 9999,
+            createdAt: windowStart,
+          },
+        ];
+        const fold = foldPhaseScores(withNulls);
+        const plain = foldPhaseScores(rows);
+        // 팀 null 행은 집계에서 제외 — 팀 집합과 각 팀 총점은 불변
+        expect(fold.map((f) => f.teamId).sort()).toEqual(
+          plain.map((f) => f.teamId).sort(),
+        );
+        for (const f of fold) {
+          const original = plain.find((p) => p.teamId === f.teamId);
+          expect(f.total).toBe(original?.total ?? 0);
+        }
+      }),
+      { numRuns: 100 },
     );
   });
 });

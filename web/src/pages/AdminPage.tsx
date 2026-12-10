@@ -5,6 +5,8 @@ import { EVENT_STATUS_TRANSITIONS, type Challenge, type EventStatus } from '@fla
 import { api, ApiError } from '../api/client';
 import { useI18n } from '../i18n';
 import { ChallengeForm } from '../components/ChallengeForm';
+import { PhaseEditor } from '../components/PhaseEditor';
+import { RulesEditor } from '../components/RulesEditor';
 
 const PRIORITIES = ['info', 'important', 'urgent'] as const;
 
@@ -285,6 +287,22 @@ export default function AdminPage() {
             onCancel={() => setEditing(null)}
           />
         )}
+      </section>
+
+      {/* M4 (T8): 하이브리드 페이즈 에디터 — 페이즈 목록/모드 바인딩/집계 미리보기 */}
+      <section aria-labelledby="admin-phases-heading" style={{ marginTop: '1rem' }}>
+        <h2 id="admin-phases-heading" className="section-heading">
+          {t('phase.heading')}
+        </h2>
+        <PhaseEditor slug={event.slug} />
+      </section>
+
+      {/* M4 (T8): 커스텀 채점 규칙 에디터 + 시뮬레이터 (FR-CU4) */}
+      <section aria-labelledby="admin-rules-heading" style={{ marginTop: '1rem' }}>
+        <h2 id="admin-rules-heading" className="section-heading">
+          {t('rule.heading')}
+        </h2>
+        <RulesEditor slug={event.slug} />
       </section>
     </div>
   );

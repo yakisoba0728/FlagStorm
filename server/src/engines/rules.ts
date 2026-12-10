@@ -12,12 +12,29 @@ import type {
   RuleCondition,
   RuleEffect,
   ScoringRule,
+  SuppressedRule,
 } from '@flagstorm/shared';
 import type { ScoringEventDraft } from '../ledger/types.js';
 import type {
   RuleEvaluationResult,
   RuleTriggerContext,
+  RuleUsageState,
 } from './types.js';
+
+/** emit_trigger 재진입 깊이 기본 상한 (FR-CU5, M4 §3.5.2) */
+export const DEFAULT_RULE_DEPTH_LIMIT = 3;
+
+/**
+ * evaluateRules 선택 옵션 (M4 확장 — 기존 2-인자 호출과 하위 호환).
+ * 한계 검사는 주입된 RuleUsageState로만 수행된다 (순수 함수 유지,
+ * 진실 원천은 원장, Redis는 캐시 — M4 §3.5.3).
+ */
+export interface EvaluateRulesOptions {
+  /** 한계 검사 상태 — 미제공 시 한계 검사 생략 */
+  usage?: RuleUsageState;
+  /** emit_trigger 재진입 깊이 상한 (기본 DEFAULT_RULE_DEPTH_LIMIT = 3) */
+  maxDepth?: number;
+}
 
 /** 조건 평가에서 쓰는 subject 필드의 안전 추출 헬퍼 */
 function asString(value: unknown): string | undefined {
@@ -152,11 +169,12 @@ function ruleMatches(
 /**
  * 규칙 효과 → 채점 이벤트 초안.
  *
- * 멱등 키: `rule:{ruleId}:{subject.eventId}:{subject.uniqueRef}` —
- * 규칙 id와 트리거 인스턴스 식별자에서 결정적으로 파생된다. 같은 트리거를
- * 두 번 평가해도 같은 키 (원장 dedup). 주의: 한 규칙에 채점 효과가 2개 이상이면
- * 동일 키가 공유되어 원장에 첫 효과만 기록된다 (DO NOTHING) — 복수 효과 규칙은
- * effect별로 다른 uniqueRef를 쓰는 호출자 규약 또는 규칙 분리를 권장.
+ * 멱등 키: `rule:{ruleId}:{subject.eventId}:{subject.uniqueRef}:{effectIndex}`
+ * — 규칙 id, 트리거 인스턴스 식별자, 효과 인덱스에서 결정적으로 파생된다.
+ * 같은 트리거를 두 번 평가해도 같은 키 (원장 dedup). 효과 인덱스는 정렬 전
+ * 원본 effects[] 순서 기준(결정적)이므로 채점 효과가 2개 이상인 규칙도
+ * 효과별로 고유한 키를 가진다 (M4 §3.5.4 결함 수정 — 이전 형식은 복수 효과
+ * 시 키가 공유되어 원장에 첫 효과만 기록됐다).
  *
  * 효과별 시맨틱스:
  * - add_points: delta = effect.points (음수 허용 → penalty 버킷).
@@ -168,19 +186,24 @@ function ruleMatches(
  * - decay_apply: 채점 이벤트 없음 — 감쇠는 네이티브 엔진이 풀이 시점에
  *   적용(computeDecayedPoints)하며, 규칙의 decay_apply는 선언적 설정이다.
  * - notify: 채점 이벤트 없음, notifications로만 전달.
+ * - emit_trigger: 채점 이벤트 없음 — 평가기 재진입(재귀)만 수행하며,
+ *   재진입 평가에서 나온 효과만 원장에 기록된다 (M4 §3.5.2).
  *
  * draft의 eventId/teamId는 subject.eventId(문자열)/subject.teamId(문자열|null)
  * 에서 온다 — 호출자(트리거 발생 계층)가 채워야 하는 계약 필드.
+ *
+ * @param effectIndex 원본 effects[] 배열에서의 인덱스 (멱등 키 접미사 — 결정적)
  */
 function effectToDraft(
   rule: ScoringRule,
   effect: RuleEffect,
   subject: Record<string, unknown>,
   triggerName: RuleTriggerContext['trigger'],
+  effectIndex: number,
 ): ScoringEventDraft | null {
   const eventId = asString(subject.eventId) ?? '';
   const teamId = asString(subject.teamId) ?? null;
-  const idempotencyKey = `rule:${rule.id}:${eventId}:${asString(subject.uniqueRef) ?? ''}`;
+  const idempotencyKey = `rule:${rule.id}:${eventId}:${asString(subject.uniqueRef) ?? ''}:${effectIndex}`;
 
   const baseSubject: Record<string, unknown> = {
     ruleId: rule.id,
@@ -235,6 +258,185 @@ function effectToDraft(
     case 'notify':
       // 채점 이벤트 없음 — 알림만 (호출자가 notifications로 전달)
       return null;
+    case 'emit_trigger':
+      // 채점 이벤트 없음 — 평가기 재진입은 호출자(evaluateRules)가 수행
+      return null;
+  }
+}
+
+/** 재진입 평가 체인 상태 (M4 §3.5.2) — emit_trigger 재진입마다 전달된다 */
+interface ChainState {
+  /**
+   * 경로 스코프 방문 쌍 집합 — key: `${ruleId}\u0000${trigger}`.
+   * 같은 쌍이 체인에 이미 있으면 재발동 skip (무한 루프 방지).
+   * 경로 스코프이므로 다른 트리거로 같은 규칙 재발동은 허용된다.
+   * 불변 Set을 자식 체인에 확장 전달 — 형제 재진입은 서로의 방문을 보이지 않는다.
+   */
+  visited: ReadonlySet<string>;
+  /** 재진입 깊이 (최초 호출 = 0, 재진입마다 +1) */
+  depth: number;
+}
+
+/** 한계 검사 등 체인 전체가 공유하는 평가 컨텍스트 (가변 수집기) */
+interface EvalContext {
+  events: ScoringEventDraft[];
+  notifications: RuleEvaluationResult['notifications'];
+  suppressed: SuppressedRule[];
+  usage: RuleUsageState | undefined;
+  maxDepth: number;
+}
+
+/**
+ * 규칙 한계 검사 (FR-CU6, M4 §3.5.3).
+ *
+ * - maxActivationsPerTrigger: `{ruleId}:{trigger}:{teamId}` 키의 기존 발동
+ *   횟수가 상한 이상이면 이번 발동을 생략한다.
+ * - maxPointsPerHour: 직전 1시간 누적 양수 점수 + 이번 발동의 계획 양수
+ *   점수가 상한을 초과하면 이번 발동을 생략한다.
+ *
+ * @returns 생략해야 하면 suppressed 기록 + false, 통과하면 true
+ */
+function checkLimits(
+  rule: ScoringRule,
+  trigger: RuleTriggerContext,
+  plannedPositivePoints: number,
+  teamId: string,
+  ctx: EvalContext,
+): boolean {
+  const usage = ctx.usage;
+  if (!usage || !rule.limits) return true;
+
+  const { maxActivationsPerTrigger, maxPointsPerHour } = rule.limits;
+
+  if (maxActivationsPerTrigger !== undefined) {
+    const key = `${rule.id}:${trigger.trigger}:${teamId}`;
+    const count = usage.activations[key] ?? 0;
+    if (count >= maxActivationsPerTrigger) {
+      ctx.suppressed.push({
+        ruleId: rule.id,
+        reason: 'max_activations',
+        detail: `${count} >= ${maxActivationsPerTrigger} (${key})`,
+      });
+      return false;
+    }
+  }
+
+  if (maxPointsPerHour !== undefined) {
+    const current = usage.pointsLastHour[rule.id] ?? 0;
+    if (current + plannedPositivePoints > maxPointsPerHour) {
+      ctx.suppressed.push({
+        ruleId: rule.id,
+        reason: 'max_points_per_hour',
+        detail: `${current} + ${plannedPositivePoints} > ${maxPointsPerHour}`,
+      });
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * 체인 1단의 규칙 평가 (재귀 — emit_trigger 재진입).
+ *
+ * 평가 순서 (FR-CU5, M4 §3.5.1): priority 내림차순(높은 것 우선), 동률이면
+ * rule id 오름차순 — 결정적 tie-break. 효과의 원장 기록 순서가 이 순서를
+ * 따르므로 리플레이 결정성이 보존된다 (ADR-004 멱등성/리플레이).
+ * 문자열 비교는 코드포인트 기준(`localeCompare` 미사용 — 로케일 무관 결정성).
+ */
+function evalChain(
+  rules: ScoringRule[],
+  trigger: RuleTriggerContext,
+  chain: ChainState,
+  ctx: EvalContext,
+): void {
+  const sorted = [...rules].sort(
+    (a, b) =>
+      (b.priority ?? 0) - (a.priority ?? 0) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+
+  for (const rule of sorted) {
+    if (!ruleMatches(rule, trigger.trigger)) continue;
+
+    // 사이클 감지: 같은 (ruleId, trigger) 쌍이 경로에 이미 있으면 skip (M4 §3.5.2)
+    const pairKey = `${rule.id} ${trigger.trigger}`;
+    if (chain.visited.has(pairKey)) {
+      ctx.suppressed.push({ ruleId: rule.id, reason: 'cycle' });
+      continue;
+    }
+
+    // AND 시맨틱: 모든 조건이 통과해야 규칙 발동
+    const allConditionsPass = rule.conditions.every((condition) =>
+      evalCondition(condition, trigger.subject, trigger.context),
+    );
+    if (!allConditionsPass) continue;
+
+    // 한계 검사 (FR-CU6) — 계획 양수 점수는 채점 효과의 delta 합에서 파생
+    // (multiply는 effectToDraft와 동일한 시맨틱스: floor(base × (factor − 1)))
+    const teamId = asString(trigger.subject.teamId) ?? '';
+    const plannedPositivePoints = rule.effects.reduce((sum, effect) => {
+      switch (effect.type) {
+        case 'add_points':
+          return sum + Math.max(0, effect.points);
+        case 'set_bonus':
+          return sum + Math.max(0, effect.points);
+        case 'multiply': {
+          const base =
+            effect.applyTo === 'team_total'
+              ? asNumber(trigger.subject.teamTotal) ?? 0
+              : asNumber(trigger.subject.points) ?? 0;
+          return sum + Math.max(0, Math.floor(base * (effect.factor - 1)));
+        }
+        default:
+          // decay_apply / notify / emit_trigger — 점수 기여 없음
+          return sum;
+      }
+    }, 0);
+    if (!checkLimits(rule, trigger, plannedPositivePoints, teamId, ctx)) continue;
+
+    // 발동 확정 — 자식 체인에는 이 쌍을 방문 기록으로 확장 전달
+    const childVisited = new Set(chain.visited);
+    childVisited.add(pairKey);
+
+    rule.effects.forEach((effect, effectIndex) => {
+      if (effect.type === 'notify') {
+        ctx.notifications.push({ channel: effect.channel, message: effect.message });
+        return;
+      }
+      if (effect.type === 'emit_trigger') {
+        const nextDepth = chain.depth + 1;
+        if (nextDepth > ctx.maxDepth) {
+          // 깊이 상한 초과 — 재진입 중단 + 억제 기록 (FR-CU5)
+          ctx.suppressed.push({
+            ruleId: rule.id,
+            reason: 'depth_limit',
+            detail: `re-entry depth ${nextDepth} > limit ${ctx.maxDepth}`,
+          });
+          return;
+        }
+        // 재진입: 원래 subject 위에 overrides 병합, 컨텍스트는 보존
+        evalChain(
+          rules,
+          {
+            trigger: effect.trigger,
+            subject: { ...trigger.subject, ...(effect.subjectOverrides ?? {}) },
+            context: trigger.context,
+          },
+          { visited: childVisited, depth: nextDepth },
+          ctx,
+        );
+        return;
+      }
+      const draft = effectToDraft(
+        rule,
+        effect,
+        trigger.subject,
+        trigger.trigger,
+        effectIndex,
+      );
+      if (draft) ctx.events.push(draft);
+    });
   }
 }
 
@@ -245,33 +447,36 @@ function effectToDraft(
  * 조건은 ANDCombination — 모든 조건 통과 시 효과 적용 (빈 배열 = 조건 없음,
  * 즉 항상 통과). 효과별 채점 이벤트 초안과 알림을 반환한다.
  *
+ * M4 확장 (기존 시맨틱스 불변 — additive):
+ * - 평가 순서: priority 내림차순, 동률이면 rule id 오름차순 (§3.5.1)
+ * - emit_trigger 효과: 평가기 재진입 (깊이 상한 기본 3 + 경로 스코프
+ *   사이클 감지) (§3.5.2)
+ * - limits: 주입된 RuleUsageState로 한계 검사, 초과 시 suppressed 기록 (§3.5.3)
+ * - 멱등 키에 효과 인덱스 포함 — 복수 효과 규칙의 키 충돌 수정 (§3.5.4)
+ *
  * 결정성: 같은 입력 → 동일한 이벤트/멱등 키 (P3 속성 테스트로 검증).
+ * 순수성: 입력(rules/trigger/options)을 변경하지 않는다 — 한계 상태는
+ * 호출자가 원장 집계로 구성해 주입하고, 발동 후 카운터 갱신은 호출자 책임.
  */
 export function evaluateRules(
   rules: ScoringRule[],
   trigger: RuleTriggerContext,
+  options: EvaluateRulesOptions = {},
 ): RuleEvaluationResult {
-  const events: ScoringEventDraft[] = [];
-  const notifications: RuleEvaluationResult['notifications'] = [];
+  const ctx: EvalContext = {
+    events: [],
+    notifications: [],
+    suppressed: [],
+    usage: options.usage,
+    maxDepth: options.maxDepth ?? DEFAULT_RULE_DEPTH_LIMIT,
+  };
 
-  for (const rule of rules) {
-    if (!ruleMatches(rule, trigger.trigger)) continue;
+  evalChain(
+    rules,
+    trigger,
+    { visited: new Set<string>(), depth: 0 },
+    ctx,
+  );
 
-    // AND 시맨틱: 모든 조건이 통과해야 규칙 발동
-    const allConditionsPass = rule.conditions.every((condition) =>
-      evalCondition(condition, trigger.subject, trigger.context),
-    );
-    if (!allConditionsPass) continue;
-
-    for (const effect of rule.effects) {
-      if (effect.type === 'notify') {
-        notifications.push({ channel: effect.channel, message: effect.message });
-        continue;
-      }
-      const draft = effectToDraft(rule, effect, trigger.subject, trigger.trigger);
-      if (draft) events.push(draft);
-    }
-  }
-
-  return { events, notifications };
+  return { events: ctx.events, notifications: ctx.notifications, suppressed: ctx.suppressed };
 }

@@ -64,3 +64,27 @@
 - **거부한 대안**: 가변 점수 컬럼(드리프트, 감사 불가), 순수 선언적 규칙
   (감쇠/공격 로직 표현력 부족), 순수 하드코딩(이벤트마다 코드 변경).
 - **되돌리기 어려움**: 높음 (채점 코어 — 가장 신중한 설계 대상).
+
+## 백로그 & 범위 결정 (M2-M5, 2026-12-10)
+
+### 창립자 결정 (M2/M3 리뷰 오픈 퀘스천)
+- **Q1 — 공격 검증 범위 (FR-A3/A12)**: M2 범위 = 자동 채점 + static/regex 증거 검증(`attackEvidenceRegex`) + 증거 영속. 수동 승인 큐(FR-A12 분쟁) → **M4+ 백로그** (미구현).
+- **Q2 — 방어 채점 모델 (FR-A14)**: FR-A2 초당 요율 모델이 구현됨. FR-A14 SLA 기반 방어 점수 → **백로그 (유보)**.
+- **Q3 — KoTH 소유권 (maxOwners)**: 선점 단일 소유자가 의도된 M3 동작. `maxOwners > 1` 멀티소유자 → **M4+ 백로그**.
+
+### 백로그 (유보 기능)
+- FR-J13: solve 기반 decay (Jeopardy)
+- FR-J14: NFC 정규화 / 멀티플래그 (Jeopardy)
+- FR-A12: 공격 승인/분쟁 큐 (Q1 참조)
+- FR-A14: SLA 기반 방어 점수 (Q2 참조)
+- FR-K11: KoTH 품질 티어
+- KoTH 멀티소유자 (maxOwners > 1) (Q3 참조)
+- 웹훅 전달 구현 (M4+)
+- tinypool / vitest 5 업그레이드 (dev-only)
+
+### M2-M5 완료 요약 (검증됨)
+- **M2 (Attack & Defense)**: 방어 점수 매 틱 accrual(`scoreEveryTick`), 공격 증거 검증+영속, lastCheckOk/lastCheckAt 배선, 팀별 rate limit, 프로브 SSRF 수정(redirect manual).
+- **M3 (King of the Hill)**: 에폭 정렬 홀딩 티커(~50% unter-credit 해소), 토큰 보너스 소유권 검사, TtlReclaimWorker, rotation/auto-release/king file 배선, 이벤트 종료 워커 게이팅.
+- **M4 (Hybrid)**: 페이즈 API + 상태머신 + 스케줄러 워커, 규칙 시뮬레이터, 헬스체크→규칙 트리거 배선, 페이즈 리더보드(시간창 폴드), PhaseEditor/RulesEditor UI, 하이브리드 E2E.
+- **M5 (Cyber Range + Training)**: 신규 테이블 5개 + specSnapshot, RANGE_* 채점 이벤트 타입, cyberRange/training 설정, 프로바이더 snapshotInstance, range/training 라우트+UI, 업타임 보너스 워커.
+- **검증**: 빌드 green (shared+server+web), 서버 테스트 690/690, 웹 152/152, shared 13/13, E2E 6/6, 마이그레이션 0000→0001→0002 적용.

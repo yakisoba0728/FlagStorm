@@ -125,6 +125,45 @@ describe('HealthCheckWorker (K-of-N 2-of-3)', () => {
     worker.stop();
   });
 
+  it('scoreEveryTick: 매 결정적 틱마다 초안 방출 (FR-A2 틱 누적)', async () => {
+    // 즉시틱 + 4주기 = 5회 체크. 체크 1회차는 flaky(결정적 아님) → 초안 없음,
+    // 체크 2~5회차는 결정적 up → 매 틱 초안 1건 (기본 모드는 1건만 — 대비됨).
+    const provider = new ScriptedProvider([true, true, true, true, true]);
+    const worker = new HealthCheckWorker({ provider });
+    const { drafts, onScore } = collectDrafts();
+    worker.start(EV, {
+      checkIntervalSec: 1,
+      scoreEveryTick: true,
+      onScore,
+    });
+
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(drafts).toHaveLength(4);
+    expect(drafts.every((d) => d.type === 'AD_DEFENSE_POINT')).toBe(true);
+    // 초안 키는 방출마다 고유 (영속화 측 엔진 틱 정렬 키가 창 dedup 담당)
+    const keys = new Set(drafts.map((d) => d.idempotencyKey));
+    expect(keys.size).toBe(4);
+    worker.stop();
+  });
+
+  it('scoreEveryTick이어도 규칙 트리거는 결정적 전이에서만 (M4 T7)', async () => {
+    const provider = new ScriptedProvider([true, true, true, true]);
+    const worker = new HealthCheckWorker({ provider });
+    const triggers: string[] = [];
+    worker.start(EV, {
+      checkIntervalSec: 1,
+      scoreEveryTick: true,
+      onRuleTrigger: (info) => {
+        triggers.push(info.state);
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(3000); // 즉시틱 + 3주기 = 4회 체크
+    // 체크 2회차의 up 전이 1회만 트리거 — 이후 반복 틱은 트리거 없음
+    expect(triggers).toEqual(['up']);
+    worker.stop();
+  });
+
   it('플래키(교대 성공/실패)는 결정적 이벤트 없음, 상태 전이는 알림', async () => {
     // 즉시틱 + 5주기 = 6회 체크 — 전부 교대면 2연속이 없으므로 결정적 전환 없음
     const provider = new ScriptedProvider([true, false, true, false, true, false]);
@@ -216,6 +255,61 @@ describe('HealthCheckWorker (K-of-N 2-of-3)', () => {
     expect(drafts).toHaveLength(0); // 예외 → 초안 없음, 워커는 생존
     worker.stop();
   });
+
+  it('onError: 프로바이더 조회(list) 실패를 보고하고 다음 틱에서 회복 (L4)', async () => {
+    const provider = new ScriptedProvider([true, true, true]);
+    const original = provider.listInstances.bind(provider);
+    let firstCall = true;
+    vi.spyOn(provider, 'listInstances').mockImplementation(async () => {
+      if (firstCall) {
+        firstCall = false;
+        throw new Error('list boom');
+      }
+      return original();
+    });
+    const errors: Array<{ phase: string; instanceId?: string }> = [];
+    const worker = new HealthCheckWorker({
+      provider,
+      onError: (err, ctx) =>
+        errors.push({ phase: ctx.phase, instanceId: ctx.instanceId }),
+    });
+    worker.start(EV, { checkIntervalSec: 1 });
+
+    // 즉시틱(list 실패 → 보고) + 2주기(성공 → 체크 계속)
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].phase).toBe('list');
+    // 실패 틱에도 워커는 생존 — 다음 틱부터 정상 판정 (2연속 성공 → up)
+    expect(worker.getHealthState('inst-1')).toBe('up');
+    worker.stop();
+  });
+
+  it('onError: 개별 인스턴스 체크(check) 실패를 보고하고 스윕은 계속된다 (L4)', async () => {
+    const provider = new ScriptedProvider([true, true, true]);
+    const original = provider.healthCheck.bind(provider);
+    let firstCall = true;
+    vi.spyOn(provider, 'healthCheck').mockImplementation(async (id) => {
+      if (firstCall) {
+        firstCall = false;
+        throw new Error('check boom');
+      }
+      return original(id);
+    });
+    const errors: Array<{ phase: string; instanceId?: string }> = [];
+    const worker = new HealthCheckWorker({
+      provider,
+      onError: (err, ctx) =>
+        errors.push({ phase: ctx.phase, instanceId: ctx.instanceId }),
+    });
+    worker.start(EV, { checkIntervalSec: 1 });
+
+    // 즉시틱(check 실패 → 보고) + 2주기(성공 체크)
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(errors.some((e) => e.phase === 'check' && e.instanceId === 'inst-1')).toBe(true);
+    // 개별 실패가 스윕을 중단시키지 않는다 — 이후 틱에서 정상 판정
+    expect(worker.getHealthState('inst-1')).toBe('up');
+    worker.stop();
+  });
 });
 
 describe('defaultEvaluateHealth (내장 2-of-3)', () => {
@@ -272,6 +366,67 @@ describe('헬스 이력 스토어', () => {
     expect(data.has('hc:inst-9')).toBe(true);
     await store.clear('inst-9');
     expect(await store.load('inst-9')).toEqual([]);
+  });
+
+  it('RedisHealthHistoryStore: INCR 시퀀스 + HISTORY_CAP 트림 (L3)', async () => {
+    // incr/hDel을 제공하는 클라이언트 — 시퀀스 원자 발급 + 필드 트림 경로
+    const data = new Map<string, Record<string, string>>();
+    const counters = new Map<string, number>();
+    const fakeRedis = {
+      async hSet(key: string, field: string | number, value: string | number) {
+        const h = data.get(key) ?? {};
+        h[String(field)] = String(value);
+        data.set(key, h);
+        return 1;
+      },
+      async hGetAll(key: string) {
+        return data.get(key) ?? {};
+      },
+      async del(key: string | string[]) {
+        const keys = Array.isArray(key) ? key : [key];
+        for (const k of keys) {
+          data.delete(k);
+          counters.delete(k);
+        }
+        return keys.length;
+      },
+      async incr(key: string) {
+        const next = (counters.get(key) ?? 0) + 1;
+        counters.set(key, next);
+        return next;
+      },
+      async hDel(key: string, ...fields: Array<string | number>) {
+        const h = data.get(key);
+        if (!h) return 0;
+        for (const f of fields) delete h[String(f)];
+        return fields.length;
+      },
+    };
+    const store = new RedisHealthHistoryStore(fakeRedis);
+
+    // HISTORY_CAP(50) 초과 append → oldest 트림, 최신 50개 유지
+    for (let i = 0; i < 55; i++) {
+      await store.append('inst-trim', { ok: i % 2 === 0 });
+    }
+    const history = await store.load('inst-trim');
+    expect(history).toHaveLength(50);
+    // INCR 기반 시퀀스(1-based) — 트림 후 잔여 필드 6..55 (해시 밖 카운터 키 제외)
+    const fields = Object.keys(data.get('hc:inst-trim') ?? {})
+      .map(Number)
+      .sort((a, b) => a - b);
+    expect(fields).toEqual(Array.from({ length: 50 }, (_, i) => i + 6));
+    // 순서 보존 — 최신 결과(55번째 append, i=54 → ok)가 뒤쪽
+    expect(history[history.length - 1]).toEqual({ ok: true });
+
+    // 동시성: 같은 인스턴스에 INTERLEAVED append도 시퀀스 충돌 없음
+    await store.append('inst-race', { ok: true });
+    await store.append('inst-race', { ok: false });
+    expect(await store.load('inst-race')).toEqual([{ ok: true }, { ok: false }]);
+
+    // clear — 해시 + 시퀀스 카운터 모두 삭제 (재시작 시 시퀀스 재사용 방지)
+    await store.clear('inst-trim');
+    expect(await store.load('inst-trim')).toEqual([]);
+    expect(counters.has('hc:inst-trim:seq')).toBe(false);
   });
 });
 

@@ -22,6 +22,7 @@ import type {
   HealthProbeResult,
   InstanceFilter,
   InstanceHandle,
+  InstanceSnapshot,
   InstanceSpec,
   RunnerProvider,
 } from './types.js';
@@ -137,6 +138,36 @@ export class LocalProvider implements RunnerProvider {
   async touchInstance(id: string): Promise<void> {
     const entry = this.registry.get(id);
     if (entry) entry.handle.lastAccessedAt = new Date();
+  }
+
+  /**
+   * 인스턴스 스냅샷 (M5 레인지 FR-C2, plan §3.1.2).
+   * local 프로바이더는 커밋 이미지가 없으므로 메타데이터 전용 스냅샷이다:
+   * spec+env JSON을 ref/metadata로 반환한다. 스냅샷으로의 리셋은 호출자가
+   * metadata.spec에서 동일 스펙의 프로세스를 재생성하는 방식이다.
+   * 없는 인스턴스는 재던진다 (restart/stop과 동일한 로컬 관례).
+   */
+  async snapshotInstance(id: string): Promise<InstanceSnapshot> {
+    const entry = this.registry.get(id);
+    if (!entry) {
+      throw new Error(
+        `LocalProvider.snapshotInstance: 인스턴스 ${id}를 찾을 수 없습니다.`,
+      );
+    }
+    const ts = Date.now();
+    const { handle } = entry;
+    return {
+      ref: `local-snapshot:${id}:${ts}`,
+      metadata: {
+        provider: this.kind,
+        instanceId: id,
+        spec: handle.spec,
+        env: handle.spec.env ?? {},
+        pid: handle.pid ?? null,
+        capturedAt: new Date(ts).toISOString(),
+        committed: false,
+      },
+    };
   }
 
   /** 테스트/운영 관찰용: 실행 중 프로세스 목록 (pid 확인용) */

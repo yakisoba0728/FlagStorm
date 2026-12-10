@@ -69,12 +69,21 @@ class FakeDockerClient implements DockerClientLike {
   containers = new Map<string, FakeContainer>();
   createdConfigs: Array<Record<string, unknown>> = [];
   createdNetworks: Array<Record<string, unknown>> = [];
+  removedNetworks: string[] = [];
   failCreateWith: Error | null = null;
+  /** createNetwork 강제 실패 (네트워크 격리 테스트용) */
+  failCreateNetworkWith: Error | null = null;
   private seq = 0;
 
   async createNetwork(opts: Record<string, unknown>) {
+    if (this.failCreateNetworkWith) throw this.failCreateNetworkWith;
     this.createdNetworks.push(opts);
     return { id: `net-${this.createdNetworks.length}`, Name: String(opts.Name ?? '') };
+  }
+
+  async removeNetwork(nameOrId: string) {
+    this.removedNetworks.push(nameOrId);
+    return {};
   }
 
   async createContainer(opts: Record<string, unknown>) {
@@ -320,5 +329,101 @@ describe('DockerProvider.lifecycle', () => {
     const kinds = await provider.listInstances({ kind: 'range' });
     expect(kinds).toHaveLength(1);
     expect(kinds[0]!.spec.kind).toBe('range');
+  });
+});
+
+describe('DockerProvider 네트워크 격리 (fail-closed + 정리)', () => {
+  it('ensureNetwork는 409 외 오류를 재던진다 — 실패는 error 핸들, 재시도 시 네트워크 생성', async () => {
+    const client = new FakeDockerClient();
+    client.failCreateNetworkWith = new Error('daemon unavailable');
+    const provider = makeProvider(client);
+
+    // 첫 시도: 네트워크 생성 실패 → 원시 오류가 핸들 error로 전파 (던지지 않음)
+    const failed = await provider.createInstance(SPEC);
+    expect(failed.status).toBe('error');
+    expect(failed.error).toContain('daemon unavailable');
+
+    // 실패는 seenNetworks에 기록되지 않는다 → 재시도 시 네트워크를 다시 생성
+    client.failCreateNetworkWith = null;
+    const retry = await provider.createInstance({ ...SPEC, name: 'web-retry' });
+    expect(retry.status).toBe('running');
+    expect(client.createdNetworks).toHaveLength(1);
+    expect(client.createdNetworks[0]).toMatchObject({ Name: 'flagstorm-ev-1-team-1' });
+  });
+
+  it('409 statusCode "이미 존재"는 성공으로 취급한다 (멱등)', async () => {
+    const client = new FakeDockerClient();
+    const err = new Error('network with name flagstorm-ev-1-team-1 already exists');
+    (err as Error & { statusCode?: number }).statusCode = 409;
+    client.failCreateNetworkWith = err;
+    const provider = makeProvider(client);
+
+    const handle = await provider.createInstance(SPEC);
+    expect(handle.status).toBe('running');
+    // 컨테이너가 해당 팀 네트워크에 배치된다
+    const config = client.createdConfigs[0] as { HostConfig: { NetworkMode: string } };
+    expect(config.HostConfig.NetworkMode).toBe('flagstorm-ev-1-team-1');
+  });
+
+  it('statusCode 없이 "already exists" 메시지 일치도 성공으로 취급한다', async () => {
+    const client = new FakeDockerClient();
+    client.failCreateNetworkWith = new Error('network "flagstorm-ev-1-team-1" already exists');
+    const provider = makeProvider(client);
+
+    const handle = await provider.createInstance(SPEC);
+    expect(handle.status).toBe('running');
+    const config = client.createdConfigs[0] as { HostConfig: { NetworkMode: string } };
+    expect(config.HostConfig.NetworkMode).toBe('flagstorm-ev-1-team-1');
+  });
+
+  it('마지막 인스턴스 destroy 시 팀별 네트워크를 삭제한다 — 다른 인스턴스가 있으면 유지', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const a = await provider.createInstance({ ...SPEC, name: 'web-1' });
+    const b = await provider.createInstance({ ...SPEC, name: 'web-2' });
+
+    // 같은 팀 2개 인스턴스 — 첫 destroy에서는 네트워크 유지
+    await provider.destroyInstance(a.id);
+    expect(client.removedNetworks).toHaveLength(0);
+
+    // 마지막 인스턴스 destroy → 네트워크 삭제
+    await provider.destroyInstance(b.id);
+    expect(client.removedNetworks).toEqual(['flagstorm-ev-1-team-1']);
+
+    // 삭제 후 같은 팀 인스턴스 재생성 → 네트워크가 다시 생성된다
+    const c = await provider.createInstance({ ...SPEC, name: 'web-3' });
+    expect(c.status).toBe('running');
+    expect(client.createdNetworks).toHaveLength(2);
+  });
+
+  it('다른 팀 인스턴스 destroy 시 해당 팀 네트워크만 삭제한다', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    const t1 = await provider.createInstance({ ...SPEC, teamId: 'team-x', name: 'x-1' });
+    const t2 = await provider.createInstance({ ...SPEC, teamId: 'team-y', name: 'y-1' });
+
+    await provider.destroyInstance(t1.id);
+    expect(client.removedNetworks).toEqual(['flagstorm-ev-1-team-x']);
+
+    await provider.destroyInstance(t2.id);
+    expect(client.removedNetworks).toEqual([
+      'flagstorm-ev-1-team-x',
+      'flagstorm-ev-1-team-y',
+    ]);
+  });
+
+  it('라벨 없는 컨테이너는 spec이 컨테이너 id로 폴백한다 (빈 식별자 아님)', async () => {
+    const client = new FakeDockerClient();
+    const provider = makeProvider(client);
+    // 라벨 없이 컨테이너를 직접 만들고 getInstance로 복원 (스펙 유추 경로)
+    const container = await client.createContainer({ Image: 'flagstorm/web:latest' });
+    const handle = await provider.getInstance(container.Id ?? container.id!);
+    expect(handle).not.toBeNull();
+    expect(handle!.spec.eventId).toBe(container.id);
+    expect(handle!.spec.teamId).toBe(container.id);
+    expect(handle!.spec.name).toBe(container.id);
+    // 모든 라벨 없는 컨테이너가 'flagstorm--' 단일 네트워크로 겹치지 않는다
+    expect(handle!.spec.eventId).not.toBe('');
+    expect(handle!.spec.teamId).not.toBe('');
   });
 });

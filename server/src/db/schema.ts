@@ -109,6 +109,14 @@ export const announcementPriorityEnum = pgEnum('announcement_priority', [
   'urgent',
 ]);
 
+/** 하이브리드 페이즈 상태 머신 (M4 §3.1/§4.1) */
+export const phaseStatusEnum = pgEnum('phase_status', [
+  'upcoming',
+  'active',
+  'completed',
+  'skipped',
+]);
+
 // ── 테이블 ─────────────────────────────────────────────
 
 export const users = pgTable(
@@ -346,6 +354,13 @@ export const instances = pgTable(
     kind: instanceKindEnum('kind').notNull(),
     refId: uuid('ref_id'),
     status: instanceStatusEnum('status').notNull().default('pending'),
+    /**
+     * 버전 고정 스냅샷 (M5 FR-C1, plan §4.1 ALTER) — 생성 시점의 resolved
+     * InstanceSpec을 jsonb로 고정한다. 템플릿 업데이트가 실행 중 환경에
+     * 영향주지 않으며, 서버 재시작 후에도 리셋/reset_latest가 가능하다
+     * (InstanceManager의 인메모리 specCache는 내구성 없음).
+     */
+    specSnapshot: jsonb('spec_snapshot'),
     lastAccessedAt: timestamp('last_accessed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     destroyedAt: timestamp('destroyed_at', { withTimezone: true }),
@@ -375,6 +390,74 @@ export const scoreSnapshots = pgTable(
   (t) => [
     primaryKey({ columns: [t.eventId, t.teamId] }),
     index('score_snapshots_event_idx').on(t.eventId),
+  ],
+);
+
+/**
+ * 하이브리드 페이즈 정의 + 런타임 상태 (M4 §4.1).
+ * 가변 상태(전이)와 스케줄러 인덱스 조회를 위해 JSONB가 아닌 테이블로 둔다.
+ * mode는 'jeopardy | attack_defense | koth' (shared PhaseMode),
+ * config는 PhaseConfig JSONB (shared/src/types.ts).
+ */
+export const phases = pgTable(
+  'phases',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    /** 이벤트 내 유니크 */
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    /** PhaseMode: jeopardy | attack_defense | koth */
+    mode: text('mode').notNull(),
+    /** 실행 순서 — 같은 order = 병렬 트랙 (FR-H1 최소 지원) */
+    order: integer('order').notNull().default(1),
+    /** PhaseConfig JSONB (M4 §3.2) */
+    config: jsonb('config').notNull().default({}),
+    status: phaseStatusEnum('status').notNull().default('upcoming'),
+    scheduledStartAt: timestamp('scheduled_start_at', { withTimezone: true }),
+    scheduledEndAt: timestamp('scheduled_end_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('phases_event_slug_uid').on(t.eventId, t.slug),
+    index('phases_event_idx').on(t.eventId),
+    // 스케줄러: upcoming + 예정 시작 시각 쿼리 (M4 §4.1)
+    index('phases_schedule_idx').on(t.eventId, t.status, t.scheduledStartAt),
+  ],
+);
+
+/**
+ * 페이즈 결과 스냅샷 (FR-H6 불변 — M4 §3.4/§4.1).
+ * 페이즈 종료 시 1회 기록, 이후 UPDATE 금지 (앱 계층 + 문서화된 제약).
+ * FK 'restrict': 스냅샷 보존 — 부모(페이즈/팀) 하드 삭제 시 스냅샷이 보존된다.
+ */
+export const phaseSnapshots = pgTable(
+  'phase_snapshots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    phaseId: uuid('phase_id')
+      .notNull()
+      .references(() => phases.id, { onDelete: 'restrict' }),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => teams.id, { onDelete: 'restrict' }),
+    total: integer('total').notNull().default(0),
+    /** 모드별 분해 (페이즈 점수 구성) */
+    breakdown: jsonb('breakdown').notNull().default({}),
+    rank: integer('rank'),
+    advanced: boolean('advanced').notNull().default(false),
+    /** 정규화 기준 (관측 최대 팀 점수) — percent_of_max 재현용 */
+    phaseMax: integer('phase_max'),
+    takenAt: timestamp('taken_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('phase_snapshots_phase_team_uid').on(t.phaseId, t.teamId),
+    index('phase_snapshots_phase_idx').on(t.phaseId),
   ],
 );
 
@@ -433,6 +516,159 @@ export const webhooks = pgTable(
   (t) => [index('webhooks_event_idx').on(t.eventId)],
 );
 
+// ── M5 테이블 (Cyber Range · Training — plan §4.1..§4.5) ──
+
+/**
+ * 레인지 템플릿 (FR-C1, plan §4.1) — 버전 관리된 팀 환경 정의.
+ * eventId가 null이면 플랫폼 라이브러리 템플릿(이벤트 간 재사용).
+ * 업데이트 시 version 증가 — 실행 중 인스턴스는 생성 시점의
+ * instances.spec_snapshot을 유지하고, reset_latest가 최신 버전으로 재해결한다.
+ */
+export const rangeTemplates = pgTable(
+  'range_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** null = 플랫폼 라이브러리 (이벤트 간 재사용) */
+    eventId: uuid('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    /** 버전 관리 템플릿 (FR-C1) — 업데이트 시 증가 */
+    version: integer('version').notNull().default(1),
+    /** RangeNode[] (shared/src/types.ts) */
+    topology: jsonb('topology').notNull(),
+    /** RangeQuota — 노드별 + 집계 기본값 */
+    quotas: jsonb('quotas').notNull(),
+    /** RangeObjective[] */
+    objectives: jsonb('objectives').notNull(),
+    /** draft | published | archived */
+    status: text('status').notNull().default('draft'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('range_templates_event_slug_uid').on(t.eventId, t.slug),
+    index('range_templates_event_idx').on(t.eventId),
+  ],
+);
+
+/**
+ * 학습 진행률 (FR-T1/T4/T5, plan §4.2) — 행당 (user, path, challenge).
+ * 경로는 events.config.training.paths JSONB에 있으므로 pathSlug는 text(FK 없음).
+ * XP는 감쇠 없음(FR-T5) — xpAwarded는 단조 증가.
+ */
+export const trainingProgress = pgTable(
+  'training_progress',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    pathSlug: text('path_slug').notNull(),
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .references(() => challenges.id, { onDelete: 'cascade' }),
+    /** not_started | in_progress | solved | revealed */
+    status: text('status').notNull().default('not_started'),
+    attempts: integer('attempts').notNull().default(0),
+    /** XP 감쇠 없음 (FR-T5) — 단조 증가 */
+    xpAwarded: integer('xp_awarded').notNull().default(0),
+    revealedAt: timestamp('revealed_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // 복합 PK (user, path, challenge) — 테이블 수준 제약으로 렌더링한다
+    // (scoreSnapshots와 동일 관례: 컬럼별 .primaryKey()는 잘못된 SQL을 낸다).
+    primaryKey({ columns: [t.userId, t.pathSlug, t.challengeId] }),
+    index('training_progress_user_idx').on(t.userId),
+  ],
+);
+
+/**
+ * 배지 정의 (FR-T5, plan §4.3) — eventId가 null이면 플랫폼 배지.
+ * 부여(user_badges)와 정의(badges)를 분리 — 정의는 재사용된다.
+ */
+export const badges = pgTable(
+  'badges',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    /** 이모지 또는 에셋 키 */
+    icon: text('icon'),
+    /** xp_milestone | path_completed | challenge_category | streak | manual */
+    category: text('category').notNull(),
+    /** 배지 기준 (예: {type:'xp_milestone', xp:1000}) */
+    criteria: jsonb('criteria').notNull(),
+    /** null = 플랫폼 배지 */
+    eventId: uuid('event_id').references(() => events.id, { onDelete: 'cascade' }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [uniqueIndex('badges_slug_uid').on(t.slug)],
+);
+
+/**
+ * 사용자 배지 부여 (FR-T5, plan §4.4) — 멱등 부여.
+ * 복합 PK (user, badge)가 중복 부여를 DB 수준에서 차단한다.
+ */
+export const userBadges = pgTable(
+  'user_badges',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    badgeId: uuid('badge_id')
+      .notNull()
+      .references(() => badges.id, { onDelete: 'cascade' }),
+    earnedAt: timestamp('earned_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.badgeId] }),
+    index('user_badges_user_idx').on(t.userId),
+  ],
+);
+
+/**
+ * 백업 스냅샷 (FR-O5, plan §4.5) — FR-P3 export JSON을 행으로 저장한
+ * 원클릭 백업 지점. 전체 DB DR은 별도(pg_dump 크론, operations.md 문서화).
+ */
+export const backupSnapshots = pgTable(
+  'backup_snapshots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    label: text('label'),
+    schemaVersion: integer('schema_version').notNull().default(1),
+    /** FR-P3 export JSON (instances 확장 포함) */
+    payload: jsonb('payload').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index('backup_snapshots_event_idx').on(t.eventId)],
+);
+
 // ── 타입 추출 (앱 계층에서 사용) ─────────────────────────
 
 export type UserRow = typeof users.$inferSelect;
@@ -447,6 +683,14 @@ export type HillRow = typeof hills.$inferSelect;
 export type HillStateRow = typeof hillStates.$inferSelect;
 export type InstanceRow = typeof instances.$inferSelect;
 export type ScoreSnapshotRow = typeof scoreSnapshots.$inferSelect;
+export type PhaseRow = typeof phases.$inferSelect;
+export type PhaseSnapshotRow = typeof phaseSnapshots.$inferSelect;
 export type AuditLogRow = typeof auditLog.$inferSelect;
 export type AnnouncementRow = typeof announcements.$inferSelect;
 export type WebhookRow = typeof webhooks.$inferSelect;
+// M5 (Cyber Range · Training)
+export type RangeTemplateRow = typeof rangeTemplates.$inferSelect;
+export type TrainingProgressRow = typeof trainingProgress.$inferSelect;
+export type BadgeRow = typeof badges.$inferSelect;
+export type UserBadgeRow = typeof userBadges.$inferSelect;
+export type BackupSnapshotRow = typeof backupSnapshots.$inferSelect;

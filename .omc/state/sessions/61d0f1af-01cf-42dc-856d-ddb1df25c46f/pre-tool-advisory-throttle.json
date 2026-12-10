@@ -1,26 +1,34 @@
 {
   "version": 1,
   "entries": {
-    "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
-      "last_emitted_at_ms": 1796905266978,
-      "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
-    },
     "445ed27a3872b681d98190bae61ccb84954e1bc4e140df5370be958dee776b3a": {
-      "last_emitted_at_ms": 1796904975340,
+      "last_emitted_at_ms": 1796910842151,
       "message": "Verify changes work after editing. Test functionality before marking complete."
     },
     "466399dafa2d20f60587180bad0a07358eb7f2bce724df0ff682f038ad33f5ad": {
-      "last_emitted_at_ms": 1796904323201,
+      "last_emitted_at_ms": 1796910834158,
       "message": "Read multiple files in parallel when possible for faster analysis."
     },
-    "6952f8917c8a99da93ac872eb75cdc22c790bc70f08a1a749822aeebe6ef832d": {
-      "last_emitted_at_ms": 1796902711391,
-      "message": "Spawning agent: oh-my-claudecode:executor (sonnet) | Task: M1 게이트: 부하 테스트 | Active agents: 1"
+    "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
+      "last_emitted_at_ms": 1796910609204,
+      "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
     },
-    "cfcbe1c075e38f8fdc2f10b96494485615261706f905667300e0a0b37ef53f0b": {
-      "last_emitted_at_ms": 1796902708353,
-      "message": "Spawning agent: oh-my-claudecode:test-engineer (sonnet) | Task: M1 게이트: 브라우저 E2E"
+    "a9d9fb1d48887557bde55e9e6dbb490d54df5dea6172727c4477154abc6a0543": {
+      "last_emitted_at_ms": 1796910433741,
+      "message": "Spawning agent: oh-my-claudecode:verifier (opus) | Task: M2-M5 최종 검증 게이트 | Active agents: 1"
+    },
+    "6364b65eee72ab3ec7297f96a28ea223490a34f5573c1db4de0da7273877eb6c": {
+      "last_emitted_at_ms": 1796908498176,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: M5 데이터/타입/프로바이더 통합"
+    },
+    "ae71ec20e1624cf7797d2f8da3580abd1977cfc12fc298baf5d835394a920ee2": {
+      "last_emitted_at_ms": 1796907601263,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: M2/M3 웹 픽스 | Active agents: 2"
+    },
+    "fabb783b78420a2f12b4720c0a8e45ed59160b3d1642dfb63700c034f43f8c66": {
+      "last_emitted_at_ms": 1796907596350,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: M2/M3 서버 픽스 | Active agents: 1"
     }
   },
-  "updated_at": "2026-12-10T12:21:06.978Z"
+  "updated_at": "2026-12-10T13:54:02.151Z"
 }

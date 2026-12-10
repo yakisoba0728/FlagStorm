@@ -24,9 +24,12 @@ import type { FoldableEvent, ScoringEventDraft } from './types.js';
  * - koth:      KOTH_HOLD, KOTH_CAPTURE_BONUS
  * - bonus:     PHASE_BONUS, 그리고 양수(0 포함) RULE_EFFECT
  * - penalty:   DECAY_APPLY, ADMIN_ADJUSTMENT, 그리고 음수 RULE_EFFECT
+ * - range:     RANGE_OBJECTIVE_POINT, RANGE_UPTIME_BONUS, RANGE_QUOTA_PENALTY
+ *              (M5 레인지 — QUOTA_PENALTY는 음수 delta지만 range 버킷에 속한다)
  *
  * RULE_EFFECT는 부호가 버킷을 결정한다: delta >= 0 → bonus, delta < 0 → penalty.
- * 불변식: total = jeopardy + attack + defense + koth + bonus + penalty = sum(delta).
+ * 불변식: total = jeopardy + attack + defense + koth + bonus + penalty + range
+ *        = sum(delta) (range는 레인지 채점 활성 이벤트에서만 0이 아님).
  */
 const BUCKET_BY_TYPE: Record<ScoringEventType, keyof ScoreBreakdown> = {
   FLAG_SOLVED: 'jeopardy',
@@ -42,6 +45,9 @@ const BUCKET_BY_TYPE: Record<ScoringEventType, keyof ScoreBreakdown> = {
   DECAY_APPLY: 'penalty',
   ADMIN_ADJUSTMENT: 'penalty',
   RULE_EFFECT: 'bonus', // RUNTIME: 부호에 따라 penalty로 재매핑됨
+  RANGE_OBJECTIVE_POINT: 'range',
+  RANGE_UPTIME_BONUS: 'range',
+  RANGE_QUOTA_PENALTY: 'range',
 };
 
 /** ScoreBreakdown의 숫자 버킷 필드 키 */
@@ -63,6 +69,7 @@ export function foldScoringEvents(events: FoldableEvent[]): ScoreBreakdown {
     koth: 0,
     bonus: 0,
     penalty: 0,
+    range: 0,
   };
   for (const event of events) {
     let bucket: BucketKey;
@@ -72,7 +79,7 @@ export function foldScoringEvents(events: FoldableEvent[]): ScoreBreakdown {
     } else {
       bucket = BUCKET_BY_TYPE[event.type];
     }
-    breakdown[bucket] += event.pointsDelta;
+    breakdown[bucket] = (breakdown[bucket] ?? 0) + event.pointsDelta;
   }
   return breakdown;
 }

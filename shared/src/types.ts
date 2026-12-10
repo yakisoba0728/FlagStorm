@@ -68,7 +68,11 @@ export type ScoringEventType =
   | 'KOTH_CAPTURE_BONUS'
   | 'RULE_EFFECT'
   | 'PHASE_BONUS'
-  | 'ADMIN_ADJUSTMENT';
+  | 'ADMIN_ADJUSTMENT'
+  /** M5 레인지 채점 (FR-C1..C4) — 멱등 키 규약은 RangeScoringEventType 참조 */
+  | 'RANGE_OBJECTIVE_POINT'
+  | 'RANGE_UPTIME_BONUS'
+  | 'RANGE_QUOTA_PENALTY';
 
 export type ScoringSource = 'native' | 'rule' | 'manual' | 'system';
 
@@ -178,6 +182,15 @@ export interface AttackDefenseEventConfig {
   restartPolicy: 'unlimited' | 'limited' | 'auto';
   maxRestarts?: number;
   instanceTtl: { idleStopMin: number; destroyHr: number };
+  /** H-1: 공격 기본 배점 — 이벤트 설정에서 파생 (요청 값 아님, 미지정 시 100) */
+  basePointsPerAttack?: number;
+  /** FR-A3: 공격 증거(payload) 자동 검증 정규식 (미지정 시 즉시 승인) */
+  attackEvidenceRegex?: string;
+  /** M-2: 공격/재시작 팀당 분당 레이트 리밋 (미지정 시 라우트 기본값) */
+  rateLimits?: {
+    attacksPerMinPerTeam?: number;
+    restartsPerMinPerTeam?: number;
+  };
 }
 
 export interface KothEventConfig {
@@ -189,6 +202,270 @@ export interface KothEventConfig {
     bonus: number;
   };
   rotation?: { enabled: boolean; intervalMin: number };
+  /** FR-K8: AFK 홀더 자동 해제 유예 기간(분) — 미지정 시 워커 기본 10분 */
+  autoReleaseGraceMin?: number;
+  /** M-2: 캡처 팀당 분당 레이트 리밋 (미지정 시 라우트 기본값) */
+  rateLimits?: {
+    capturesPerMinPerTeam?: number;
+  };
+}
+
+// ─────────────────────────────────────────────
+// M5: Cyber Range (FR-C1..C4) · Training (FR-T1..T5)
+// ─────────────────────────────────────────────
+
+/** 레인지 목표 완료 판정 타입 (FR-C1 objectives) */
+export type RangeObjectiveCheckType = 'flag' | 'health' | 'manual';
+
+/** 목표 완료 판정 — check 타입별 파라미터 */
+export type RangeObjectiveCheck =
+  | { type: 'flag' }
+  | { type: 'health' }
+  | { type: 'manual' };
+
+/** 레인지 목표 — 템플릿 objectives 배열 원소 */
+export interface RangeObjective {
+  id: string;
+  title: string;
+  points: number;
+  check: RangeObjectiveCheck;
+}
+
+/** 노드/집계 쿼터 (FR-C3) — cpu는 docker CPUShares 문자열, diskMb는 advisory */
+export interface RangeQuota {
+  cpu?: string;
+  memoryMb?: number;
+  diskMb?: number;
+}
+
+/** 토폴로지 노드 — 템플릿 topology 배열 원소 */
+export interface RangeNode {
+  name: string;
+  image?: string;
+  command?: string;
+  ports?: Array<{ internal: number; protocol: 'http' | 'tcp' | 'udp' }>;
+  healthcheck?: {
+    type: 'http' | 'tcp';
+    path?: string;
+    expectStatus?: number;
+    expectBody?: string;
+    port?: number;
+  };
+  resources?: RangeQuota;
+}
+
+/** 레인지 템플릿 본문 (버전 관리 — FR-C1) */
+export interface RangeTemplateBody {
+  slug: string;
+  name: string;
+  description?: string | null;
+  topology: RangeNode[];
+  quotas: RangeQuota;
+  objectives: RangeObjective[];
+}
+
+/** 이벤트 설정 cyberRange 섹션 (FR-C3 / plan §3.1.6) */
+export interface CyberRangeConfig {
+  instanceTtl: { idleStopMin: number; destroyHr: number };
+  maxConcurrentEnvironments: number;
+  quotas: RangeQuota;
+  overrunPolicy: 'restart' | 'destroy' | 'notify';
+  scoring: {
+    enabled: boolean;
+    uptimeBonusPerHour: number;
+    quotaPenaltyPoints: number;
+  };
+}
+
+/**
+ * 레인지 채점 이벤트 타입 — ScoringEventType의 RANGE_*= 서브셋.
+ * 멱등성 키 규약 (ADR-004, 재시도/리플레이 안전):
+ * - RANGE_OBJECTIVE_POINT: `range-obj:{teamId}:{templateId}:{version}:{objectiveId}`
+ * - RANGE_UPTIME_BONUS:    `range-up:{teamId}:{windowStartIso}`
+ * - RANGE_QUOTA_PENALTY:   `range-pen:{instanceId}:{restartCount}` (음수 delta)
+ * 단조성: 3종 중 음수 delta는 RANGE_QUOTA_PENALTY만 지정된다.
+ */
+export type RangeScoringEventType = Extract<
+  ScoringEventType,
+  'RANGE_OBJECTIVE_POINT' | 'RANGE_UPTIME_BONUS' | 'RANGE_QUOTA_PENALTY'
+>;
+
+/** 레인지 라이프사이클 액션 (FR-C2) */
+export type RangeEnvironmentAction =
+  | 'start'
+  | 'stop'
+  | 'reset'
+  | 'reset_latest'
+  | 'snapshot'
+  | 'destroy';
+
+/** GET /events/:slug/range/templates 등 응답 — 템플릿 행 미러 (날짜 ISO) */
+export interface RangeTemplateView {
+  id: string;
+  eventId: string | null;
+  slug: string;
+  name: string;
+  description: string | null;
+  version: number;
+  topology: RangeNode[];
+  quotas: RangeQuota;
+  objectives: RangeObjective[];
+  status: 'draft' | 'published' | 'archived';
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /range/environments/:id 응답 — 상태 + 엔드포인트 + 목표 진행 */
+export interface RangeEnvironmentView {
+  instance: {
+    id: string;
+    eventId: string;
+    teamId: string;
+    provider: string;
+    kind: string;
+    status: string;
+    endpoint: string | null;
+    lastAccessedAt: string | null;
+    createdAt: string;
+  };
+  template: {
+    id: string;
+    slug: string;
+    name: string;
+    version: number;
+  } | null;
+  /** 스냅샷에 고정된 resolved 스펙 (instances.spec_snapshot) */
+  specSnapshot: Record<string, unknown> | null;
+  /** 목표별 완료 여부 + 점수 (원장 RANGE_OBJECTIVE_POINT 폴드) */
+  objectives: Array<{
+    id: string;
+    title: string;
+    points: number;
+    completed: boolean;
+  }>;
+  rangeScore: number;
+}
+
+/** 5단 난이도 (FR-T5) */
+export type TrainingDifficulty =
+  | 'beginner'
+  | 'intermediate'
+  | 'advanced'
+  | 'expert'
+  | 'master';
+
+/** 정답 공개 게이팅 정책 (FR-T3 / plan §3.2.3) */
+export type SolutionRevealPolicy =
+  | { type: 'after_solve' }
+  | { type: 'after_attempts'; threshold: number }
+  | { type: 'time'; at: string }
+  | { type: 'manual' };
+
+/** 학습 경로 내 문제 항목 */
+export interface TrainingPathChallenge {
+  challengeId: string;
+  order: number;
+  solutionReveal: SolutionRevealPolicy;
+}
+
+/** 경로별 XP 오버라이드 (FR-T5 — 감쇠 없음) */
+export interface TrainingXpPolicy {
+  solveXp: number;
+  revealXp: number;
+}
+
+/** 학습 경로 (FR-T3) — events.config.training.paths JSONB 원소 */
+export interface TrainingPath {
+  slug: string;
+  name: string;
+  description?: string | null;
+  difficulty: TrainingDifficulty;
+  challenges: TrainingPathChallenge[];
+  xpPolicy?: TrainingXpPolicy;
+}
+
+/** 이벤트 설정 training 섹션 (FR-T1..T5 / plan §3.2.5) */
+export interface TrainingEventConfig {
+  paths: TrainingPath[];
+  hintPolicy: 'free' | 'cost_xp';
+  xpCurve?: { levelThresholds: number[] };
+  excludeFromAggregate: boolean;
+}
+
+/** 진행률 상태 (FR-T1) */
+export type TrainingProgressStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'solved'
+  | 'revealed';
+
+/** 진행률 행 (training_progress 테이블 미러) */
+export interface TrainingProgressView {
+  userId: string;
+  pathSlug: string;
+  challengeId: string;
+  status: TrainingProgressStatus;
+  attempts: number;
+  xpAwarded: number;
+  revealedAt: string | null;
+  updatedAt: string;
+}
+
+/** 배지 정의 (badges 테이블 미러) */
+export interface BadgeDefinitionView {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  icon: string | null;
+  category: string;
+  criteria: Record<string, unknown>;
+  eventId: string | null;
+}
+
+/** 사용자 배지 부여 (user_badges 테이블 미러) */
+export interface UserBadgeView {
+  userId: string;
+  badgeId: string;
+  earnedAt: string;
+}
+
+/** 레벨 (XP 파생 — 저장 안 함, FR-T5) */
+export interface TrainingLevel {
+  level: number;
+  name: 'Beginner' | 'Intermediate' | 'Advanced' | 'Expert' | 'Master';
+  /** 현재 레벨 하한 XP */
+  fromXp: number;
+  /** 다음 레벨 하한 XP (최대 레벨이면 null) */
+  nextXp: number | null;
+  /** 다음 레벨까지 진행률 0-100 */
+  progressPercent: number;
+}
+
+/** GET /training/progress 응답 */
+export interface TrainingProgressResponse {
+  rows: TrainingProgressView[];
+  xpTotal: number;
+  level: TrainingLevel;
+  badges: UserBadgeView[];
+}
+
+/** GET /training/badges 응답 — 카탈로그 + (인증 시) 획득 목록 */
+export interface TrainingBadgesResponse {
+  badges: BadgeDefinitionView[];
+  earned: UserBadgeView[];
+}
+
+/** 크로스 모드 집계 전략 (FR-H5, M4 §3.3) */
+export type AggregateStrategy = 'sum' | 'weighted' | 'carry_forward' | 'replacement';
+
+/** 하이브리드 이벤트 기본값 (events.config.hybrid JSONB — 스키마 변경 없음) */
+export interface HybridEventConfig {
+  /** 페이즈 점수 집계 전략 (기본 'sum') */
+  aggregateStrategy?: AggregateStrategy;
+  /** 페이즈 완료 시 다음 페이즈 자동 시작 (기본 true) */
+  autoAdvance?: boolean;
 }
 
 export interface EventConfig {
@@ -196,6 +473,12 @@ export interface EventConfig {
   jeopardy?: JeopardyEventConfig;
   attackDefense?: AttackDefenseEventConfig;
   koth?: KothEventConfig;
+  /** 하이브리드 모드 기본값 (modes에 'hybrid' 포함 시 사용) */
+  hybrid?: HybridEventConfig;
+  /** M5 사이버 레인지 (modes에 'cyber_range' 포함 시 사용, FR-C1..C4) */
+  cyberRange?: CyberRangeConfig;
+  /** M5 트레이닝 (modes에 'training' 포함 시 사용, FR-T1..T5) */
+  training?: TrainingEventConfig;
   rateLimits: {
     submissionsPerMinPerTeam: number;
   };
@@ -229,7 +512,21 @@ export type RuleEffect =
   | { type: 'multiply'; factor: number; applyTo: 'submission' | 'team_total' }
   | { type: 'set_bonus'; bonus: string; points: number }
   | { type: 'decay_apply'; decay: DecayConfig }
-  | { type: 'notify'; channel: 'feed' | 'announcement'; message: string };
+  | { type: 'notify'; channel: 'feed' | 'announcement'; message: string }
+  /**
+   * 재진입 체이닝 (FR-CU5, M4 §3.5.2): 새 트리거 컨텍스트를 만들어 평가기를
+   * 재진입시킨다. 채점 이벤트 없음 — 재진입 평가에서 나온 효과만 원장에 기록된다.
+   * subjectOverrides는 원래 subject 위에 병합된다.
+   */
+  | { type: 'emit_trigger'; trigger: RuleTrigger; subjectOverrides?: Record<string, unknown> };
+
+/** 규칙 한계 (FR-CU6, M4 §3.5.3) — 선택적, 미지정 시 무제한 */
+export interface RuleLimits {
+  /** 트리거(종류×팀)당 최대 발동 횟수 */
+  maxActivationsPerTrigger?: number;
+  /** 직전 1시간 롤링 윈도우에서 이 규칙이 준 총 점수 상한 (양수 효과 합) */
+  maxPointsPerHour?: number;
+}
 
 export interface ScoringRule {
   id: string;
@@ -241,6 +538,64 @@ export interface ScoringRule {
   effects: RuleEffect[];
   /** 규칙 버전 (변경 시 스냅샷) */
   version: number;
+  /**
+   * 평가 우선순위 (FR-CU5, M4 §3.5.1) — 기본 0. 높은 것 우선(내림차순),
+   * 동률이면 rule id 오름차순으로 결정적 tie-break. 효과의 원장 기록
+   * 순서도 이 순서를 따르므로 리플레이 결정성이 보존된다 (ADR-004).
+   */
+  priority?: number;
+  /** 발동 한계 (FR-CU6) — 미지정 시 무제한 */
+  limits?: RuleLimits;
+}
+
+/**
+ * 규칙 평가에서 억제된 발동 기록 (M4 §3.5.2/§3.5.3) — 시뮬레이터 UI가 표시.
+ * - cycle: 평가 체인에서 같은 (ruleId, trigger) 쌍이 이미 발동 (재진입 skip)
+ * - depth_limit: emit_trigger 재진입이 깊이 상한 초과
+ * - max_activations: maxActivationsPerTrigger 초과
+ * - max_points_per_hour: maxPointsPerHour 초과
+ */
+export interface SuppressedRule {
+  ruleId: string;
+  reason: 'cycle' | 'depth_limit' | 'max_activations' | 'max_points_per_hour';
+  detail?: string;
+}
+
+// ─────────────────────────────────────────────
+// 하이브리드 페이즈 설정 (M4 §3.2 — phases.config JSONB 스키마)
+// ─────────────────────────────────────────────
+
+/** 하이브리드 페이즈가 바인딩할 네이티브 모드 (하이브리드는 compose 계층 — 모드가 아님) */
+export type PhaseMode = 'jeopardy' | 'attack_defense' | 'koth';
+
+/** 페이즈 상태 머신 (M4 §3.1): upcoming → active → completed, skipped는 선택 */
+export type PhaseStatus = 'upcoming' | 'active' | 'completed' | 'skipped';
+
+export interface PhaseScoringConfig {
+  /** 이벤트 기본값 오버라이드 (FR-H5) */
+  strategy?: AggregateStrategy;
+  /** weighted일 때 가중치 (정수 %, 예: 40 = 예선 40%) */
+  weight?: number;
+  /** 페이즈별 정규화 (FR-H5) — 집계 전 페이즈 점수 변환 */
+  normalize?: 'none' | 'percent_of_max';
+}
+
+export interface PhaseQualifierConfig {
+  /** 상위 N팀 자동 진출 (FR-H5) */
+  advanceTopN?: number;
+  /** 또는 상위 비율 (0-100) */
+  advancePercent?: number;
+  /** 최소 점수 조건 (선택, 병행 사용 가능) */
+  minPoints?: number;
+}
+
+export interface PhaseConfig {
+  scoring?: PhaseScoringConfig;
+  qualifier?: PhaseQualifierConfig;
+  /** 병렬 트랙: 같은 order의 페이즈는 동시에 실행 (FR-H1 최소 지원) */
+  track?: string;
+  /** 페이즈 시작 보너스 (선택) — PHASE_BONUS 원장 이벤트로 기록 */
+  startBonus?: number;
 }
 
 // ─────────────────────────────────────────────
@@ -401,6 +756,46 @@ export interface ScoreBreakdown {
   koth: number;
   bonus: number;
   penalty: number;
+  /** M5 레인지 점수 합 (RANGE_* 이벤트 폴드) — 레인지 채점 활성 이벤트에서만 의미 */
+  range?: number;
+}
+
+/** 하이브리드 페이즈 엔티티 (phases 테이블 — M4 §4.1) */
+export interface Phase {
+  id: string;
+  eventId: string;
+  /** 이벤트 내 유니크 */
+  slug: string;
+  name: string;
+  mode: PhaseMode;
+  /** 실행 순서 — 같은 order = 병렬 트랙 (FR-H1 최소 지원) */
+  order: number;
+  config: PhaseConfig;
+  status: PhaseStatus;
+  scheduledStartAt: string | null;
+  scheduledEndAt: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * 페이즈 결과 스냅샷 (FR-H6 불변 — 페이즈 종료 시 1회 기록, 이후 UPDATE 금지).
+ * 점수 산출 근거는 시간 창 폴드 [startedAt, endedAt] (M4 §3.4).
+ */
+export interface PhaseSnapshot {
+  id: string;
+  phaseId: string;
+  teamId: string;
+  total: number;
+  /** 모드별 분해 (페이즈 점수의 구성) */
+  breakdown: Record<string, number>;
+  rank: number | null;
+  advanced: boolean;
+  /** 정규화 기준 (관측 최대 팀 점수) — percent_of_max 재현용 */
+  phaseMax: number | null;
+  takenAt: string;
 }
 
 export interface Announcement {
@@ -572,6 +967,61 @@ export interface UpsertScoringRulesRequest {
   rules: ScoringRule[];
 }
 
+// ── 하이브리드 페이즈 DTO (M4 §5.1/§5.2) ──
+
+/** GET /api/events/:slug/phases — {phases:[...]} 래핑 */
+export interface ListPhasesResponse {
+  phases: Phase[];
+}
+
+/** POST /api/events/:slug/phases/:phaseId/transition 본문 */
+export type PhaseTransitionAction = 'start' | 'complete' | 'skip';
+
+export interface PhaseTransitionRequest {
+  action: PhaseTransitionAction;
+}
+
+/** 페이즈 전이 응답 — 공지 자동 생성(FR-H3) + phase_started 규칙 발동(M4 §3.5.5) */
+export interface PhaseTransitionResponse {
+  phase: Phase;
+  announcement?: Announcement;
+  firedTriggers: string[];
+}
+
+/** GET /api/events/:slug/phases/:phaseId/snapshots — {snapshots:[...]} 래핑 */
+export interface ListPhaseSnapshotsResponse {
+  snapshots: PhaseSnapshot[];
+}
+
+/**
+ * POST /api/events/:slug/rules/simulate 본문 (FR-CU4 규칙 시뮬레이터).
+ * rules 생략 시 이벤트의 현재 규칙 사용. 순수 평가 — 영속화 없음.
+ */
+export interface RuleSimulateRequest {
+  rules?: ScoringRule[];
+  trigger: RuleTrigger;
+  subject: Record<string, unknown>;
+  context?: Record<string, unknown>;
+}
+
+/** 시뮬레이터 응답의 예상 채점 이벤트 (원장 미기록 — 초안 형태) */
+export interface SimulatedScoringEvent {
+  eventId: string;
+  teamId: string | null;
+  type: ScoringEventType;
+  source: ScoringSource;
+  pointsDelta: number;
+  idempotencyKey: string;
+  subject: Record<string, unknown>;
+}
+
+/** 시뮬레이터 응답 — 예상 이벤트/알림/억제 목록 (원장 미기록) */
+export interface RuleSimulateResponse {
+  events: SimulatedScoringEvent[];
+  notifications: Array<{ channel: 'feed' | 'announcement'; message: string }>;
+  suppressed: SuppressedRule[];
+}
+
 export interface ExportResponse {
   schemaVersion: number;
   exportedAt: string;
@@ -604,6 +1054,8 @@ export interface WsLeaderboardMessage {
   seq: number;
   eventSlug: string;
   entries: LeaderboardEntry[];
+  /** 페이즈별 리더보드 갱신 시 해당 페이즈 ID (통합 리더보드는 생략) — M4 §5.3 */
+  phaseId?: string;
 }
 
 export interface WsFeedItem {
@@ -675,6 +1127,24 @@ export const DEFAULT_EVENT_CONFIG: EventConfig = {
     holdRatePerSec: 1,
     captureToken: { enabled: false, ttlSec: 300, bonus: 50 },
   },
+  hybrid: {
+    aggregateStrategy: 'sum',
+    autoAdvance: true,
+  },
+  // M5 기본값 — engines/cyberRange.ts DEFAULT_CYBER_RANGE_CONFIG,
+  // engines/training.ts DEFAULT_TRAINING_CONFIG와 동일 (단일 진실 원천 유지)
+  cyberRange: {
+    instanceTtl: { idleStopMin: 60, destroyHr: 12 },
+    maxConcurrentEnvironments: 1,
+    quotas: { cpu: '1', memoryMb: 512, diskMb: 1024 },
+    overrunPolicy: 'restart',
+    scoring: { enabled: true, uptimeBonusPerHour: 10, quotaPenaltyPoints: 5 },
+  },
+  training: {
+    paths: [],
+    hintPolicy: 'free',
+    excludeFromAggregate: true,
+  },
   rateLimits: { submissionsPerMinPerTeam: 60 },
 };
 
@@ -732,6 +1202,57 @@ export const decayConfigSchema = z.object({
     .optional(),
 });
 
+// ── M5: Cyber Range / Training 입력 Zod 스키마 (plan §3.1.6/§3.2.5) ──────
+// 이벤트 경로의 런타임 검증 (NFR-6) — 컴파일 타임 타입은 JSON 입력에서
+// 소거되므로 API 경계에서 값 범위/열거형을 강제한다. 제네릭 설정 검증용이며,
+// 라우트 본문 검증 스키마는 engines/cyberRange.ts, engines/training.ts가
+// 소유한다 (제약치는 미러링 — 변경 시 동기화).
+
+/** 정답 공개 게이팅 입력 스키마 (FR-T3) */
+export const solutionRevealPolicyInputSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('after_solve') }),
+  z.object({
+    type: z.literal('after_attempts'),
+    threshold: z.number().int().min(1).max(1000),
+  }),
+  z.object({ type: z.literal('time'), at: z.string().datetime() }),
+  z.object({ type: z.literal('manual') }),
+]);
+
+/** 학습 경로 입력 스키마 (FR-T3) — events.config.training.paths 원소 */
+export const trainingPathInputSchema = z.object({
+  slug: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-z0-9][a-z0-9-]*$/, 'slug must be lowercase alphanumeric with dashes'),
+  name: z.string().min(1).max(200),
+  description: z.string().max(2000).nullish(),
+  difficulty: z.enum(['beginner', 'intermediate', 'advanced', 'expert', 'master']),
+  challenges: z
+    .array(
+      z.object({
+        challengeId: z.string().uuid(),
+        order: z.number().int().min(1).max(1000),
+        solutionReveal: solutionRevealPolicyInputSchema,
+      }),
+    )
+    .max(200),
+  xpPolicy: z
+    .object({
+      solveXp: z.number().int().min(0).max(100000),
+      revealXp: z.number().int().min(0).max(100000),
+    })
+    .optional(),
+});
+
+/** 노드/집계 쿼터 입력 스키마 (FR-C3) — cpu는 docker CPUShares 문자열 */
+export const rangeQuotaInputSchema = z.object({
+  cpu: z.string().min(1).max(20).optional(),
+  memoryMb: z.number().int().positive().max(1048576).optional(),
+  diskMb: z.number().int().positive().max(10485760).optional(),
+});
+
 export const eventConfigInputSchema = z.object({
   teamPlay: z.enum(['team', 'individual', 'both']).optional(),
   jeopardy: z
@@ -761,6 +1282,15 @@ export const eventConfigInputSchema = z.object({
           destroyHr: z.number().int().min(1).max(168).optional(),
         })
         .optional(),
+      // M2 공격 채점 확장 (H-1/Finding 4) — 공격 배점/증거 검증/레이트 리밋
+      basePointsPerAttack: z.number().int().min(1).max(100000).optional(),
+      attackEvidenceRegex: z.string().min(1).max(500).optional(),
+      rateLimits: z
+        .object({
+          attacksPerMinPerTeam: z.number().int().min(1).max(10000).optional(),
+          restartsPerMinPerTeam: z.number().int().min(1).max(10000).optional(),
+        })
+        .optional(),
     })
     .optional(),
   koth: z
@@ -779,6 +1309,59 @@ export const eventConfigInputSchema = z.object({
           intervalMin: z.number().int().min(1).max(10080).optional(),
         })
         .optional(),
+      // M3 확장 (FR-K8/M-2) — 자동 해제 유예/캡처 레이트 리밋
+      autoReleaseGraceMin: z.number().int().min(1).max(1440).optional(),
+      rateLimits: z
+        .object({
+          capturesPerMinPerTeam: z.number().int().min(1).max(10000).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  hybrid: z
+    .object({
+      aggregateStrategy: z
+        .enum(['sum', 'weighted', 'carry_forward', 'replacement'])
+        .optional(),
+      autoAdvance: z.boolean().optional(),
+    })
+    .optional(),
+  // M5 Cyber Range (FR-C1..C4) — 부분 지정 허용, 기본값은 DEFAULT_EVENT_CONFIG
+  cyberRange: z
+    .object({
+      instanceTtl: z
+        .object({
+          idleStopMin: z.number().int().min(1).max(1440).optional(),
+          destroyHr: z.number().int().min(1).max(168).optional(),
+        })
+        .optional(),
+      maxConcurrentEnvironments: z.number().int().min(1).max(1000).optional(),
+      quotas: rangeQuotaInputSchema.optional(),
+      overrunPolicy: z.enum(['restart', 'destroy', 'notify']).optional(),
+      scoring: z
+        .object({
+          enabled: z.boolean().optional(),
+          uptimeBonusPerHour: z.number().int().min(0).max(100000).optional(),
+          quotaPenaltyPoints: z.number().int().min(0).max(100000).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  // M5 Training (FR-T1..T5) — 경로는 이벤트 콘텐츠이므로 설정 내 저장
+  training: z
+    .object({
+      paths: z.array(trainingPathInputSchema).max(200).optional(),
+      hintPolicy: z.enum(['free', 'cost_xp']).optional(),
+      xpCurve: z
+        .object({
+          levelThresholds: z
+            .array(z.number().int().min(0).max(10000000))
+            .min(1)
+            .max(20)
+            .optional(),
+        })
+        .optional(),
+      excludeFromAggregate: z.boolean().optional(),
     })
     .optional(),
   rateLimits: z
@@ -786,6 +1369,128 @@ export const eventConfigInputSchema = z.object({
       submissionsPerMinPerTeam: z.number().int().min(1).max(10000).optional(),
     })
     .optional(),
+});
+
+// ── M4: 규칙 DSL / 페이즈 설정 Zod 입력 스키마 ────────────────────────────
+// 이벤트 경로의 런타임 검증 (NFR-6) — 컴파일 타임 타입은 JSON 입력에서
+// 소거되므로 API 경계에서 값 범위/열거형을 강제한다.
+
+export const ruleLimitsSchema = z.object({
+  maxActivationsPerTrigger: z.number().int().min(1).max(100000).optional(),
+  maxPointsPerHour: z.number().int().min(0).max(10000000).optional(),
+});
+
+export const ruleConditionSchema = z.union([
+  z.object({
+    field: z.literal('category'),
+    op: z.enum(['eq', 'in']),
+    value: z.union([z.string(), z.array(z.string())]),
+  }),
+  z.object({
+    field: z.literal('points'),
+    op: z.enum(['gte', 'lte', 'eq']),
+    value: z.number(),
+  }),
+  z.object({
+    field: z.literal('tag'),
+    op: z.literal('eq'),
+    value: z.string(),
+  }),
+  z.object({
+    field: z.literal('team'),
+    op: z.literal('eq'),
+    value: z.string(),
+  }),
+  z.object({
+    field: z.literal('timeWindow'),
+    op: z.literal('within'),
+    value: z.object({
+      startMin: z.number().int().min(0),
+      endMin: z.number().int().min(0).optional(),
+    }),
+  }),
+  z.object({
+    field: z.literal('count'),
+    op: z.literal('gte'),
+    value: z.number().int().min(0),
+  }),
+]);
+
+export const ruleEffectSchema = z.union([
+  z.object({ type: z.literal('add_points'), points: z.number().int() }),
+  z.object({
+    type: z.literal('multiply'),
+    factor: z.number().positive(),
+    applyTo: z.enum(['submission', 'team_total']),
+  }),
+  z.object({
+    type: z.literal('set_bonus'),
+    bonus: z.string().min(1),
+    points: z.number().int(),
+  }),
+  z.object({ type: z.literal('decay_apply'), decay: decayConfigSchema }),
+  z.object({
+    type: z.literal('notify'),
+    channel: z.enum(['feed', 'announcement']),
+    message: z.string(),
+  }),
+  z.object({
+    type: z.literal('emit_trigger'),
+    trigger: z.enum([
+      'flag_submitted',
+      'service_check_ok',
+      'service_check_fail',
+      'hill_captured',
+      'hill_released',
+      'phase_started',
+      'time_elapsed',
+      'manual',
+    ]),
+    subjectOverrides: z.record(z.string(), z.unknown()).optional(),
+  }),
+]);
+
+/** 확장된 채점 규칙 입력 스키마 (priority/limits/emit_trigger 포함 — M4 §4.3) */
+export const scoringRuleInputSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().min(1).max(200),
+  enabled: z.boolean(),
+  trigger: z.enum([
+    'flag_submitted',
+    'service_check_ok',
+    'service_check_fail',
+    'hill_captured',
+    'hill_released',
+    'phase_started',
+    'time_elapsed',
+    'manual',
+  ]),
+  conditions: z.array(ruleConditionSchema),
+  effects: z.array(ruleEffectSchema),
+  version: z.number().int().min(1),
+  priority: z.number().int().min(0).max(1000).optional(),
+  limits: ruleLimitsSchema.optional(),
+});
+
+export const phaseScoringConfigSchema = z.object({
+  strategy: z.enum(['sum', 'weighted', 'carry_forward', 'replacement']).optional(),
+  /** 정수 % (예: 40 = 예선 40%) — M4 §3.2 검증 규칙 */
+  weight: z.number().int().min(1).max(1000).optional(),
+  normalize: z.enum(['none', 'percent_of_max']).optional(),
+});
+
+export const phaseQualifierConfigSchema = z.object({
+  advanceTopN: z.number().int().min(1).optional(),
+  advancePercent: z.number().int().min(1).max(100).optional(),
+  minPoints: z.number().int().optional(),
+});
+
+/** 페이즈 설정 (phases.config JSONB) 검증 스키마 — M4 §3.2 */
+export const phaseConfigSchema = z.object({
+  scoring: phaseScoringConfigSchema.optional(),
+  qualifier: phaseQualifierConfigSchema.optional(),
+  track: z.string().min(1).max(100).optional(),
+  startBonus: z.number().int().optional(),
 });
 
 /**
@@ -801,6 +1506,9 @@ export function mergeEventConfig(partial?: DeepPartial<EventConfig>): EventConfi
     jeopardy: deepMergeConfig(d.jeopardy!, parsed.jeopardy),
     attackDefense: deepMergeConfig(d.attackDefense!, parsed.attackDefense),
     koth: deepMergeConfig(d.koth!, parsed.koth),
+    hybrid: deepMergeConfig(d.hybrid!, parsed.hybrid),
+    cyberRange: deepMergeConfig(d.cyberRange!, parsed.cyberRange),
+    training: deepMergeConfig(d.training!, parsed.training),
     rateLimits: deepMergeConfig(d.rateLimits, parsed.rateLimits),
   };
 }

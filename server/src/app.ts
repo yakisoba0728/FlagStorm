@@ -34,6 +34,13 @@ import { teamRoutes } from './api/teams.js';
 import { challengeRoutes } from './api/challenges.js';
 import { submissionRoutes } from './api/submissions.js';
 import { announcementRoutes } from './api/announcements.js';
+import { servicesRoutes } from './api/services.js';
+import { hillsRoutes } from './api/hills.js';
+import { phasesRoutes } from './api/phases.js';
+import { rulesRoutes } from './api/rules.js';
+import { rangesRoutes } from './api/ranges.js';
+import { trainingRoutes } from './api/training.js';
+import type { InstanceManager, RunnerProvider } from './providers/index.js';
 
 /**
  * Jeopardy 엔진 소비 계약 (Stream B 구현체이므로 이 인터페이스를 만족해야 한다).
@@ -82,6 +89,19 @@ export interface AppDeps {
   rulesEvaluator: RulesEvaluator;
   publisher: RealtimePublisher;
   leaderboard: LeaderboardService;
+  /**
+   * A&D 인스턴스 수명주기 매니저 (선택 — M2). servicesRoutes가 소비한다:
+   * 프로덕션은 index.ts에서 InstanceManager(DockerProvider +
+   * drizzleInstanceStore)를 주입하고, 테스트는 fake 프로바이더 기반 매니저를
+   * 주입한다. 미지정 시 서비스 행만 관리한다 (인스턴스 지연 생성 생략).
+   */
+  instanceManager?: InstanceManager;
+  /**
+   * 선택적 프로바이더 참조 (M5). rangesRoutes가 스냅샷/엔드포인트 조회에
+   * 소비한다 (SnapshotCapableProvider — snapshotInstance 미구현 프로바이더는
+   * 메타데이터 전용 스냅샷으로 폴백). 미지정 시 라우트는 행만 관리한다.
+   */
+  provider?: RunnerProvider;
   /**
    * 이벤트가 live/scoring으로 전이될 때 호출되는 선택적 훅 (ADR-004 내구성).
    * index.ts는 리더보드 원장 복원 + 스냅샷 스케줄러 등록에 사용한다.
@@ -189,6 +209,18 @@ export function buildApp(deps: AppDeps, options: AppOptions): FastifyInstance {
   app.register(challengeRoutes(deps, options), { prefix: '/api' });
   app.register(submissionRoutes(deps, options), { prefix: '/api' });
   app.register(announcementRoutes(deps, options), { prefix: '/api' });
+  // M2 (Attack & Defense) / M3 (King of the Hill) — 이벤트 스코프 모드 라우트
+  app.register(servicesRoutes(deps), { prefix: '/api' });
+  app.register(hillsRoutes(deps, options), { prefix: '/api' });
+  // M4 (하이브리드 페이즈 / 선언적 채점 규칙) 라우트 — 등록은 buildApp이 담당한다
+  // (테스트는 registerPhasesRoutes/registerRulesRoutes 편의 래퍼 사용 가능)
+  app.register(phasesRoutes(deps, options), { prefix: '/api' });
+  app.register(rulesRoutes(deps, options), { prefix: '/api' });
+  // M5 (사이버 레인지 / 트레이닝) 라우트 — RangesDeps의 선택 의존
+  // (instanceManager/provider)은 index.ts가 deps에 주입한다. 미주입 시
+  // 라우트는 행만 관리하는 축소 모드로 동작한다.
+  app.register(rangesRoutes(deps), { prefix: '/api' });
+  app.register(trainingRoutes(deps), { prefix: '/api' });
 
   return app;
 }

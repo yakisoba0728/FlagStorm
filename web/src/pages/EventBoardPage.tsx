@@ -88,6 +88,41 @@ export default function EventBoardPage() {
           </p>
         </div>
         <nav className="app-nav" aria-label={t('board.heading')}>
+          {/* 모드별 진입 (리뷰 MEDIUM: A&D/KoTH 페이지 고아 링크 수정) —
+              이벤트 modes에 따라 조건부 링크. hybrid는 두 모드를 모두 포함 */}
+          {(event.modes.includes('attack_defense') ||
+            event.modes.includes('hybrid')) && (
+            <Link
+              to={`/events/${event.slug}/attack-defense`}
+              className="btn btn-small"
+            >
+              {t('ad.heading')}
+            </Link>
+          )}
+          {(event.modes.includes('koth') || event.modes.includes('hybrid')) && (
+            <Link
+              to={`/events/${event.slug}/king-of-the-hill`}
+              className="btn btn-small"
+            >
+              {t('koth.heading')}
+            </Link>
+          )}
+          {event.modes.includes('cyber_range') && (
+            <Link
+              to={`/events/${event.slug}/range`}
+              className="btn btn-small"
+            >
+              {t('range.heading')}
+            </Link>
+          )}
+          {event.modes.includes('training') && (
+            <Link
+              to={`/events/${event.slug}/training`}
+              className="btn btn-small"
+            >
+              {t('training.heading')}
+            </Link>
+          )}
           <Link to={`/events/${event.slug}/leaderboard`} className="btn btn-small">
             {t('leaderboard.heading')}
           </Link>

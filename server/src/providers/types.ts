@@ -71,12 +71,23 @@ export interface HealthProbeResult {
 }
 
 /**
+ * 인스턴스 스냅샷 결과 (M5 레인지 FR-C2 — snapshotInstance의 반환).
+ * ref는 프로바이더 참조(복원 가능 지점), metadata는 재현 정보(spec/env 등).
+ */
+export interface InstanceSnapshot {
+  /** 프로바이더 참조 (docker: 커밋 이미지, local: 메타데이터 참조 키) */
+  ref: string;
+  metadata: Record<string, unknown>;
+}
+
+/**
  * 모든 프로바이더가 만족해야 하는 계약.
  *
  * 오류 정책: 원시 프로바이더 오류(docker HTTP 등)를 호출자에게 그대로 던지지 않는다.
  * - createInstance/restartInstance 실패 → status='error' + error 메시지인 핸들 반환.
  * - destroyInstance는 멱등 (이미 없는 리소스 → 정상 반환).
  * - healthCheck는 예외 대신 {ok:false} 결과 반환.
+ * - snapshotInstance 실패 → 메타데이터 전용 스냅샷으로 폴백 (예외 대신).
  */
 export interface RunnerProvider {
   readonly kind: ProviderKind;
@@ -93,4 +104,10 @@ export interface RunnerProvider {
    * 미구현 시 InstanceManager는 DB 상태만 'stopped'로 강등한다.
    */
   stopInstance?(id: string): Promise<InstanceHandle>;
+  /**
+   * 인스턴스 상태 스냅샷 (M5 레인지 — plan §3.1.2). 선택 메서드 —
+   * 미구현 시 호출자는 메타데이터 전용 스냅샷으로 폴백한다.
+   * 스냅샷으로 리셋: 호출자가 ref/metadata(스펙)에서 인스턴스를 재생성한다.
+   */
+  snapshotInstance?(id: string): Promise<InstanceSnapshot>;
 }

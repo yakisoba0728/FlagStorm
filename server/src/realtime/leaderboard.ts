@@ -9,13 +9,20 @@
  * 집계의 단일 진원지는 채점 원장(scoring_events)이며, Redis는 파생 뷰다.
  * restoreFromLedger로 언제든 원장에서 재구축 가능 (NFR-2 리플레이 동일성).
  */
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Redis } from 'ioredis';
 import type { LeaderboardEntry, ScoreBreakdown } from '@flagstorm/shared';
-import { challenges, events, scoreSnapshots, scoringEvents, teams } from '../db/schema.js';
+import {
+  challenges,
+  events,
+  phases,
+  scoreSnapshots,
+  scoringEvents,
+  teams,
+} from '../db/schema.js';
 import { computeRank, EMPTY_BREAKDOWN, scoringTypeToBucket } from './helpers.js';
-import type { LeaderboardService } from './types.js';
+import type { LeaderboardService, RealtimePublisher } from './types.js';
 
 /** 리더보드 서비스 추가 메서드 — WS/API 계층이 slug→id 해석에 사용 (계약 확장, 하위 호환) */
 export interface LeaderboardExtras {
@@ -31,7 +38,57 @@ export interface LeaderboardExtras {
   challengeExists(eventId: string, challengeSlug: string): Promise<boolean>;
 }
 
-export type LeaderboardServiceFull = LeaderboardService & LeaderboardExtras;
+/**
+ * 페이즈별 리더보드 확장 (M4 T7, §5.3) — 하이브리드 이벤트용 선택 메서드.
+ * 점수 산출 근거는 시간 창 원장 폴드(진실 원천: scoring_events — ADR-004
+ * 리플레이 동일성). Redis 증분 페이즈 키 대신 쿼리 타임 폴드를 쓰는 이유:
+ * - 채점 경로 호출자(제출/언덕/워커) 전부에 phaseSlug 스탬핑을 요구하지 않는다.
+ * - 같은 원장에서 재현 가능 (§3.4 스냅샷과 동일한 진실 원천).
+ */
+export interface PhaseLeaderboardExtras {
+  /**
+   * 페이즈별 리더보드 — 시간 창 [startedAt, endedAt(또는 now)] 원장 폴드.
+   * upcoming 페이즈는 빈 항목. 이벤트/페이즈 미발견 시 빈 결과(phaseId null).
+   */
+  getPhaseLeaderboard(
+    eventSlug: string,
+    phaseSlug: string,
+    myTeamId?: string,
+  ): Promise<{
+    updatedAt: string;
+    entries: LeaderboardEntry[];
+    myTeam: LeaderboardEntry | null;
+    phaseId: string | null;
+    phaseSlug: string;
+  }>;
+  /** 이벤트의 현재 진행 중(active) 페이즈 — 여러 개면 order 최솟값 (없으면 null) */
+  getActivePhase(
+    eventSlug: string,
+  ): Promise<{ id: string; slug: string; name: string } | null>;
+}
+
+export type LeaderboardServiceFull = LeaderboardService &
+  LeaderboardExtras &
+  PhaseLeaderboardExtras;
+
+/**
+ * 페이즈별 리더보드를 발행한다 (M4 §5.3 — WS phaseId).
+ * 채점 경로(제출/전이/워커)가 페이즈 점수 갱신 후 호출: 서비스에서 페이즈
+ * 리더보드를 조회해 publisher.publishLeaderboard(slug, entries, phaseId)로
+ * 브로드캐스트한다. 서비스가 페이즈 메서드를 제공하지 않으면 no-op (호환).
+ */
+export async function publishPhaseLeaderboard(
+  service: LeaderboardService,
+  publisher: RealtimePublisher,
+  eventSlug: string,
+  phaseSlug: string,
+  myTeamId?: string,
+): Promise<void> {
+  const extras = service as Partial<PhaseLeaderboardExtras>;
+  if (!extras.getPhaseLeaderboard) return;
+  const lb = await extras.getPhaseLeaderboard(eventSlug, phaseSlug, myTeamId);
+  await publisher.publishLeaderboard(eventSlug, lb.entries, lb.phaseId ?? undefined);
+}
 
 /** 주기적 snapshot 스케줄러 핸들 — ADR-004 "Redis 증분 + Postgres 스냅샷" 런타임 */
 export interface SnapshotScheduler {
@@ -260,6 +317,128 @@ export function createLeaderboardService<
         .where(and(eq(challenges.eventId, eventId), eq(challenges.slug, challengeSlug)))
         .limit(1);
       return rows.length > 0;
+    },
+
+    // ── M4 T7: 페이즈별 리더보드 (§5.3 — 시간 창 원장 폴드) ──────────
+
+    async getActivePhase(eventSlug) {
+      const evRows = await db
+        .select({ id: events.id })
+        .from(events)
+        .where(eq(events.slug, eventSlug))
+        .limit(1);
+      const ev = evRows[0];
+      if (!ev) return null;
+      const rows = await db
+        .select({ id: phases.id, slug: phases.slug, name: phases.name })
+        .from(phases)
+        .where(and(eq(phases.eventId, ev.id), eq(phases.status, 'active')))
+        .orderBy(asc(phases.order), asc(phases.slug))
+        .limit(1);
+      const row = rows[0];
+      return row ? { id: row.id, slug: row.slug, name: row.name } : null;
+    },
+
+    async getPhaseLeaderboard(eventSlug, phaseSlug, myTeamId) {
+      const empty = {
+        updatedAt: new Date().toISOString(),
+        entries: [] as LeaderboardEntry[],
+        myTeam: null as LeaderboardEntry | null,
+        phaseId: null as string | null,
+        phaseSlug,
+      };
+      const evRows = await db
+        .select({ id: events.id, slug: events.slug })
+        .from(events)
+        .where(eq(events.slug, eventSlug))
+        .limit(1);
+      const ev = evRows[0];
+      if (!ev) return empty;
+      const phaseRows = await db
+        .select()
+        .from(phases)
+        .where(and(eq(phases.eventId, ev.id), eq(phases.slug, phaseSlug)))
+        .limit(1);
+      const phase = phaseRows[0];
+      if (!phase) return empty;
+
+      // upcoming: 아직 점수 없음 (빈 항목 — 관전 화면이 빈 표를 그리도록)
+      if (phase.status === 'upcoming') {
+        return { ...empty, phaseId: phase.id };
+      }
+
+      // 시간 창: [startedAt(또는 예정/생성), endedAt(완료) 또는 now(진행 중)]
+      const startedAt = phase.startedAt ?? phase.scheduledStartAt ?? phase.createdAt;
+      const endedAt = phase.endedAt ?? new Date();
+      const rows = await db
+        .select({
+          teamId: scoringEvents.teamId,
+          type: scoringEvents.type,
+          pointsDelta: scoringEvents.pointsDelta,
+        })
+        .from(scoringEvents)
+        .where(
+          and(
+            eq(scoringEvents.eventId, ev.id),
+            sql`${scoringEvents.createdAt} >= ${startedAt}`,
+            sql`${scoringEvents.createdAt} <= ${endedAt}`,
+          ),
+        )
+        .orderBy(asc(scoringEvents.id));
+
+      // 팀별 폴드 (정수 합산 — 결정적)
+      const byTeam = new Map<
+        string,
+        { total: number; breakdown: ScoreBreakdown }
+      >();
+      for (const row of rows) {
+        if (!row.teamId) continue;
+        let acc = byTeam.get(row.teamId);
+        if (!acc) {
+          acc = { total: 0, breakdown: { ...EMPTY_BREAKDOWN } };
+          byTeam.set(row.teamId, acc);
+        }
+        acc.total += row.pointsDelta;
+        const bucket = scoringTypeToBucket(row.type, row.pointsDelta);
+        acc.breakdown[bucket] = (acc.breakdown[bucket] ?? 0) + row.pointsDelta;
+      }
+
+      // 팀 메타 일괄 조회 (N+1 방지 — getLeaderboard와 동일 패턴)
+      const teamRows = await db
+        .select({ id: teams.id, slug: teams.slug, name: teams.name })
+        .from(teams)
+        .where(eq(teams.eventId, ev.id));
+      const metaById = new Map(teamRows.map((t) => [t.id, t]));
+
+      const pairs = [...byTeam.entries()].map(([teamId, acc]) => ({
+        teamId,
+        total: acc.total,
+      }));
+      const ranks = computeRank(pairs);
+
+      const entries: LeaderboardEntry[] = pairs.map((p, i) => {
+        const acc = byTeam.get(p.teamId)!;
+        const meta = metaById.get(p.teamId);
+        return {
+          rank: ranks[i],
+          teamId: p.teamId,
+          teamSlug: meta?.slug ?? p.teamId,
+          teamName: meta?.name ?? p.teamId,
+          total: p.total,
+          breakdown: acc.breakdown,
+        };
+      });
+
+      const myTeam = myTeamId
+        ? (entries.find((e) => e.teamId === myTeamId) ?? null)
+        : null;
+      return {
+        updatedAt: new Date().toISOString(),
+        entries,
+        myTeam,
+        phaseId: phase.id,
+        phaseSlug,
+      };
     },
   };
 }

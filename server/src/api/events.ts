@@ -2,18 +2,23 @@
  * 이벤트(대회) API — 목록/생성/조회/수정 + 리더보드 위임 + JSON export (FR-O1, FR-P3).
  */
 import { z } from 'zod';
-import { asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, type SQL } from 'drizzle-orm';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import {
   EVENT_STATUS_TRANSITIONS,
   deepMergeConfig,
   mergeEventConfig,
+  rangeQuotaInputSchema,
+  scoringRuleInputSchema,
+  trainingPathInputSchema,
   type CompetitionMode,
   type DeepPartial,
   type EventConfig,
+  type EventStatus,
   type ExportResponse,
   type LeaderboardResponse,
   type ScoringRule,
+  type User,
 } from '@flagstorm/shared';
 import {
   auditLog,
@@ -28,7 +33,15 @@ import {
   users,
 } from '../db/schema.js';
 import type { AppDeps, AppOptions } from '../app.js';
-import { mapChallenge, mapEvent, mapScoringEvent, mapService, mapSubmission, mapTeam } from './mappers.js';
+import {
+  mapChallenge,
+  mapEvent,
+  mapEventForPublic,
+  mapScoringEvent,
+  mapService,
+  mapSubmission,
+  mapTeam,
+} from './mappers.js';
 import { assertEventWriter, badRequest, findEventBySlug, findUserTeamsInEvent } from './helpers.js';
 import { requireAuth, requireRole } from './auth.js';
 
@@ -51,6 +64,35 @@ const STATUSES = [
 ] as const satisfies ReadonlyArray<keyof typeof EVENT_STATUS_TRANSITIONS>;
 
 export const EVENT_SLUG_RE = /^[a-z0-9-]{3,40}$/;
+
+/**
+ * 비라이터(관전 모드)에게 목록에서 기본 노출되는 상태 (NFR-6).
+ * draft/archived는 숨겨진다 — 작성자/organizer/admin은 전체 상태를 볼 수 있다.
+ */
+const PUBLIC_LIST_STATUSES = [
+  'published',
+  'live',
+  'scoring',
+  'finished',
+] as const satisfies ReadonlyArray<EventStatus>;
+
+/** 역할 기반 이벤트 라이터: organizer/admin (생성자 판정은 isEventWriter 참고) */
+function isWriterRole(user: User | null | undefined): boolean {
+  return user?.role === 'organizer' || user?.role === 'admin';
+}
+
+/**
+ * 이벤트 쓰기 권한 — assertEventWriter와 동일한 술어(읽기 경로 형태 프로젝션용):
+ * organizer/admin 역할 또는 이벤트 생성자. 비라이터에는 축소된 공개 형태를 반환한다.
+ */
+function isEventWriter(
+  user: User | null | undefined,
+  event?: { createdBy: string },
+): boolean {
+  if (!user) return false;
+  if (isWriterRole(user)) return true;
+  return event ? event.createdBy === user.id : false;
+}
 
 export const decaySchema = z.object({
   type: z.enum(['none', 'linear', 'step']),
@@ -94,6 +136,17 @@ export const eventConfigSchema = z.object({
         })
         .partial()
         .optional(),
+      // M2 공격 채점 확장 (H-1/Finding 4) — 요청 스키마에서 제거된 basePoints를
+      // 이벤트 설정에서 파생 + 증거 자동 검증 (공격 제출 핸들러 소비)
+      basePointsPerAttack: z.number().int().positive().max(100000).optional(),
+      attackEvidenceRegex: z.string().min(1).max(500).optional(),
+      // M-2: 공격/재시작 팀당 레이트 리밋 (미지정 시 라우트 기본값)
+      rateLimits: z
+        .object({
+          attacksPerMinPerTeam: z.number().int().positive().max(10000).optional(),
+          restartsPerMinPerTeam: z.number().int().positive().max(10000).optional(),
+        })
+        .optional(),
     })
     .optional(),
   koth: z
@@ -111,6 +164,54 @@ export const eventConfigSchema = z.object({
         .object({ enabled: z.boolean(), intervalMin: z.number().int().positive() })
         .partial()
         .optional(),
+      // FR-K8: AFK 홀더 자동 해제 유예 기간(분) — 미지정 시 워커 기본 10분
+      autoReleaseGraceMin: z.number().int().positive().max(1440).optional(),
+      // M-2: 캡처 팀당 레이트 리밋 (미지정 시 라우트 기본값)
+      rateLimits: z
+        .object({
+          capturesPerMinPerTeam: z.number().int().positive().max(10000).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  // M5 Cyber Range (FR-C1..C4) — shared eventConfigInputSchema와 동일 형태
+  // (부분 지정 허용, 기본값은 mergeEventConfig/DEFAULT_EVENT_CONFIG이 채움)
+  cyberRange: z
+    .object({
+      instanceTtl: z
+        .object({
+          idleStopMin: z.number().int().min(1).max(1440).optional(),
+          destroyHr: z.number().int().min(1).max(168).optional(),
+        })
+        .optional(),
+      maxConcurrentEnvironments: z.number().int().min(1).max(1000).optional(),
+      quotas: rangeQuotaInputSchema.optional(),
+      overrunPolicy: z.enum(['restart', 'destroy', 'notify']).optional(),
+      scoring: z
+        .object({
+          enabled: z.boolean().optional(),
+          uptimeBonusPerHour: z.number().int().min(0).max(100000).optional(),
+          quotaPenaltyPoints: z.number().int().min(0).max(100000).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+  // M5 Training (FR-T1..T5) — shared eventConfigInputSchema와 동일 형태
+  // (경로는 이벤트 콘텐츠이므로 설정 내 저장)
+  training: z
+    .object({
+      paths: z.array(trainingPathInputSchema).max(200).optional(),
+      hintPolicy: z.enum(['free', 'cost_xp']).optional(),
+      xpCurve: z
+        .object({
+          levelThresholds: z
+            .array(z.number().int().min(0).max(10000000))
+            .min(1)
+            .max(20)
+            .optional(),
+        })
+        .optional(),
+      excludeFromAggregate: z.boolean().optional(),
     })
     .optional(),
   rateLimits: z
@@ -121,82 +222,10 @@ export const eventConfigSchema = z.object({
     .optional(),
 });
 
-/** RuleCondition (shared 타입) — field별 판별 유니온 zod 버전 */
-const ruleConditionSchema = z.discriminatedUnion('field', [
-  z.object({
-    field: z.literal('category'),
-    op: z.enum(['eq', 'in']),
-    value: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-  }),
-  z.object({
-    field: z.literal('points'),
-    op: z.enum(['gte', 'lte', 'eq']),
-    value: z.number(),
-  }),
-  z.object({
-    field: z.literal('tag'),
-    op: z.literal('eq'),
-    value: z.string().min(1),
-  }),
-  z.object({
-    field: z.literal('team'),
-    op: z.literal('eq'),
-    value: z.string().min(1),
-  }),
-  z.object({
-    field: z.literal('timeWindow'),
-    op: z.literal('within'),
-    value: z.object({
-      startMin: z.number().min(0),
-      endMin: z.number().min(0).optional(),
-    }),
-  }),
-  z.object({
-    field: z.literal('count'),
-    op: z.literal('gte'),
-    value: z.number().int().min(0),
-  }),
-]);
-
-/** RuleEffect (shared 타입) — type별 판별 유니온 zod 버전 */
-const ruleEffectSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('add_points'), points: z.number().int() }),
-  z.object({
-    type: z.literal('multiply'),
-    factor: z.number().min(0.1).max(10),
-    applyTo: z.enum(['submission', 'team_total']),
-  }),
-  z.object({
-    type: z.literal('set_bonus'),
-    bonus: z.string().min(1),
-    points: z.number().int(),
-  }),
-  z.object({ type: z.literal('decay_apply'), decay: decaySchema }),
-  z.object({
-    type: z.literal('notify'),
-    channel: z.enum(['feed', 'announcement']),
-    message: z.string().min(1).max(2000),
-  }),
-]);
-
-const scoringRuleSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  enabled: z.boolean(),
-  trigger: z.enum([
-    'flag_submitted',
-    'service_check_ok',
-    'service_check_fail',
-    'hill_captured',
-    'hill_released',
-    'phase_started',
-    'time_elapsed',
-    'manual',
-  ]),
-  conditions: z.array(ruleConditionSchema),
-  effects: z.array(ruleEffectSchema),
-  version: z.number().int().positive(),
-});
+// 채점 규칙 검증은 shared의 scoringRuleInputSchema를 사용한다 (m4 통합):
+// 로컬 스키마는 priority/limits/emit_trigger 필드가 없어 PATCH 시 유실되는
+// 결함이 있었다. decaySchema는 jeopardy 설정(decayDefault)에서 계속
+// 사용되므로 유지한다.
 
 /** PATCH /api/events/:slug/status 전용 본문 */
 const statusSchema = z.object({ status: z.enum(STATUSES) });
@@ -218,7 +247,8 @@ const patchEventSchema = z.object({
   description: z.string().max(20000).nullable().optional(),
   modes: z.array(z.enum(MODES)).min(1).optional(),
   config: eventConfigSchema.optional(),
-  scoringRules: z.array(scoringRuleSchema).optional(),
+  // m4 통합: shared 확장 스키마 — priority/limits/emit_trigger 보존
+  scoringRules: z.array(scoringRuleInputSchema).optional(),
   defaultLocale: z.enum(['ko', 'en']).optional(),
   eventDomain: z.string().min(1).max(253).nullable().optional(),
   startsAt: z.string().datetime().nullable().optional(),
@@ -232,19 +262,36 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
 
   return async function eventPlugin(app: FastifyInstance) {
     // GET /api/events?status=... — 공개 읽기 (관전 모드, 비로그인 허용)
+    // NFR-6: 비라이터(비로그인/player/author)에게 draft/archived를 숨긴다 —
+    // 기본 노출은 공개 상태만. 생성자는 자기 이벤트를 상태와 무관하게 볼 수 있고,
+    // 비라이터에는 축소된 공개 형태(mapEventForPublic)를 반환한다.
     app.get('/events', async (req) => {
       const query = z
         .object({ status: z.enum(STATUSES).optional() })
         .safeParse(req.query);
       if (!query.success) throw badRequest(app, query.error);
-      const rows = query.data.status
+      const user = req.user;
+      const requested = query.data.status;
+      const conditions: Array<SQL | undefined> = [];
+      if (requested) conditions.push(eq(events.status, requested));
+      if (!isWriterRole(user)) {
+        const publicOnly = inArray(events.status, [...PUBLIC_LIST_STATUSES]);
+        conditions.push(
+          user ? or(publicOnly, eq(events.createdBy, user.id)) : publicOnly,
+        );
+      }
+      const where = and(...conditions);
+      const rows = where
         ? await db
             .select()
             .from(events)
-            .where(eq(events.status, query.data.status))
+            .where(where)
             .orderBy(desc(events.createdAt))
         : await db.select().from(events).orderBy(desc(events.createdAt));
-      return { events: rows.map(mapEvent) };
+      // 비라이터: 축소된 공개 형태 / 라이터(organizer/admin·생성자): 전체 형태
+      return {
+        events: rows.map((row) => mapEventForPublic(row, isEventWriter(user, row))),
+      };
     });
 
     // POST /api/events — 인증된 모든 역할 (생성자가 createdBy가 됨)
@@ -292,11 +339,18 @@ export function eventRoutes(deps: AppDeps, _options: AppOptions): FastifyPluginA
     );
 
     // GET /api/events/:slug — 공개 읽기 (관전 모드)
+    // NFR-6: draft 이벤트는 비라이터에게 404 (존재 자체를 노출하지 않는다).
+    // 비라이터에는 축소된 공개 형태, 라이터(organizer/admin·생성자)에는 전체 형태.
     app.get<{ Params: { slug: string } }>(
       '/events/:slug',
       async (req) => {
         const event = await findEventBySlug(db, req.params.slug, app);
-        return mapEvent(event);
+        const user = req.user;
+        const writer = isEventWriter(user, event);
+        if (event.status === 'draft' && !writer) {
+          throw app.httpErrors.notFound(`Event not found: ${req.params.slug}`);
+        }
+        return mapEventForPublic(event, writer);
       },
     );
 

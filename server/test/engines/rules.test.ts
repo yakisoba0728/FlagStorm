@@ -3,8 +3,13 @@
  * 대상: evaluateRules — 조건 연산자별, 효과별, AND 시맨틱, 결정성.
  */
 import { describe, expect, it } from 'vitest';
-import type { RuleCondition, RuleEffect, ScoringRule } from '@flagstorm/shared';
-import type { RuleTriggerContext } from '../../src/engines/types.js';
+import type {
+  RuleCondition,
+  RuleEffect,
+  RuleTrigger,
+  ScoringRule,
+} from '@flagstorm/shared';
+import type { RuleTriggerContext, RuleUsageState } from '../../src/engines/types.js';
 import { evaluateRules } from '../../src/engines/rules.js';
 
 const EVENT_ID = '11111111-1111-1111-1111-111111111111';
@@ -198,8 +203,8 @@ describe('evaluateRules — 규칙 선택', () => {
     ];
     const result = evaluateRules(rules, makeContext());
     expect(result.events.map((e) => e.idempotencyKey)).toEqual([
-      'rule:r1:11111111-1111-1111-1111-111111111111:sub-001',
-      'rule:r2:11111111-1111-1111-1111-111111111111:sub-001',
+      'rule:r1:11111111-1111-1111-1111-111111111111:sub-001:0',
+      'rule:r2:11111111-1111-1111-1111-111111111111:sub-001:0',
     ]);
   });
 });
@@ -311,10 +316,414 @@ describe('evaluateRules — 멱등 키 결정성', () => {
     expect(first).toEqual(second);
   });
 
-  it('key format: rule:{ruleId}:{eventId}:{uniqueRef}', () => {
+  it('key format: rule:{ruleId}:{eventId}:{uniqueRef}:{effectIndex}', () => {
     const rule = makeRule({ id: 'my-rule' });
     const ctx = makeContext({ uniqueRef: 'ref-42' });
     const { events } = evaluateRules([rule], ctx);
-    expect(events[0]?.idempotencyKey).toBe(`rule:my-rule:${EVENT_ID}:ref-42`);
+    expect(events[0]?.idempotencyKey).toBe(`rule:my-rule:${EVENT_ID}:ref-42:0`);
+  });
+});
+
+// ── M4 §3.5.1: 우선순위 (priority) ───────────────────────────
+
+describe('evaluateRules M4 — 우선순위 정렬', () => {
+  it('높은 priority가 먼저 평가된다 (입력 순서 무관)', () => {
+    const low = makeRule({
+      id: 'low',
+      priority: 0,
+      effects: [{ type: 'add_points', points: 10 }],
+    });
+    const high = makeRule({
+      id: 'high',
+      priority: 10,
+      effects: [{ type: 'add_points', points: 100 }],
+    });
+    const result = evaluateRules([low, high], makeContext());
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['high', 'low']);
+  });
+
+  it('동률 priority면 rule id 오름차순 (결정적 tie-break)', () => {
+    const b = makeRule({
+      id: 'b-rule',
+      priority: 5,
+      effects: [{ type: 'add_points', points: 1 }],
+    });
+    const a = makeRule({
+      id: 'a-rule',
+      priority: 5,
+      effects: [{ type: 'add_points', points: 2 }],
+    });
+    const result = evaluateRules([b, a], makeContext());
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['a-rule', 'b-rule']);
+  });
+
+  it('priority 미지정 = 0 (기본값)', () => {
+    const noPriority = makeRule({
+      id: 'plain',
+      effects: [{ type: 'add_points', points: 1 }],
+    });
+    const prio = makeRule({
+      id: 'prio',
+      priority: 1,
+      effects: [{ type: 'add_points', points: 2 }],
+    });
+    const result = evaluateRules([noPriority, prio], makeContext());
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['prio', 'plain']);
+  });
+});
+
+// ── M4 §3.5.4: 다중 효과 멱등 키 (결함 수정) ──────────────────
+
+describe('evaluateRules M4 — 다중 효과 멱등 키', () => {
+  it('효과별 고유 키 — 원본 effects[] 인덱스 접미사 (notify는 키 없이 카운만)', () => {
+    const rule = makeRule({
+      id: 'multi',
+      effects: [
+        { type: 'notify', channel: 'feed', message: 'n' }, // 인덱스 0 — 채점 이벤트 없음
+        { type: 'add_points', points: 10 }, // :1
+        { type: 'add_points', points: 20 }, // :2
+      ],
+    });
+    const { events } = evaluateRules([rule], makeContext());
+    expect(events.map((e) => e.idempotencyKey)).toEqual([
+      `rule:multi:${EVENT_ID}:sub-001:1`,
+      `rule:multi:${EVENT_ID}:sub-001:2`,
+    ]);
+  });
+
+  it('복수 효과 규칙도 재평가 멱등 — 키 공유 결함 수정 (첫 효과만 기록되던 버그)', () => {
+    const rules = [
+      makeRule({
+        id: 'combo',
+        effects: [
+          { type: 'add_points', points: 10 },
+          { type: 'multiply', factor: 2, applyTo: 'submission' },
+          { type: 'set_bonus', bonus: 'b', points: 5 },
+        ],
+      }),
+    ];
+    const ctx = makeContext({ points: 100 });
+    const first = evaluateRules(rules, ctx);
+    const second = evaluateRules(rules, ctx);
+    expect(first).toEqual(second);
+    // 세 효과가 서로 다른 키를 가진다 (원래 결함: 모두 동일 키)
+    expect(new Set(first.events.map((e) => e.idempotencyKey)).size).toBe(3);
+    expect(first.events.map((e) => e.pointsDelta)).toEqual([10, 100, 5]);
+  });
+});
+
+// ── M4 §3.5.2: emit_trigger 재진입 체이닝 ─────────────────────
+
+describe('evaluateRules M4 — emit_trigger', () => {
+  const emit = (trigger: RuleTrigger) => ({ type: 'emit_trigger' as const, trigger });
+
+  it('emit_trigger → 새 트리거 규칙이 체이닝 발동 (재진입 효과만 원장 기록)', () => {
+    const rules = [
+      makeRule({
+        id: 'chain-a',
+        trigger: 'flag_submitted',
+        effects: [
+          { type: 'add_points', points: 500 },
+          emit('manual'),
+        ],
+      }),
+      makeRule({
+        id: 'chain-b',
+        trigger: 'manual',
+        effects: [{ type: 'add_points', points: 250 }],
+      }),
+    ];
+    const result = evaluateRules(rules, makeContext({ points: 600 }));
+    // 재진입 효과의 키는 재진입 규칙 id 기준 — 부모 키와 충돌 없음
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['chain-a', 'chain-b']);
+    expect(result.events.map((e) => e.pointsDelta)).toEqual([500, 250]);
+    expect(result.events[1]?.idempotencyKey).toBe(`rule:chain-b:${EVENT_ID}:sub-001:0`);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it('subjectOverrides가 재진입 subject에 병합된다', () => {
+    const rules = [
+      makeRule({
+        id: 'override-a',
+        trigger: 'flag_submitted',
+        effects: [
+          {
+            type: 'emit_trigger',
+            trigger: 'manual',
+            subjectOverrides: { points: 600 },
+          },
+        ],
+      }),
+      makeRule({
+        id: 'override-b',
+        trigger: 'manual',
+        conditions: [{ field: 'points', op: 'gte', value: 500 }],
+        effects: [{ type: 'add_points', points: 100 }],
+      }),
+    ];
+    // 원본 points 100 → override로 600 → 조건 통과
+    const hit = evaluateRules(rules, makeContext({ points: 100 }));
+    expect(hit.events.map((e) => e.subject.ruleId)).toEqual(['override-b']);
+
+    // override 없는 버전 + 조건 미달 원본 → 재진입 규칙 미발동
+    const rulesNoOverride = [
+      makeRule({
+        id: 'override-a',
+        trigger: 'flag_submitted',
+        effects: [emit('manual')],
+      }),
+      rules[1]!,
+    ];
+    const miss = evaluateRules(rulesNoOverride, makeContext({ points: 100 }));
+    expect(miss.events).toHaveLength(0);
+  });
+
+  it('재진입 시 트리거 컨텍스트(startsAt/now)가 보존된다', () => {
+    const startsAt = new Date('2026-01-01T00:00:00Z');
+    const rules = [
+      makeRule({
+        id: 'ctx-a',
+        trigger: 'flag_submitted',
+        effects: [emit('manual')],
+      }),
+      makeRule({
+        id: 'ctx-b',
+        trigger: 'manual',
+        conditions: [
+          { field: 'timeWindow', op: 'within', value: { startMin: 10, endMin: 60 } },
+        ],
+        effects: [{ type: 'add_points', points: 10 }],
+      }),
+    ];
+    const result = evaluateRules(
+      rules,
+      makeContext({}, { startsAt, now: new Date('2026-01-01T00:30:00Z') }),
+    );
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['ctx-b']);
+  });
+
+  it('깊이 상한(기본 3) 초과 시 재진입 중단 + depth_limit 억제', () => {
+    // 체인: r1(flag_submitted) → r2(manual) → r3(phase_started)
+    //       → r4(time_elapsed) → r5(service_check_ok)
+    const rules: ScoringRule[] = [
+      makeRule({ id: 'r1', trigger: 'flag_submitted', effects: [{ type: 'add_points', points: 1 }, emit('manual')] }),
+      makeRule({ id: 'r2', trigger: 'manual', effects: [{ type: 'add_points', points: 2 }, emit('phase_started')] }),
+      makeRule({ id: 'r3', trigger: 'phase_started', effects: [{ type: 'add_points', points: 3 }, emit('time_elapsed')] }),
+      makeRule({ id: 'r4', trigger: 'time_elapsed', effects: [{ type: 'add_points', points: 4 }, emit('service_check_ok')] }),
+      makeRule({ id: 'r5', trigger: 'service_check_ok', effects: [{ type: 'add_points', points: 5 }] }),
+    ];
+    const result = evaluateRules(rules, makeContext());
+    // depth 0: r1, 1: r2, 2: r3, 3: r4 — r4의 재진입(depth 4)이 상한 초과
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['r1', 'r2', 'r3', 'r4']);
+    expect(result.suppressed).toEqual([
+      { ruleId: 'r4', reason: 'depth_limit', detail: 're-entry depth 4 > limit 3' },
+    ]);
+  });
+
+  it('커스텀 maxDepth 옵션이 재진입 상한을 결정한다', () => {
+    const rules = [
+      makeRule({ id: 'd1', trigger: 'flag_submitted', effects: [emit('manual')] }),
+      makeRule({ id: 'd2', trigger: 'manual', effects: [emit('phase_started')] }),
+      makeRule({ id: 'd3', trigger: 'phase_started', effects: [{ type: 'add_points', points: 7 }] }),
+    ];
+    const result = evaluateRules(rules, makeContext(), { maxDepth: 1 });
+    // d1(depth 0) → d2(depth 1) — d2의 재진입은 depth 2 > 1 → 중단 (d3 미발동)
+    expect(result.events).toHaveLength(0);
+    expect(result.suppressed).toEqual([
+      { ruleId: 'd2', reason: 'depth_limit', detail: 're-entry depth 2 > limit 1' },
+    ]);
+  });
+
+  it('사이클 감지 — 같은 (ruleId, trigger) 쌍의 재발동 skip', () => {
+    // ping-pong: cycle-a(flag_submitted) → manual, cycle-b(manual) → flag_submitted
+    const rules = [
+      makeRule({
+        id: 'cycle-a',
+        trigger: 'flag_submitted',
+        effects: [{ type: 'add_points', points: 1 }, emit('manual')],
+      }),
+      makeRule({
+        id: 'cycle-b',
+        trigger: 'manual',
+        effects: [{ type: 'add_points', points: 2 }, emit('flag_submitted')],
+      }),
+    ];
+    const result = evaluateRules(rules, makeContext());
+    // 각 규칙 1회 발동 — b의 재진입에서 a 쌍이 이미 방문되어 skip (무한 루프 방지)
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['cycle-a', 'cycle-b']);
+    expect(result.suppressed).toEqual([{ ruleId: 'cycle-a', reason: 'cycle' }]);
+  });
+
+  it('자기 트리거 재발동(self-emit)도 1회만 발동', () => {
+    const rule = makeRule({
+      id: 'self',
+      trigger: 'manual',
+      effects: [{ type: 'add_points', points: 5 }, emit('manual')],
+    });
+    const ctx: RuleTriggerContext = {
+      trigger: 'manual',
+      subject: { eventId: EVENT_ID, teamId: TEAM_ID, uniqueRef: 'sub-001' },
+    };
+    const result = evaluateRules([rule], ctx);
+    expect(result.events).toHaveLength(1);
+    expect(result.suppressed).toEqual([{ ruleId: 'self', reason: 'cycle' }]);
+  });
+
+  it('경로 스코프 — 다른 트리거로 같은 규칙 재발동은 허용', () => {
+    // r1(flag_submitted)가 manual과 phase_started를 모두 방출 —
+    // 서로 다른 자식 체인은 형제의 방문을 보이지 않는다.
+    const rules = [
+      makeRule({
+        id: 'branch-a',
+        trigger: 'flag_submitted',
+        effects: [emit('manual'), emit('phase_started')],
+      }),
+      makeRule({
+        id: 'branch-b',
+        trigger: 'manual',
+        effects: [{ type: 'add_points', points: 1 }],
+      }),
+      makeRule({
+        id: 'branch-c',
+        trigger: 'phase_started',
+        effects: [{ type: 'add_points', points: 2 }],
+      }),
+    ];
+    const result = evaluateRules(rules, makeContext());
+    expect(result.events.map((e) => e.subject.ruleId)).toEqual(['branch-b', 'branch-c']);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it('재진입 평가도 결정적 — 같은 입력 두 번 → 동일 결과', () => {
+    const rules = [
+      makeRule({
+        id: 'det-a',
+        trigger: 'flag_submitted',
+        effects: [
+          {
+            type: 'emit_trigger',
+            trigger: 'manual',
+            subjectOverrides: { tag: 'vip' },
+          },
+        ],
+      }),
+      makeRule({
+        id: 'det-b',
+        trigger: 'manual',
+        conditions: [{ field: 'tag', op: 'eq', value: 'vip' }],
+        effects: [{ type: 'add_points', points: 30 }],
+      }),
+    ];
+    const ctx = makeContext();
+    expect(evaluateRules(rules, ctx)).toEqual(evaluateRules(rules, ctx));
+  });
+});
+
+// ── M4 §3.5.3: 규칙 한계 (limits) ─────────────────────────────
+
+describe('evaluateRules M4 — 한계 (limits)', () => {
+  const usageOf = (
+    activations: Record<string, number>,
+    pointsLastHour: Record<string, number>,
+  ): RuleUsageState => ({ activations, pointsLastHour });
+
+  it('maxActivationsPerTrigger 초과 시 효과 생략 + suppressed 기록', () => {
+    const rule = makeRule({ id: 'limited', limits: { maxActivationsPerTrigger: 2 } });
+    const usage = usageOf({ [`limited:flag_submitted:${TEAM_ID}`]: 2 }, {});
+    const result = evaluateRules([rule], makeContext(), { usage });
+    expect(result.events).toHaveLength(0);
+    expect(result.notifications).toHaveLength(0);
+    expect(result.suppressed).toEqual([
+      {
+        ruleId: 'limited',
+        reason: 'max_activations',
+        detail: `2 >= 2 (limited:flag_submitted:${TEAM_ID})`,
+      },
+    ]);
+  });
+
+  it('maxActivationsPerTrigger 미만이면 발동', () => {
+    const rule = makeRule({ id: 'limited', limits: { maxActivationsPerTrigger: 2 } });
+    const usage = usageOf({ [`limited:flag_submitted:${TEAM_ID}`]: 1 }, {});
+    const result = evaluateRules([rule], makeContext(), { usage });
+    expect(result.events).toHaveLength(1);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it('maxPointsPerHour: 직전 1시간 누적 + 이번 계획 양수 점수가 상한 초과면 생략', () => {
+    const rule = makeRule({
+      id: 'points-cap',
+      limits: { maxPointsPerHour: 150 },
+      effects: [{ type: 'add_points', points: 100 }],
+    });
+    // 누적 100 + 계획 100 = 200 > 150 → 생략
+    const over = evaluateRules([rule], makeContext(), {
+      usage: usageOf({}, { 'points-cap': 100 }),
+    });
+    expect(over.events).toHaveLength(0);
+    expect(over.suppressed).toEqual([
+      {
+        ruleId: 'points-cap',
+        reason: 'max_points_per_hour',
+        detail: '100 + 100 > 150',
+      },
+    ]);
+    // 누적 40 + 계획 100 = 140 ≤ 150 → 발동
+    const under = evaluateRules([rule], makeContext(), {
+      usage: usageOf({}, { 'points-cap': 40 }),
+    });
+    expect(under.events).toHaveLength(1);
+    expect(under.suppressed).toEqual([]);
+  });
+
+  it('maxPointsPerHour는 음수 효과(페널티)를 상한 소진으로 계산하지 않는다', () => {
+    // 계획 양수 점수 = max(0, delta) 합 — 음수 add_points는 0으로 계산
+    const rule = makeRule({
+      id: 'neg-cap',
+      limits: { maxPointsPerHour: 10 },
+      effects: [
+        { type: 'add_points', points: 8 },
+        { type: 'add_points', points: -50 }, // 페널티 — 양수 합에 기여 없음
+      ],
+    });
+    // 누적 5 + 계획 8 = 13 > 10 → 생략
+    const over = evaluateRules([rule], makeContext(), {
+      usage: usageOf({}, { 'neg-cap': 5 }),
+    });
+    expect(over.suppressed).toEqual([
+      { ruleId: 'neg-cap', reason: 'max_points_per_hour', detail: '5 + 8 > 10' },
+    ]);
+    // 누적 1 + 계획 8 = 9 ≤ 10 → 발동 (두 효과 모두 적용)
+    const under = evaluateRules([rule], makeContext(), {
+      usage: usageOf({}, { 'neg-cap': 1 }),
+    });
+    expect(under.events.map((e) => e.pointsDelta)).toEqual([8, -50]);
+  });
+
+  it('usage 미주입 시 한계 검사 생략 (순수 함수 — 상태 미조회)', () => {
+    const rule = makeRule({
+      id: 'no-usage',
+      limits: { maxActivationsPerTrigger: 1, maxPointsPerHour: 10 },
+    });
+    const result = evaluateRules([rule], makeContext());
+    expect(result.events).toHaveLength(1);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it('한계 검사는 주입된 상태를 변경하지 않는다 (순수성)', () => {
+    const rule = makeRule({ id: 'pure', limits: { maxActivationsPerTrigger: 5 } });
+    const usage = usageOf({ 'pure:flag_submitted:': 0 }, {});
+    const snapshot = structuredClone(usage);
+    // teamId 없음 → 키의 팀 부분이 빈 문자열
+    evaluateRules([rule], makeContext({ teamId: undefined }), { usage });
+    expect(usage).toEqual(snapshot);
+  });
+
+  it('limits 없는 규칙은 usage가 있어도 한계 검사 없음', () => {
+    const rule = makeRule({ id: 'unlimited' });
+    const result = evaluateRules([rule], makeContext(), {
+      usage: usageOf({}, { unlimited: 999999 }),
+    });
+    expect(result.events).toHaveLength(1);
   });
 });

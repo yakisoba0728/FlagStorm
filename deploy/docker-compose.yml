@@ -42,6 +42,20 @@ services:
       SESSION_SECRET: ${FLAGSTORM_SESSION_SECRET:?FLAGSTORM_SESSION_SECRET 필요}
       EVENT_FLAG_SECRET: ${FLAGSTORM_EVENT_FLAG_SECRET:?FLAGSTORM_EVENT_FLAG_SECRET 필요}
       WEBHOOK_SECRET_KEY: ${FLAGSTORM_WEBHOOK_SECRET_KEY:-}
+      # DockerProvider가 데몬에 도달하기 위한 소켓 경로 (기본값 — 오버라이드 가능)
+      DOCKER_HOST: ${FLAGSTORM_DOCKER_HOST:-unix:///var/run/docker.sock}
+    volumes:
+      # M5 배포 강화 (FR-O/NFR-8): DockerProvider가 호스트 Docker 데몬에
+      # 도달해야 한다 (plan §3.4 — 기존 compose에는 볼륨이 없어 갭이었음).
+      # 보안 트레이드오프: 소켓 마운트 = 루트 상당 호스트 접근.
+      # 강화 배포에서는 tecnativa/docker-socket-proxy 권장 (두 옵션 모두
+      # docs/operations.md에 문서화).
+      - /var/run/docker.sock:/var/run/docker.sock
+    # 호스트 docker.sock 그룹 GID와 컨테이너 사용자(node)의 매칭 —
+    # 대다수 Linux 배포에서 docker 그룹 GID는 999다. 호스트 GID가 다르면
+    # DOCKER_GID 환경변수로 오버라이드한다 (operations.md §트러블슈팅).
+    group_add:
+      - "${DOCKER_GID:-999}"
     depends_on:
       postgres:
         condition: service_healthy

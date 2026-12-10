@@ -58,6 +58,13 @@ export interface ManagedInstance {
   destroyedAt: Date | null;
   /** 프로바이더 핸들의 엔드포인트 (저장하지 않고 조회 시 병합 — 편의 필드) */
   endpoint?: string;
+  /**
+   * 버전 고정 스펙 스냅샷 (M5 FR-C1 — instances.spec_snapshot).
+   * 선택 필드: 매니저는 직접 쓰지 않고 라우트 계층이 기록한다
+   * (ranges.ts writeSpecSnapshot). 매니저 update 시 유실되지 않도록
+   * toRow/fromRow가 왕복 보존한다.
+   */
+  specSnapshot?: Record<string, unknown> | null;
 }
 
 export interface InstanceStoreFilter {
@@ -347,6 +354,7 @@ export function drizzleInstanceStore(db: Db): InstanceStore {
     kind: m.kind,
     refId: m.refId,
     status: m.status,
+    specSnapshot: m.specSnapshot ?? null,
     lastAccessedAt: m.lastAccessedAt,
     createdAt: m.createdAt,
     destroyedAt: m.destroyedAt,
@@ -361,6 +369,8 @@ export function drizzleInstanceStore(db: Db): InstanceStore {
     kind: r.kind,
     refId: r.refId,
     status: r.status,
+    // jsonb는 $type<$>() 없이 선언되어 unknown으로 추론된다 — 계약 타입으로 캐스트
+    specSnapshot: (r.specSnapshot as Record<string, unknown> | null) ?? null,
     lastAccessedAt: r.lastAccessedAt,
     createdAt: r.createdAt,
     destroyedAt: r.destroyedAt,

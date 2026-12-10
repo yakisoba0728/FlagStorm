@@ -12,7 +12,15 @@ function ev(type: ScoringEventType, pointsDelta: number): FoldableEvent {
 }
 
 function total(b: ReturnType<typeof foldScoringEvents>): number {
-  return b.jeopardy + b.attack + b.defense + b.koth + b.bonus + b.penalty;
+  return (
+    b.jeopardy +
+    b.attack +
+    b.defense +
+    b.koth +
+    b.bonus +
+    b.penalty +
+    (b.range ?? 0)
+  );
 }
 
 describe('foldScoringEvents', () => {
@@ -24,6 +32,7 @@ describe('foldScoringEvents', () => {
       koth: 0,
       bonus: 0,
       penalty: 0,
+      range: 0, // M5 레인지 버킷 (RANGE_* 이벤트 폴드)
     });
   });
 

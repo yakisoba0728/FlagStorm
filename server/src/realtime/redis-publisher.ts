@@ -54,11 +54,17 @@ export function createRedisPublisher(
   }
 
   return {
-    publishLeaderboard(eventSlug, entries) {
+    publishLeaderboard(eventSlug, entries, phaseId) {
       return safe('leaderboard', () =>
         redis.publish(
           rtChannel(eventSlug, 'leaderboard'),
-          JSON.stringify({ type: 'leaderboard', eventSlug, entries }),
+          // phaseId: 페이즈별 리더보드 갱신 시에만 포함 (M4 §5.3 — 통합 발행은 생략)
+          JSON.stringify({
+            type: 'leaderboard',
+            eventSlug,
+            entries,
+            ...(phaseId !== undefined ? { phaseId } : {}),
+          }),
         ).then(() => undefined),
       );
     },

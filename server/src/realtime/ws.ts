@@ -47,7 +47,7 @@ import type {
 } from '@flagstorm/shared';
 import { SESSION_COOKIE, verifyToken, type TokenPayload } from '../api/auth.js';
 import { feedSeqKey, feedStreamKey, rtChannel } from './redis-publisher.js';
-import type { LeaderboardExtras } from './leaderboard.js';
+import type { LeaderboardExtras, PhaseLeaderboardExtras } from './leaderboard.js';
 import type { LeaderboardService } from './types.js';
 
 /** 토큰 검증 통과 시 onSubmit에 전달되는 인증 컨텍스트 */
@@ -678,6 +678,27 @@ export async function registerWs(app: FastifyInstance, opts: RegisterWsOptions):
         const lb = await opts.leaderboard.getLeaderboard(connEventSlug);
         const seq = await currentFeedSeq(connEventSlug);
         send({ type: 'leaderboard', seq, eventSlug: connEventSlug, entries: lb.entries });
+
+        // M4 T7 (§5.3): 하이브리드 이벤트 — 진행 중(active) 페이즈가 있으면
+        // 페이즈별 리더보드를 phaseId와 함께 추가 전송 (기존 leaderboard 채널 재사용).
+        // 통합 리더보드 메시지는 phaseId 없이 그대로 전송된다 (계약상 선택 필드).
+        const phaseExtras = opts.leaderboard as Partial<PhaseLeaderboardExtras>;
+        if (phaseExtras.getActivePhase && phaseExtras.getPhaseLeaderboard) {
+          const active = await phaseExtras.getActivePhase(connEventSlug);
+          if (active) {
+            const plb = await phaseExtras.getPhaseLeaderboard(
+              connEventSlug,
+              active.slug,
+            );
+            send({
+              type: 'leaderboard',
+              seq,
+              eventSlug: connEventSlug,
+              entries: plb.entries,
+              phaseId: active.id,
+            });
+          }
+        }
 
         const recent = (await opts.redis.xrevrange(
           feedStreamKey(connEventSlug),

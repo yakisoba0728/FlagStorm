@@ -1,0 +1,549 @@
+{
+  "version": "1.0.0",
+  "lastScanned": 1796907699152,
+  "projectRoot": "/root/ctf-platform",
+  "techStack": {
+    "languages": [
+      {
+        "name": "JavaScript/TypeScript",
+        "version": ">=22",
+        "confidence": "high",
+        "markers": [
+          "package.json"
+        ]
+      }
+    ],
+    "frameworks": [],
+    "packageManager": "npm",
+    "runtime": "Node.js 22"
+  },
+  "build": {
+    "buildCommand": "npm run build",
+    "testCommand": "npm test",
+    "lintCommand": "npm run lint",
+    "devCommand": null,
+    "scripts": {
+      "build": "npm run build -w shared && npm run build -w server && npm run build -w web",
+      "test": "npm run test -w shared && npm run test -w server && npm run test -w web",
+      "lint": "npm run lint -w shared && npm run lint -w server && npm run lint -w web",
+      "dev:server": "npm run dev -w server",
+      "dev:web": "npm run dev -w web"
+    }
+  },
+  "conventions": {
+    "namingStyle": null,
+    "importStyle": null,
+    "testPattern": null,
+    "fileOrganization": null
+  },
+  "structure": {
+    "isMonorepo": true,
+    "workspaces": [
+      "shared",
+      "server",
+      "web"
+    ],
+    "mainDirectories": [
+      "docs"
+    ],
+    "gitBranches": null
+  },
+  "customNotes": [],
+  "directoryMap": {
+    "deploy": {
+      "path": "deploy",
+      "purpose": null,
+      "fileCount": 6,
+      "lastAccessed": 1796907699142,
+      "keyFiles": [
+        "Caddyfile",
+        "Dockerfile.server",
+        "Dockerfile.web",
+        "docker-compose.yml",
+        "nginx.conf"
+      ]
+    },
+    "docs": {
+      "path": "docs",
+      "purpose": "Documentation",
+      "fileCount": 8,
+      "lastAccessed": 1796907699143,
+      "keyFiles": [
+        "00-charter-critique.md",
+        "01-charter.md",
+        "02-spec.md",
+        "03-data-model.md",
+        "04-m4-plan.md"
+      ]
+    },
+    "loadtest": {
+      "path": "loadtest",
+      "purpose": null,
+      "fileCount": 2,
+      "lastAccessed": 1796907699147,
+      "keyFiles": [
+        "k6-load.js",
+        "k6-reflection.js"
+      ]
+    },
+    "research": {
+      "path": "research",
+      "purpose": null,
+      "fileCount": 4,
+      "lastAccessed": 1796907699149,
+      "keyFiles": [
+        "01-market-competitors.md",
+        "02-mode-requirements.md",
+        "03-architecture-patterns.md",
+        "04-branding-license.md"
+      ]
+    },
+    "server": {
+      "path": "server",
+      "purpose": null,
+      "fileCount": 5,
+      "lastAccessed": 1796907699149,
+      "keyFiles": [
+        "drizzle.config.ts",
+        "package.json",
+        "tsconfig.json",
+        "vitest.config.ts",
+        "vitest.unit.config.ts"
+      ]
+    },
+    "shared": {
+      "path": "shared",
+      "purpose": null,
+      "fileCount": 4,
+      "lastAccessed": 1796907699149,
+      "keyFiles": [
+        "package.json",
+        "tsconfig.build.json",
+        "tsconfig.json",
+        "vitest.config.ts"
+      ]
+    },
+    "web": {
+      "path": "web",
+      "purpose": null,
+      "fileCount": 7,
+      "lastAccessed": 1796907699150,
+      "keyFiles": [
+        "index.html",
+        "package.json",
+        "playwright.config.ts",
+        "tsconfig.json",
+        "tsconfig.tsbuildinfo"
+      ]
+    },
+    "server/dist": {
+      "path": "server/dist",
+      "purpose": "Distribution/build output",
+      "fileCount": 9,
+      "lastAccessed": 1796907699150,
+      "keyFiles": [
+        "app.d.ts",
+        "app.js",
+        "app.js.map"
+      ]
+    },
+    "server/node_modules": {
+      "path": "server/node_modules",
+      "purpose": "Dependencies",
+      "fileCount": 0,
+      "lastAccessed": 1796907699150,
+      "keyFiles": []
+    },
+    "server/src": {
+      "path": "server/src",
+      "purpose": "Source code",
+      "fileCount": 3,
+      "lastAccessed": 1796907699151,
+      "keyFiles": [
+        "app.ts",
+        "config.ts",
+        "index.ts"
+      ]
+    },
+    "server/test": {
+      "path": "server/test",
+      "purpose": "Test files",
+      "fileCount": 16,
+      "lastAccessed": 1796907699151,
+      "keyFiles": [
+        "announcements.test.ts",
+        "auth.test.ts",
+        "challenges.test.ts"
+      ]
+    },
+    "shared/dist": {
+      "path": "shared/dist",
+      "purpose": "Distribution/build output",
+      "fileCount": 6,
+      "lastAccessed": 1796907699151,
+      "keyFiles": [
+        "index.d.ts",
+        "index.js",
+        "index.js.map"
+      ]
+    },
+    "shared/node_modules": {
+      "path": "shared/node_modules",
+      "purpose": "Dependencies",
+      "fileCount": 0,
+      "lastAccessed": 1796907699151,
+      "keyFiles": []
+    },
+    "shared/src": {
+      "path": "shared/src",
+      "purpose": "Source code",
+      "fileCount": 2,
+      "lastAccessed": 1796907699152,
+      "keyFiles": [
+        "index.ts",
+        "types.ts"
+      ]
+    },
+    "shared/test": {
+      "path": "shared/test",
+      "purpose": "Test files",
+      "fileCount": 4,
+      "lastAccessed": 1796907699152,
+      "keyFiles": [
+        "merge.test.d.ts",
+        "merge.test.js",
+        "merge.test.js.map"
+      ]
+    },
+    "web/dist": {
+      "path": "web/dist",
+      "purpose": "Distribution/build output",
+      "fileCount": 1,
+      "lastAccessed": 1796907699152,
+      "keyFiles": [
+        "index.html"
+      ]
+    },
+    "web/node_modules": {
+      "path": "web/node_modules",
+      "purpose": "Dependencies",
+      "fileCount": 0,
+      "lastAccessed": 1796907699152,
+      "keyFiles": []
+    },
+    "web/src": {
+      "path": "web/src",
+      "purpose": "Source code",
+      "fileCount": 3,
+      "lastAccessed": 1796907699152,
+      "keyFiles": [
+        "App.test.tsx",
+        "App.tsx",
+        "main.tsx"
+      ]
+    }
+  },
+  "hotPaths": [
+    {
+      "path": "web/src/i18n/ko.ts",
+      "accessCount": 7.946488380037282,
+      "lastAccessed": 1796909011708,
+      "type": "file"
+    },
+    {
+      "path": "web/src/i18n/en.ts",
+      "accessCount": 8.936971551317637,
+      "lastAccessed": 1796909012322,
+      "type": "file"
+    },
+    {
+      "path": "web/src/pages/AttackDefensePage.tsx",
+      "accessCount": 7.9603211710135335,
+      "lastAccessed": 1796908735213,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/hills.ts",
+      "accessCount": 41.66809830967365,
+      "lastAccessed": 1796909513103,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/PhaseEditor.test.tsx",
+      "accessCount": 5.993317323303806,
+      "lastAccessed": 1796908817763,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/RulesEditor.test.tsx",
+      "accessCount": 6.993336747946563,
+      "lastAccessed": 1796908823599,
+      "type": "file"
+    },
+    {
+      "path": "shared/src/types.ts",
+      "accessCount": 11.991687403773017,
+      "lastAccessed": 1796908670063,
+      "type": "file"
+    },
+    {
+      "path": "server/test/hills.test.ts",
+      "accessCount": 12.925748369781317,
+      "lastAccessed": 1796909988292,
+      "type": "file"
+    },
+    {
+      "path": "server/src/db/schema.ts",
+      "accessCount": 3.998423610461411,
+      "lastAccessed": 1796908689608,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/m5-types.ts",
+      "accessCount": 1.9981847855862926,
+      "lastAccessed": 1796908727668,
+      "type": "file"
+    },
+    {
+      "path": "server/src/providers/types.ts",
+      "accessCount": 2.9984165778532716,
+      "lastAccessed": 1796908710214,
+      "type": "file"
+    },
+    {
+      "path": "server/src/providers/docker.ts",
+      "accessCount": 4.998317902502587,
+      "lastAccessed": 1796908719092,
+      "type": "file"
+    },
+    {
+      "path": "server/src/providers/local.ts",
+      "accessCount": 2.9983791591797013,
+      "lastAccessed": 1796908722755,
+      "type": "file"
+    },
+    {
+      "path": "web/src/pages/RangePage.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796908618412,
+      "type": "file"
+    },
+    {
+      "path": "web/src/pages/TrainingPage.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796908618535,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/RangeEnvironmentCard.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796908648498,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/TrainingPathCard.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796908648649,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/AttackSubmitForm.tsx",
+      "accessCount": 1.9999949939495596,
+      "lastAccessed": 1796908729449,
+      "type": "file"
+    },
+    {
+      "path": "server/src/ledger/store.ts",
+      "accessCount": 2.9999409395006844,
+      "lastAccessed": 1796908743263,
+      "type": "file"
+    },
+    {
+      "path": "server/src/realtime/helpers.ts",
+      "accessCount": 3.9999280317888504,
+      "lastAccessed": 1796908744525,
+      "type": "file"
+    },
+    {
+      "path": "web/src/App.tsx",
+      "accessCount": 1.9999938306882217,
+      "lastAccessed": 1796908740812,
+      "type": "file"
+    },
+    {
+      "path": "web/src/pages/EventBoardPage.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796908741594,
+      "type": "file"
+    },
+    {
+      "path": "server/src/providers/index.ts",
+      "accessCount": 4.9992240951495965,
+      "lastAccessed": 1796908795446,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/RangeEnvironmentCard.test.tsx",
+      "accessCount": 6.99985369727972,
+      "lastAccessed": 1796908806136,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/TrainingPathCard.test.tsx",
+      "accessCount": 4.99983719195318,
+      "lastAccessed": 1796908812469,
+      "type": "file"
+    },
+    {
+      "path": "server/test/providers/docker.test.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796908814967,
+      "type": "file"
+    },
+    {
+      "path": "server/test/providers/snapshot.test.ts",
+      "accessCount": 3.9999286814148167,
+      "lastAccessed": 1796908831338,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/AttackSubmitForm.test.tsx",
+      "accessCount": 1.9999869073056327,
+      "lastAccessed": 1796908837770,
+      "type": "file"
+    },
+    {
+      "path": "server/test/m5-schema.test.ts",
+      "accessCount": 3.99840747653927,
+      "lastAccessed": 1796908912184,
+      "type": "file"
+    },
+    {
+      "path": "web/src/App.test.tsx",
+      "accessCount": 1,
+      "lastAccessed": 1796908844706,
+      "type": "file"
+    },
+    {
+      "path": "server/test/m5-types.test.ts",
+      "accessCount": 2.9991418455490013,
+      "lastAccessed": 1796908916983,
+      "type": "file"
+    },
+    {
+      "path": "web/src/components/BadgeShelf.test.tsx",
+      "accessCount": 3.9999249111247313,
+      "lastAccessed": 1796908870492,
+      "type": "file"
+    },
+    {
+      "path": "server/test/ledger/fold.test.ts",
+      "accessCount": 1.9999541602753284,
+      "lastAccessed": 1796909007650,
+      "type": "file"
+    },
+    {
+      "path": "server/test/ledger/fold.property.test.ts",
+      "accessCount": 1.9999503016194549,
+      "lastAccessed": 1796909020979,
+      "type": "file"
+    },
+    {
+      "path": "server/test/ledger/store.integration.test.ts",
+      "accessCount": 1.9999555641558995,
+      "lastAccessed": 1796909033161,
+      "type": "file"
+    },
+    {
+      "path": "server/src/app.ts",
+      "accessCount": 4.99468268280444,
+      "lastAccessed": 1796909630939,
+      "type": "file"
+    },
+    {
+      "path": "server/test/m5-routes.test.ts",
+      "accessCount": 9.945886685782924,
+      "lastAccessed": 1796910194795,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/services.ts",
+      "accessCount": 1.9982777624965549,
+      "lastAccessed": 1796909505898,
+      "type": "file"
+    },
+    {
+      "path": "server/src/workers/healthcheck.ts",
+      "accessCount": 3.9996915195305447,
+      "lastAccessed": 1796909334345,
+      "type": "file"
+    },
+    {
+      "path": "server/src/engines/attackdefense.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796909340791,
+      "type": "file"
+    },
+    {
+      "path": "server/src/api/events.ts",
+      "accessCount": 5.96931137234841,
+      "lastAccessed": 1796910523697,
+      "type": "file"
+    },
+    {
+      "path": "server/src/index.ts",
+      "accessCount": 13.945035992941245,
+      "lastAccessed": 1796910570831,
+      "type": "file"
+    },
+    {
+      "path": "server/test/hybrid-flow.test.ts",
+      "accessCount": 1.9999437796424449,
+      "lastAccessed": 1796909715759,
+      "type": "file"
+    },
+    {
+      "path": "server/test/workers/healthcheck.test.ts",
+      "accessCount": 1.9998085203808595,
+      "lastAccessed": 1796909808078,
+      "type": "file"
+    },
+    {
+      "path": "server/test/engines/attackdefense.test.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796909827801,
+      "type": "file"
+    },
+    {
+      "path": "server/test/app-routes.test.ts",
+      "accessCount": 3.9991432653854115,
+      "lastAccessed": 1796909934245,
+      "type": "file"
+    },
+    {
+      "path": "server/src/engines/rules.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796910302240,
+      "type": "file"
+    },
+    {
+      "path": "server/test/range-uptime.test.ts",
+      "accessCount": 1,
+      "lastAccessed": 1796910601749,
+      "type": "file"
+    },
+    {
+      "path": "docs/decisions.md",
+      "accessCount": 1.9999360784697497,
+      "lastAccessed": 1796910842344,
+      "type": "file"
+    },
+    {
+      "path": ".gitignore",
+      "accessCount": 1,
+      "lastAccessed": 1796910859624,
+      "type": "file"
+    }
+  ],
+  "userDirectives": []
+}

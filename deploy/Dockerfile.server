@@ -14,6 +14,9 @@ RUN npm run build -w shared && npm run build -w server
 FROM node:22-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# DockerProvider 데몬 연결 (M5 배포 강화) — compose가 /var/run/docker.sock를
+# 마운트한다. 소켓 프록시 사용 시 DOCKER_HOST를 tcp://호스트:2375로 오버라이드.
+ENV DOCKER_HOST=unix:///var/run/docker.sock
 COPY package.json package-lock.json* ./
 COPY shared/package.json shared/
 COPY server/package.json server/

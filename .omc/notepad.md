@@ -257,7 +257,65 @@
     1000팀 PARTIAL (500팀 검증, 스케일아웃 경로 문서화). 오류율 0 (85k 요청).
     부하 중 결함 2건 수정: WS 구독 레이스 (리스너 등록 순서), 레이트리밋 환경변수화
     (RATE_LIMIT_MAX/WINDOW_SEC). 서버 411/411 재통과. **양 게이트 충족 → M1 완료.**
-  - 다음: 최종 통합 검증 (빌드+서버+웹 재실행, 모든 변경 결합) → M1 커밋 → M2/M3 파견.  - **부하 테스트 게이트 완료 (m1-loadtest-gate)**: NFR-1 4개 중 3개 MET, 1개 PARTIAL
+  - 다음: 최종 통합 검증 (빌드+서버+웹 재실행, 모든 변경 결합) → M1 커밋 → M2/M3 파견.
+  - **M1 완료 + 커밋 (79c0b42, 89파일)**: 최종 검증 green (빌드 + 서버 411/411 + 웹 91/91 +
+    E2E 2/2 + 부하 NFR-1 3/4 MET). 게이트 증거 .omc/reviews/ (m1-e2e-evidence.md,
+    m1-loadtest-evidence.md, screenshots/, loadtest/).
+  - **M2/M3 파견 (병렬)**: m2-ad-mode (A&D: services API + 공격 제출 + 헬스체크 워커 배선 +
+    A&D 웹 페이지), m3-koth-mode (KoTH: hills API + 캡처/홀딩 + TTL 토큰 + KoTH 웹 페이지).
+    공유 파일(app.ts/App.tsx/i18n)은 오케스트레이터가 통합 — 스트림은 모드별 파일 소유.
+    엔진(E: attackdefense/koth)/워커(F: healthcheck/ttl)는 완료 상태 → 배선에 집중.
+  - **커밋 보안 검토 2건 (M1 코드, MEDIUM) — M2/M3 통합 시 반영**:
+    1. events.ts 공개 읽기 권한: 비인증 GET /events가 draft 포함 전체 반환 + mapEvent
+       전체 필드(scoringRules/createdBy/eventDomain) 노출. 수정: 비인증은
+       published/live/scoring/finished만, GET /events/:slug는 draft면 404,
+       공개용 축소 필드 projection (id/slug/name/description/status/modes/일정/locale).
+    2. docker.ts ensureNetwork: catch-all이 모든 오류 삼킴 (멱등 의도하나 실제 실패도 통과).
+       수정: 'already exists'(409)만 성공 처리, 나머지 rethrow (fail-closed),
+       seenNetworks는 성공 확인 후 추가, destroy 시 마지막 인스턴스면 네트워크 제거.
+  - **M3 KoTH 완료**: 서버 437/437 (29파일, hills 13건), 웹 100/100 (10파일), 빌드 green.
+    파일: server/src/api/hills.ts (라우트 플러그인 + 워커 헬퍼 accrueKothHoldPoints/
+    accrueKothCaptureTokens), web hillsClient.ts + KingOfTheHillPage.tsx + 컴포넌트 2종.
+    와이어링 보고: (a) app.ts hillsRoutes 등록, (b) App.tsx 라우트
+    events/:slug/king-of-the-hill, (c) ko/en 'koth.*' 키, (d) index.ts 60초 워커 틱.
+    유예: 웹 페이지 레벨 테스트 (컴포넌트 테스트로 커버).
+  - 다음: M2 A&D 완료 대기 → M2+M3 공유 파일 통합 (app.ts/App.tsx/i18n/index.ts) +
+    보안 픽스 2건 (events.ts 권한, docker.ts fail-closed) → 전체 검증 → M2/M3 커밋.
+  - **M2 A&D 완료**: 서버 437/437, 웹 100/100. services.ts (라우트 플러그인) + AttackDefense*
+    웹 + servicesClient.ts. 와이어링 보고: app.ts servicesRoutes 등록, App.tsx 라우트
+    events/:slug/attack-defense, i18n 'ad.*' 38키, index.ts 헬스체크 워커 배선.
+    전체 빌드 GREEN 확인 (M2의 hills.ts 실패 주장은 오래된 정보 — 현재 클린).
+  - **사용자 지침 수령 (최대 병렬화·자율 실행)**: 토큰 절약/에이전트 수 제한 우선시 금지,
+    최대 병렬화 + 중복 검증 + 동적 에이전트 조직 + 자체 진화. 즉시 반영.
+  - **Wave 1 파견 (4 병렬 에이전트)**:
+    - m2m3-integration: 공유 파일 통합 (app.ts/App.tsx/i18n/index.ts) — services+hills
+      라우트 등록, AttackDefense/KingOfTheHill 페이지 라우트, ad.*/koth.* i18n, 워커 배선
+    - security-fixes: events.ts 공개 읽기 권한 + docker.ts ensureNetwork fail-closed
+    - m4-plan: 하이브리드+커스텀 규칙 설계 문서 (docs/04-m4-plan.md)
+    - m5-plan: 사이버 레인지+교육+배포+문서 설계 문서 (docs/05-m5-plan.md)
+    파일 소유권 분리 (통합: 공유 파일 / 보안: events+docker / 계획: docs/) — 충돌 없음.
+  - 다음: Wave 1 완료 → M2/M3 중복 검증 (아키텍처/보안/코드/성능/UI/테스트 커버리지
+    복수 에이전트) → M2/M3 커밋 → M4/M5 구현 파견 (계획 문서 기반).
+  - **M4/M5 설계 완료 + 구현 파견 (병렬 4 에이전트)**:
+    - docs/04-m4-plan.md (548줄): 하이브리드=페이즈 오케스트레이터, 4종 집계, 규칙 엔진
+      확장 (priority/emit_trigger/깊이3/사이클감지/limits), phases+phase_snapshots, T1~T9.
+    - docs/05-m5-plan.md (550줄): 사이버 레인지(버전드 템플릿+기존 라이프사이클 재사용),
+      교육 모드(challenge 파이프라인 재사용), 배포 강화(볼륨 픽스: /var/run/docker.sock),
+      5개 테이블. **중요 발견: docker-compose 서버에 볼륨 없음 → DockerProvider 데몬 접근 불가.**
+    - 실행 중: m2m3-integration, security-fixes, m4-foundation (M4 T1~T4),
+      m5-implementation (M5 독립: cyberRange 엔진/M5 웹/배포픽스/운영문서 — 공유 파일
+      변경은 Wave 2 통합용 제안으로 수령).
+  - Wave 2 (대기): M2/M3 중복 검증 + M4 T5~T9 + M5 공유 파일 통합 (스키마/docker/wiring).
+  - **Wave 1 완료분**: m2m3-integration ✅ (M2/M3 공유 파일 통합 — app.ts 라우트 등록,
+    index.ts 워커 배선 [A&D HealthCheckWorker + KoTH 60초 틱], App.tsx 라우트, i18n
+    ad.*/koth.* 61키, 서버 513/513, 웹 100/100, 빌드 green), security-fixes ✅ (events.ts
+    공개 읽기 권한 + docker.ts fail-closed, 전체 444/446), m4-foundation ✅ (M4 T1~T4).
+  - **M2/M3 중복 검증 파견 (3 리뷰어, m5/m4 구현과 병렬)**: m2m3-architect-review (기능/
+    요구사항/아키텍처), m2m3-security-review (보안/격리/운영), m2m3-code-review (코드품질/
+    테스트/성능/UI). 산출: .omc/reviews/m2m3-{architect,security,code}.md.
+  - 실행 중 5 에이전트: m5-implementation, m4-continuation, + M2/M3 리뷰어 3인.
+  - 다음: M2/M3 검증 verdict 수렴 (픽스 파견) + m5/m4 완료 → M4/M5 검증 + Wave 2 공유
+    파일 통합 (M5 schema/docker/wiring, M4 app.ts/index.ts/i18n 제안 반영) → M2~M5 커밋.  - **부하 테스트 게이트 완료 (m1-loadtest-gate)**: NFR-1 4개 중 3개 MET, 1개 PARTIAL
     (1000팀 — 로컬 단일 호스트로 500팀 안정 검증: 에러 0, 134제출/s; 1000팀은 스케일아웃
     실행 필요 — 경로 문서화). 핵심 수치: 지속 100제출/s × 2분 성공 (99.6/s), p95=54.2ms
     (<150ms 목표), 제출→리더보드 반영 p95=21.5ms (<2s 목표, 사실상 동기 반영).

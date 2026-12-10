@@ -39,7 +39,11 @@ export async function probeHttp(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
   try {
-    const res = await fetch(url, { signal: controller.signal, redirect: 'follow' });
+    // SSRF 방어 (보안 리뷰 M-3): 리다이렉트를 자동 추종하지 않는다 — 팀
+    // 서비스의 302 Location이 내부 URL(클라우드 메타데이터 등)을 가리켜도
+    // 서버가 후행 요청을 보내지 않는다. 3xx는 expectStatus와 비교된다
+    // (미지정 시 기본 범위 200-399에 포함 → 리다이렉트 서비스는 헬시 판정).
+    const res = await fetch(url, { signal: controller.signal, redirect: 'manual' });
     const body = (await res.text().catch(() => '')).slice(0, PROBE_BODY_MAX_CHARS);
     const statusOk = healthcheck?.expectStatus
       ? res.status === healthcheck.expectStatus
@@ -53,14 +57,22 @@ export async function probeHttp(
   }
 }
 
-/** tcp 프로브: 소켓 연결 성공 여부만 반환 */
+/** tcp 프로브: 소켓 연결 성공 여부만 반환 (FR-A2) */
 export function probeTcp(
   endpoint: string,
   healthcheck?: HealthCheckConfig,
   timeoutMs = PROBE_TIMEOUT_MS,
 ): Promise<HealthProbeResult> {
-  // healthcheck.port가 설정되면 엔드포인트 호스트의 해당 포트를 우선 사용
-  const hostPort = healthcheck?.port ? withPort(endpoint, healthcheck.port) : endpoint;
+  // 프로브 대상 = 서비스 포트 (보안 리뷰 L-2): 엔드포인트에 명시적
+  // (프로바이더 매핑) 포트가 있으면 그 포트를 우선 프로브한다 — 서버 호스트의
+  // 임의 포트를 스캔하는 oracle를 피한다. 포트가 없으면 healthcheck.port로
+  // 폴백한다.
+  const bare = endpoint.replace(/^https?:\/\//i, '').split('/')[0]!;
+  const hostPort = bare.includes(':')
+    ? bare
+    : healthcheck?.port !== undefined
+      ? withPort(endpoint, healthcheck.port)
+      : bare;
   const idx = hostPort.lastIndexOf(':');
   if (idx <= 0) return Promise.resolve({ ok: false, tcpConnected: false });
   const host = hostPort.slice(0, idx);

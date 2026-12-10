@@ -35,10 +35,27 @@ describe('이벤트 API', () => {
     expect(created.statusCode).toBe(201);
     const createdEvent = created.json() as Event;
 
+    // 비라이터(비로그인)에게 draft 이벤트는 숨겨진다 — 상세 404
+    const draftDetail = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+    });
+    expect(draftDetail.statusCode).toBe(404);
+
+    // 작성자가 publish → 비로그인 관전 모드에서 조회 가능
+    const publish = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}`,
+      headers: user.headers,
+      payload: { status: 'published' },
+    });
+    expect(publish.statusCode).toBe(200);
+
     // 비로그인 읽기 — 모두 200 (관전 모드)
     const list = await ctx.app.inject({ method: 'GET', url: '/api/events' });
     expect(list.statusCode).toBe(200);
-    expect((list.json() as { events: Event[] }).events.length).toBeGreaterThanOrEqual(1);
+    const listBody = list.json() as { events: Array<{ slug: string }> };
+    expect(listBody.events.map((e) => e.slug)).toContain(slug);
 
     const detail = await ctx.app.inject({
       method: 'GET',
@@ -70,6 +87,190 @@ describe('이벤트 API', () => {
       payload: { slug: `${slug}-x`, name: 'X', modes: ['jeopardy'] },
     });
     expect(write.statusCode).toBe(401);
+  });
+
+  it('비로그인 목록 — 공개 상태만 노출(draft/archived 숨김) + 축소된 공개 형태', async () => {
+    const user = await registerUser(ctx.app);
+    const draftSlug = eventSlug('pub-draft');
+    const liveSlug = eventSlug('pub-live');
+    for (const s of [draftSlug, liveSlug]) {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/events',
+        headers: user.headers,
+        payload: { slug: s, name: s, modes: ['jeopardy'] },
+      });
+      expect(res.statusCode).toBe(201);
+    }
+    const publish = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${liveSlug}`,
+      headers: user.headers,
+      payload: { status: 'published' },
+    });
+    expect(publish.statusCode).toBe(200);
+
+    // 비로그인 목록 — published만 노출, draft는 숨김
+    const anon = await ctx.app.inject({ method: 'GET', url: '/api/events' });
+    expect(anon.statusCode).toBe(200);
+    const events = (anon.json() as { events: Array<Record<string, unknown>> }).events;
+    const slugs = events.map((e) => e.slug);
+    expect(slugs).toContain(liveSlug);
+    expect(slugs).not.toContain(draftSlug);
+
+    // 공개 형태 — 공개 필드만, 내부 필드 제외
+    const anonEvent = events.find((e) => e.slug === liveSlug)!;
+    for (const field of [
+      'id',
+      'slug',
+      'name',
+      'description',
+      'status',
+      'modes',
+      'startsAt',
+      'endsAt',
+      'defaultLocale',
+    ]) {
+      expect(anonEvent).toHaveProperty(field);
+    }
+    for (const hidden of ['scoringRules', 'createdBy', 'eventDomain', 'config']) {
+      expect(anonEvent).not.toHaveProperty(hidden);
+    }
+
+    // 비로그인 + status=draft 필터 — draft 누수 없음 (공개 상태와 교집합 → 빈 결과)
+    const draftFilter = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/events?status=draft',
+    });
+    expect(draftFilter.statusCode).toBe(200);
+    expect((draftFilter.json() as { events: unknown[] }).events).toEqual([]);
+  });
+
+  it('이벤트 상세 — 비라이터 축소 공개 형태, 작성자(생성자)는 전체 형태', async () => {
+    const user = await registerUser(ctx.app);
+    const slug = eventSlug('detail');
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: user.headers,
+      payload: {
+        slug,
+        name: 'Detail Shapes',
+        modes: ['jeopardy'],
+        description: 'shape test',
+        eventDomain: 'ctf.example.com',
+      },
+    });
+    expect(created.statusCode).toBe(201);
+
+    // 작성자(생성자) — 전체 형태 (내부 필드 포함)
+    const asWriter = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+      headers: user.headers,
+    });
+    expect(asWriter.statusCode).toBe(200);
+    const writerBody = asWriter.json() as Record<string, unknown>;
+    for (const field of [
+      'scoringRules',
+      'createdBy',
+      'eventDomain',
+      'config',
+      'createdAt',
+      'updatedAt',
+    ]) {
+      expect(writerBody).toHaveProperty(field);
+    }
+    expect(writerBody.createdBy).toBe(user.id);
+    expect(writerBody.eventDomain).toBe('ctf.example.com');
+
+    // 비로그인 — 아직 draft이므로 404 (존재 미노출)
+    const anonDraft = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+    });
+    expect(anonDraft.statusCode).toBe(404);
+
+    // publish 후 비로그인 — 축소된 공개 형태
+    const publish = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/events/${slug}`,
+      headers: user.headers,
+      payload: { status: 'published' },
+    });
+    expect(publish.statusCode).toBe(200);
+    const anon = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+    });
+    expect(anon.statusCode).toBe(200);
+    const anonBody = anon.json() as Record<string, unknown>;
+    expect(anonBody).toMatchObject({
+      slug,
+      status: 'published',
+      defaultLocale: 'ko',
+    });
+    for (const field of [
+      'id',
+      'slug',
+      'name',
+      'description',
+      'status',
+      'modes',
+      'startsAt',
+      'endsAt',
+      'defaultLocale',
+    ]) {
+      expect(anonBody).toHaveProperty(field);
+    }
+    for (const hidden of [
+      'scoringRules',
+      'createdBy',
+      'eventDomain',
+      'config',
+      'createdAt',
+      'updatedAt',
+    ]) {
+      expect(anonBody).not.toHaveProperty(hidden);
+    }
+  });
+
+  it('organizer는 비생성자 이벤트도 전체 형태로 조회한다', async () => {
+    const creator = await registerUser(ctx.app);
+    const slug = eventSlug('org');
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/api/events',
+      headers: creator.headers,
+      payload: { slug, name: 'Organizer View', modes: ['jeopardy'] },
+    });
+
+    // organizer 승격 (register 기본값은 player — DB에서 역할 변경)
+    const organizer = await registerUser(ctx.app);
+    await ctx.db
+      .update(users)
+      .set({ role: 'organizer' })
+      .where(eq(users.id, organizer.id));
+
+    // organizer(라이터) — draft 이벤트도 200 + 전체 형태
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+      headers: organizer.headers,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as Record<string, unknown>;
+    for (const field of ['scoringRules', 'createdBy', 'eventDomain', 'config']) {
+      expect(body).toHaveProperty(field);
+    }
+    expect(body.createdBy).toBe(creator.id);
+
+    // 비로그인 — 같은 draft 이벤트는 404 (비라이터 숨김)
+    const anon = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/events/${slug}`,
+    });
+    expect(anon.statusCode).toBe(404);
   });
 
   it('이벤트 생성 — 기본 설정 병합(mergeEventConfig) + 상태 draft', async () => {

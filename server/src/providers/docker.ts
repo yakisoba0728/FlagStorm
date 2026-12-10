@@ -29,6 +29,7 @@ import type {
   HealthProbeResult,
   InstanceFilter,
   InstanceHandle,
+  InstanceSnapshot,
   InstanceSpec,
   RunnerProvider,
 } from './types.js';
@@ -58,6 +59,11 @@ export interface DockerContainerLike {
   stop(): Promise<unknown>;
   restart?(): Promise<unknown>;
   remove(opts?: { force?: boolean }): Promise<unknown>;
+  /**
+   * 컨테이너 → 이미지 커밋 (M5 레인지 스냅샷). 선택 — 미구현 시
+   * snapshotInstance는 메타데이터 전용 스냅샷으로 폴백한다.
+   */
+  commit?(opts?: Record<string, unknown>): Promise<{ Id?: string }>;
 }
 
 export interface DockerListEntryLike {
@@ -81,8 +87,14 @@ export interface DockerClientLike {
   createContainer(opts: Record<string, unknown>): Promise<DockerContainerLike & { Id?: string }>;
   getContainer(id: string): DockerContainerLike;
   listContainers(opts?: Record<string, unknown>): Promise<DockerListEntryLike[]>;
-  /** 팀별 격리 네트워크 생성 (이미 존재하는 경우 예외 — 호출측이 무시) */
+  /**
+   * 팀별 격리 네트워크 생성. 이미 존재하면 409(statusCode) 또는
+   * 'already exists' 메시지 오류가 던져진다 — 프로바이더는 이 둘을
+   * 성공(멱등)으로 취급하고 나머지 오류는 그대로 전파한다 (fail-closed).
+   */
   createNetwork(opts: Record<string, unknown>): Promise<DockerNetworkLike>;
+  /** 네트워크 삭제 — 마지막 인스턴스 destroy 시 팀별 네트워크 정리용 */
+  removeNetwork(nameOrId: string): Promise<unknown>;
 }
 
 export interface DockerProviderOptions {
@@ -117,8 +129,10 @@ export class DockerProvider implements RunnerProvider {
   private readonly probeFn: NonNullable<DockerProviderOptions['probe']>;
   /** 생성한 인스턴스의 로컬 캐시 (스펙/핸들 유지 — 재시작·리셋에 재사용) */
   private readonly registry = new Map<string, InstanceHandle>();
-  /** 이미 생성(또는 시도)한 팀별 네트워크 — 이벤트당 1회만 생성 */
+  /** 생성이 확인된 팀별 네트워크 — 이벤트당 1회만 생성 (실패 시 기록하지 않음) */
   private readonly seenNetworks = new Set<string>();
+  /** 네트워크별 사용 중 인스턴스 수 — 마지막 인스턴스 destroy 시 네트워크 정리 */
+  private readonly networkInstanceCounts = new Map<string, number>();
 
   constructor(opts: DockerProviderOptions = {}) {
     this.host = opts.host ?? 'localhost';
@@ -311,10 +325,36 @@ export class DockerProvider implements RunnerProvider {
       const docker = await this.clientPromise;
       await docker.getContainer(id).remove({ force: true });
     } catch (err) {
-      // 멱등: 이미 없는 컨테이너는 정상 처리
+      // 멱등: 이미 없는 컨테이너는 정상 처리 — 네트워크 정리는 계속 진행
       const message = err instanceof Error ? err.message : String(err);
-      if (/no such|404|not found/i.test(message)) return;
-      throw new Error(`DockerProvider.destroyInstance(${id}) 실패: ${message}`);
+      if (!/no such|404|not found/i.test(message)) {
+        throw new Error(`DockerProvider.destroyInstance(${id}) 실패: ${message}`);
+      }
+    }
+    // FR-A8: 해당 팀/이벤트의 마지막 인스턴스가 사라지면 격리 네트워크도 정리
+    await this.maybeRemoveNetwork(cached);
+  }
+
+  /**
+   * 네트워크에 남아 있는 인스턴스가 없으면 팀별 네트워크를 삭제한다 (FR-A8).
+   * best-effort — 정리 실패가 destroy 실패로 번지지 않는다. 다음 ensureNetwork가
+   * 같은 이름으로 재생성하므로 유실되어도 격리 보장은 유지된다.
+   */
+  private async maybeRemoveNetwork(cached: InstanceHandle | undefined): Promise<void> {
+    if (!cached) return;
+    const name = this.networkNameFor(cached.spec);
+    const remaining = (this.networkInstanceCounts.get(name) ?? 0) - 1;
+    if (remaining > 0) {
+      this.networkInstanceCounts.set(name, remaining);
+      return;
+    }
+    this.networkInstanceCounts.delete(name);
+    this.seenNetworks.delete(name);
+    try {
+      const docker = await this.clientPromise;
+      await docker.removeNetwork(name);
+    } catch {
+      // 네트워크 정리 실패는 destroy를 실패시키지 않는다 — 다음 생성 시 재사용/재생성
     }
   }
 
@@ -323,29 +363,85 @@ export class DockerProvider implements RunnerProvider {
     if (cached) cached.lastAccessedAt = new Date();
   }
 
+  /**
+   * 인스턴스 스냅샷 (M5 레인지 FR-C2, plan §3.1.2).
+   * docker: container.commit() → 이미지 `flagstorm/snapshot:{instanceId}:{ts}`
+   * 계열 참조. 커밋 실패(데몬 오류, commit 미지원 피그 등)는 예외 대신
+   * 메타데이터 전용 스냅샷으로 폴백한다 (RunnerProvider 오류 정책).
+   * 스냅샷으로의 리셋은 호출자가 ref/metadata의 스펙에서 인스턴스를
+   * 재생성하는 방식으로 수행된다 (InstanceManager.resetInstance와 동일 패턴).
+   */
+  async snapshotInstance(id: string): Promise<InstanceSnapshot> {
+    const ts = Date.now();
+    const tag = `${sanitizeTag(id)}-${ts}`;
+    const spec = this.registry.get(id)?.spec ?? null;
+    try {
+      const docker = await this.clientPromise;
+      const container = docker.getContainer(id);
+      const committed = container.commit
+        ? await container.commit({ repo: 'flagstorm/snapshot', tag })
+        : null;
+      return {
+        ref: committed ? `flagstorm/snapshot:${tag}` : `snapshot:${id}:${ts}`,
+        metadata: {
+          provider: this.kind,
+          instanceId: id,
+          image: committed?.Id ?? null,
+          spec,
+          capturedAt: new Date(ts).toISOString(),
+          committed: Boolean(committed?.Id),
+        },
+      };
+    } catch {
+      // 원시 docker 오류를 호출자에게 던지지 않는다 — 메타데이터 전용 스냅샷
+      return {
+        ref: `snapshot:${id}:${ts}`,
+        metadata: {
+          provider: this.kind,
+          instanceId: id,
+          image: null,
+          spec,
+          capturedAt: new Date(ts).toISOString(),
+          committed: false,
+        },
+      };
+    }
+  }
+
   // ── 내부: 컨테이너 설정 구성 ─────────────────────────
 
   /**
    * 팀별 격리 네트워크 보장 (FR-A8, NFR-3): `flagstorm-{eventId}-{teamId}`.
-   * 생성 실패(이미 존재 등)는 진행 — 네트워크 이름으로 재시도해도 동일 결과.
+   * Fail-closed: "이미 존재" case(409 또는 메시지 일치)만 성공으로 취급하고,
+   * 나머지 생성 실패는 재던진다 — 격리가 조용히 우회되지 않게 한다.
+   * seenNetworks는 성공이 확인된 후에만 기록하며, 네트워크별 인스턴스 수를
+   * 추적한다 (마지막 인스턴스 destroy 시 네트워크 정리 — destroyInstance).
    */
   private async ensureNetwork(spec: InstanceSpec): Promise<string> {
     const name = this.networkNameFor(spec);
-    if (this.seenNetworks.has(name)) return name;
-    this.seenNetworks.add(name);
-    try {
-      const docker = await this.clientPromise;
-      await docker.createNetwork({
-        Name: name,
-        Driver: 'bridge',
-        Labels: {
-          [LABEL_EVENT]: spec.eventId,
-          [LABEL_TEAM]: spec.teamId,
-        },
-      });
-    } catch {
-      // 이미 존재하는 네트워크면 그대로 사용한다 (멱등)
+    if (!this.seenNetworks.has(name)) {
+      try {
+        const docker = await this.clientPromise;
+        await docker.createNetwork({
+          Name: name,
+          Driver: 'bridge',
+          Labels: {
+            [LABEL_EVENT]: spec.eventId,
+            [LABEL_TEAM]: spec.teamId,
+          },
+        });
+      } catch (err) {
+        // 멱등: "이미 존재" → 기존 네트워크를 그대로 사용. 그 외는 fail-closed로 재던진다.
+        if (!isAlreadyExistsError(err)) throw err;
+      }
+      // 성공 확인(생성 성공 또는 already-exists) 후에만 기록
+      this.seenNetworks.add(name);
     }
+    // 네트워크별 인스턴스 수 추적 — 마지막 인스턴스 destroy 시 정리된다
+    this.networkInstanceCounts.set(
+      name,
+      (this.networkInstanceCounts.get(name) ?? 0) + 1,
+    );
     return name;
   }
 
@@ -479,11 +575,19 @@ export class DockerProvider implements RunnerProvider {
 
   private specFromInspect(entry: DockerListEntryLike, inspect: DockerInspectLike): InstanceSpec {
     const labels = { ...(entry.Labels ?? {}), ...(inspect.Config?.Labels ?? {}) };
+    // 라벨 없는 컨테이너 폴백: 인스턴스 이름 → 컨테이너 이름 → 컨테이너 id.
+    // (모든 라벨 없는 컨테이너가 'flagstorm--' 단일 네트워크로 겹치는 것을 막는다)
+    const instanceId =
+      labels[LABEL_INSTANCE] ??
+      entry.Names?.[0]?.replace(/^\//, '') ??
+      entry.Id ??
+      inspect.Id ??
+      'instance';
     return {
-      eventId: labels[LABEL_EVENT] ?? '',
-      teamId: labels[LABEL_TEAM] ?? '',
+      eventId: labels[LABEL_EVENT] || instanceId,
+      teamId: labels[LABEL_TEAM] || instanceId,
       kind: (labels[LABEL_KIND] as InstanceSpec['kind']) ?? 'challenge_service',
-      name: labels[LABEL_INSTANCE] ?? entry.Names?.[0]?.replace(/^\//, '') ?? entry.Id,
+      name: instanceId,
     };
   }
 
@@ -497,6 +601,23 @@ export class DockerProvider implements RunnerProvider {
       lastAccessedAt: now,
     };
   }
+}
+
+/**
+ * Docker "이미 존재" 오류 판별 — 멱등 생성(ensureNetwork)의 기대 오류.
+ * 409 statusCode(dockerode 오류) 또는 메시지 'already exists' 일치.
+ * 그 외 오류는 호출측이 fail-closed로 재던진다.
+ */
+function isAlreadyExistsError(err: unknown): boolean {
+  const e = err as { statusCode?: number; message?: string } | null;
+  if (e?.statusCode === 409) return true;
+  return /already exists/i.test(e?.message ?? '');
+}
+
+/** 인스턴스 id → docker 태그 안전 문자열 ([a-zA-Z0-9_.-], 영숫자로 시작) */
+function sanitizeTag(id: string): string {
+  const cleaned = id.replace(/[^a-zA-Z0-9_.-]+/g, '-').replace(/^[-.]+/, '');
+  return cleaned.length > 0 ? cleaned : 'instance';
 }
 
 /** cpu 문자열 → CpuShares (예: '0.5'→512, '2'→2048, '512'→512). 파싱 불가시 undefined */

@@ -295,11 +295,13 @@ describe('LedgerStore — replay/fold/foldAt', () => {
       koth: 0,
       bonus: 200,
       penalty: -15,
+      range: 0, // M5 레인지 버킷 (레인지 이벤트 없음)
     });
     // 불변식: 총점 = delta 합
     const total =
       breakdown.jeopardy + breakdown.attack + breakdown.defense +
-      breakdown.koth + breakdown.bonus + breakdown.penalty;
+      breakdown.koth + breakdown.bonus + breakdown.penalty +
+      (breakdown.range ?? 0);
     expect(total).toBe(345);
   });
 
@@ -356,6 +358,7 @@ describe('LedgerStore — replay/fold/foldAt', () => {
       koth: 0,
       bonus: 0,
       penalty: 0,
+      range: 0, // M5 레인지 버킷 (레인지 이벤트 없음)
     });
 
     const full = await store.fold(eventId);

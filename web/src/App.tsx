@@ -11,6 +11,10 @@ import EventBoardPage from './pages/EventBoardPage';
 import LeaderboardPage from './pages/LeaderboardPage';
 import WatchPage from './pages/WatchPage';
 import AdminPage from './pages/AdminPage';
+import AttackDefensePage from './pages/AttackDefensePage';
+import KingOfTheHillPage from './pages/KingOfTheHillPage';
+import RangePage from './pages/RangePage';
+import TrainingPage from './pages/TrainingPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -46,6 +50,10 @@ export function AppRoutes() {
         <Route path="events/:slug" element={<EventBoardPage />} />
         <Route path="events/:slug/leaderboard" element={<LeaderboardPage />} />
         <Route path="events/:slug/watch" element={<WatchPage />} />
+        <Route path="events/:slug/attack-defense" element={<AttackDefensePage />} />
+        <Route path="events/:slug/king-of-the-hill" element={<KingOfTheHillPage />} />
+        <Route path="events/:slug/range" element={<RangePage />} />
+        <Route path="events/:slug/training" element={<TrainingPage />} />
         <Route path="admin/events/:slug" element={<AdminPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
