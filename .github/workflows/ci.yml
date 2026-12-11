@@ -164,20 +164,31 @@ jobs:
       # (보안 리뷰: cache poisoning). 복원 후 `playwright install --with-deps`가
       # 버전 검증을 수행하고 부족분을 다운로드하므로, stale/변조 캐시 항목이
       # 있어도 install 단계가 교정한다 — 캐시는 성능 최적화이지 신뢰 경계가 아니다.
-      - name: Resolve Playwright version
+      - name: Resolve Playwright identity
         id: pw
         run: |
-          V=$(node -p "const l=require('./package-lock.json').packages;(l['node_modules/@playwright/test']||l['web/node_modules/@playwright/test']).version")
+          P="const l=require('./package-lock.json').packages;(l['node_modules/@playwright/test']||l['web/node_modules/@playwright/test'])"
+          V=$(node -p "$P.version")
+          I=$(node -p "$P.integrity || ''" | tr -cd 'a-z0-9' | cut -c1-48)
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "integrity=$I" >> "$GITHUB_OUTPUT"
 
+      # 캐시 키를 브라우저 아티팩트 정체성에 바인딩한다 (보안 리뷰: cache
+      # poisoning) — PW 버전 × 락파일의 @playwright/test 무결성 해시(integrity)
+      # × 락파일 전체 해시. 버전 변경과 내용 변경 모두 키를 무효화한다.
+      # 신뢰 모델: 캐시 내용은 신뢰하지 않는 입력으로 취급한다. 복원 후
+      # `playwright install --with-deps`가 필요한 브라우저 빌드를 확인·다운
+      # 로드하고, E2E 테스트가 설치된 브라우저를 실제로 실행하므로 stale/변조
+      # 항목은 install 또는 테스트 단계에서 걸러진다. --force 매 런 강제
+      # 재설치는 캐시 효과를 지워 채택하지 않는다 (의도적 트레이드오프).
       - name: Cache Playwright browsers
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ steps.pw.outputs.integrity }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
+            playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ steps.pw.outputs.integrity }}-
             playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-
-            playwright-${{ runner.os }}-
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
