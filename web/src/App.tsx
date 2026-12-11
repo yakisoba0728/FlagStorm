@@ -4,6 +4,7 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { I18nProvider, useI18n } from './i18n';
 import { Layout } from './components/Layout';
+import { Button } from './components/ui/button';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -29,11 +30,13 @@ const queryClient = new QueryClient({
 function NotFoundPage() {
   const { t } = useI18n();
   return (
-    <div>
-      <h1 className="page-heading">{t('layout.notFound')}</h1>
-      <p className="page-subheading">{t('layout.notFoundMessage')}</p>
-      <Link to="/" className="btn btn-primary">
-        {t('nav.home')}
+    <div className="flex flex-col items-center justify-center gap-4 py-24 text-center">
+      <h1 className="text-3xl font-semibold tracking-tight text-fg">
+        {t('layout.notFound')}
+      </h1>
+      <p className="max-w-md text-sm text-muted">{t('layout.notFoundMessage')}</p>
+      <Link to="/" className="focus-visible:ring-2 focus-visible:ring-primary/60 rounded-lg">
+        <Button>{t('nav.home')}</Button>
       </Link>
     </div>
   );

@@ -1,354 +1,158 @@
-import { useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { EVENT_STATUS_TRANSITIONS, type Challenge, type EventStatus } from '@flagstorm/shared';
-import { api, ApiError } from '../api/client';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
+import { api } from '../api/client';
 import { useI18n } from '../i18n';
-import { ChallengeForm } from '../components/ChallengeForm';
-import { PhaseEditor } from '../components/PhaseEditor';
-import { RulesEditor } from '../components/RulesEditor';
-import { ScoreAdjuster } from '../components/ScoreAdjuster';
-import { AuditLogViewer } from '../components/AuditLogViewer';
-import { BackupRestorePanel } from '../components/BackupRestorePanel';
-import { EventImportPanel } from '../components/EventImportPanel';
-import { UserRoleManager } from '../components/UserRoleManager';
-import { StatsDashboard } from '../components/StatsDashboard';
-import { BulkChallengeImport } from '../components/BulkChallengeImport';
+import { Badge, type BadgeProps } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { CreateEventDialog } from '../components/CreateEventDialog';
 import { eventStatusLabelKey } from '../components/eventStatus';
+import { ErrorState, Skeleton } from '../components/ui/feedback';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { AdminAuditTab } from '../components/admin/AdminAuditTab';
+import { AdminChallengesTab } from '../components/admin/AdminChallengesTab';
+import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
+import { AdminSystemTab } from '../components/admin/AdminSystemTab';
+import { AdminTeamsTab } from '../components/admin/AdminTeamsTab';
+import { AdminUsersTab } from '../components/admin/AdminUsersTab';
 
-const PRIORITIES = ['info', 'important', 'urgent'] as const;
+/** 대회 상태 → 배지 variant (HomePage와 동일 매핑 — 의미 색 일관성) */
+const STATUS_VARIANT: Record<string, NonNullable<BadgeProps['variant']>> = {
+  draft: 'outline',
+  published: 'accent',
+  live: 'success',
+  scoring: 'warning',
+  finished: 'muted',
+  archived: 'muted',
+};
 
-/** 운영자 화면: 문제 CRUD, 공지 발행, 이벤트 상태 전이 (FR-O1/O2) */
+/**
+ * 운영자 화면 (FR-O1/O2) — 탭 기반 고밀도 관리 UI.
+ * 개요(상태·공지·통계) / 챌린지(CRUD·대량 가져오기) / 팀(목록·점수 조정) /
+ * 사용자(역할) / 감사(로그) / 시스템(백업·가져오기·페이즈·규칙).
+ * 라우트: /admin/events/:slug (AdminGate가 author 이상을 게이트한다).
+ */
 export default function AdminPage() {
   const { slug = '' } = useParams<{ slug: string }>();
   const { t } = useI18n();
-  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [showCreate, setShowCreate] = useState(false);
 
-  const [editing, setEditing] = useState<Challenge | null | 'new'>(null);
-  const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const [announcementTitle, setAnnouncementTitle] = useState('');
-  const [announcementBody, setAnnouncementBody] = useState('');
-  const [announcementPriority, setAnnouncementPriority] = useState<(typeof PRIORITIES)[number]>('info');
-  const [announcementSubmitting, setAnnouncementSubmitting] = useState(false);
-  const [announcementMessage, setAnnouncementMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-
-  const eventQuery = useQuery({
+  const { data: event, isPending, isError, refetch } = useQuery({
     queryKey: ['event', slug],
     queryFn: () => api.getEvent(slug),
     enabled: slug.length > 0,
   });
 
-  const challengesQuery = useQuery({
-    queryKey: ['challenges', slug],
-    queryFn: () => api.listChallenges(slug),
-    enabled: slug.length > 0,
-  });
-
-  const announcementsQuery = useQuery({
-    queryKey: ['announcements', slug],
-    queryFn: () => api.listAnnouncements(slug),
-    enabled: slug.length > 0,
-  });
-
-  const event = eventQuery.data;
-
-  function invalidateAll() {
-    void queryClient.invalidateQueries({ queryKey: ['challenges', slug] });
-    void queryClient.invalidateQueries({ queryKey: ['event', slug] });
-  }
-
-  async function handleStatusChange(next: EventStatus) {
-    setStatusMessage(null);
-    try {
-      await api.updateEventStatus(slug, next);
-      setStatusMessage({ kind: 'ok', text: t('admin.statusChanged') });
-      void queryClient.invalidateQueries({ queryKey: ['event', slug] });
-    } catch (err) {
-      setStatusMessage({
-        kind: 'error',
-        text: err instanceof ApiError && err.message ? err.message : t('admin.statusChangeError'),
-      });
-    }
-  }
-
-  async function handleAnnouncementSubmit(formEvent: FormEvent) {
-    formEvent.preventDefault();
-    if (announcementSubmitting || !announcementTitle.trim()) return;
-    setAnnouncementSubmitting(true);
-    setAnnouncementMessage(null);
-    try {
-      await api.createAnnouncement(slug, {
-        title: announcementTitle.trim(),
-        body: announcementBody,
-        priority: announcementPriority,
-      });
-      setAnnouncementTitle('');
-      setAnnouncementBody('');
-      setAnnouncementPriority('info');
-      setAnnouncementMessage({ kind: 'ok', text: t('admin.announcementSent') });
-      void queryClient.invalidateQueries({ queryKey: ['announcements', slug] });
-    } catch (err) {
-      setAnnouncementMessage({
-        kind: 'error',
-        text: err instanceof ApiError && err.message ? err.message : t('admin.saveError'),
-      });
-    } finally {
-      setAnnouncementSubmitting(false);
-    }
-  }
-
-  if (eventQuery.isError) {
+  if (isPending) {
     return (
-      <div>
-        <h1 className="page-heading">{t('board.notFound')}</h1>
-        <Link to="/" className="btn">
-          {t('board.backToHome')}
-        </Link>
+      <div className="flex flex-col gap-6" aria-busy="true">
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-8 w-56" />
+          <Skeleton className="h-4 w-72" />
+        </div>
+        <Skeleton className="h-10 w-full sm:w-96" />
+        <Skeleton className="h-64 w-full" />
       </div>
     );
   }
 
-  if (eventQuery.isPending || !event) {
-    return <p>{t('common.loading')}</p>;
+  if (isError || !event) {
+    return (
+      <div className="flex flex-col gap-4">
+        <ErrorState message={t('board.notFound')} onRetry={() => void refetch()} />
+        <div>
+          <Link to="/" className="text-sm font-medium text-primary hover:underline">
+            {t('board.backToHome')}
+          </Link>
+        </div>
+      </div>
+    );
   }
 
-  const statusOptions: EventStatus[] = [
-    event.status,
-    ...EVENT_STATUS_TRANSITIONS[event.status],
-  ];
-
-  const challenges = challengesQuery.data ?? [];
-  const showForm = editing !== null;
-  const formInitial = editing === 'new' ? null : editing;
-
   return (
-    <div>
-      <div className="modal-header" style={{ marginBottom: '0.5rem' }}>
-        <h1 className="page-heading" style={{ marginBottom: 0 }}>
-          {t('admin.heading')} — {event.name}
-        </h1>
-        <Link to={`/events/${event.slug}`} className="btn btn-small">
-          {t('board.heading')}
-        </Link>
-      </div>
-
-      <div className="admin-grid">
-        {/* 이벤트 상태 제어 */}
-        <section className="card" aria-labelledby="admin-status-heading">
-          <h2 id="admin-status-heading" className="section-heading" style={{ marginTop: 0 }}>
-            {t('admin.eventStatus')}
-          </h2>
-          <div className="field">
-            <label htmlFor="event-status-select">{t('admin.eventStatus')}</label>
-            <select
-              id="event-status-select"
-              value={event.status}
-              onChange={(e) => void handleStatusChange(e.target.value as EventStatus)}
-            >
-              {statusOptions.map((status) => (
-                <option key={status} value={status}>
-                  {t(eventStatusLabelKey(status))}
-                </option>
-              ))}
-            </select>
+    <div className="flex flex-col gap-6">
+      {/* 페이지 헤더 — 대회 이름 + 상태 배지 + 보드 링크 + 새 대회 */}
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight text-fg">
+              {t('admin.heading')}
+            </h1>
+            <Badge variant={STATUS_VARIANT[event.status] ?? 'outline'}>
+              {t(eventStatusLabelKey(event.status))}
+            </Badge>
           </div>
-          {statusMessage && (
-            <p
-              className={statusMessage.kind === 'ok' ? 'message-ok' : 'message-error'}
-              /* 오류는 assertive(alert), 성공은 polite(status) — TeamPanel 패턴 통일 */
-              role={statusMessage.kind === 'ok' ? 'status' : 'alert'}
+          <p className="text-sm text-muted">
+            {event.name}{' '}
+            <span aria-hidden>·</span>{' '}
+            <Link
+              to={`/events/${event.slug}`}
+              className="font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/60 rounded-sm"
             >
-              {statusMessage.text}
-            </p>
-          )}
-        </section>
-
-        {/* 공지 발행 */}
-        <section className="card" aria-labelledby="admin-announcements-heading">
-          <h2 id="admin-announcements-heading" className="section-heading" style={{ marginTop: 0 }}>
-            {t('admin.announcements')}
-          </h2>
-          <form onSubmit={handleAnnouncementSubmit}>
-            <div className="field">
-              <label htmlFor="announcement-title">{t('admin.announcementTitle')}</label>
-              <input
-                id="announcement-title"
-                type="text"
-                value={announcementTitle}
-                onChange={(e) => setAnnouncementTitle(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="announcement-body">{t('admin.announcementBody')}</label>
-              <textarea
-                id="announcement-body"
-                value={announcementBody}
-                onChange={(e) => setAnnouncementBody(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="announcement-priority">{t('admin.announcementPriority')}</label>
-              <select
-                id="announcement-priority"
-                value={announcementPriority}
-                onChange={(e) =>
-                  setAnnouncementPriority(e.target.value as (typeof PRIORITIES)[number])
-                }
-              >
-                {PRIORITIES.map((priority) => (
-                  <option key={priority} value={priority}>
-                    {t(`admin.priority${priority.charAt(0).toUpperCase()}${priority.slice(1)}`)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {announcementMessage && (
-              <p
-                className={announcementMessage.kind === 'ok' ? 'message-ok' : 'message-error'}
-                role={announcementMessage.kind === 'ok' ? 'status' : 'alert'}
-              >
-                {announcementMessage.text}
-              </p>
-            )}
-            <button type="submit" className="btn btn-primary" disabled={announcementSubmitting}>
-              {t('admin.publishAnnouncement')}
-            </button>
-          </form>
-
-          {announcementsQuery.data && announcementsQuery.data.length > 0 && (
-            <ul className="hint-list" style={{ marginTop: '1rem' }}>
-              {announcementsQuery.data.slice(0, 5).map((announcement) => (
-                <li key={announcement.id} className="hint-item">
-                  <strong>{announcement.title}</strong>
-                  <span className="hint-cost" style={{ marginLeft: '0.5rem' }}>
-                    {t(
-                      `admin.priority${announcement.priority.charAt(0).toUpperCase()}${announcement.priority.slice(1)}`,
-                    )}
-                  </span>
-                  <p style={{ margin: '0.3rem 0 0' }}>{announcement.body}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
-
-      {/* 문제 관리 */}
-      <section aria-labelledby="admin-challenges-heading">
-        <h2 id="admin-challenges-heading" className="section-heading">
-          {t('admin.challenges')}
-        </h2>
-
-        {challengesQuery.isPending && <p>{t('common.loading')}</p>}
-
-        {challenges.length === 0 && !showForm && (
-          <div className="card">
-            <p style={{ margin: '0 0 0.75rem' }}>{t('admin.noChallenges')}</p>
-            <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
-              + {t('admin.newChallenge')}
-            </button>
-          </div>
-        )}
-
-        {challenges.length > 0 && (
-          <ul className="card-grid" style={{ marginBottom: '1rem' }}>
-            {challenges.map((challenge) => (
-              <li key={challenge.id} className="card">
-                <div className="challenge-head">
-                  <strong>{challenge.title}</strong>
-                  <span className="chip">{t('board.points', { points: challenge.points })}</span>
-                </div>
-                <p className="challenge-meta" style={{ margin: '0.4rem 0 0.6rem' }}>
-                  <span>{challenge.category}</span>
-                  <span className={`badge${challenge.status === 'published' ? ' badge-live' : ''}`}>
-                    {/* NFR-5: 로케일 라벨 (admin.challengeStatusDraft/Published/Hidden/Archived) */}
-                    {t(
-                      `admin.challengeStatus${challenge.status.charAt(0).toUpperCase()}${challenge.status.slice(1)}`,
-                    )}
-                  </span>
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-small"
-                  onClick={() => setEditing(challenge)}
-                  aria-label={`${t('common.edit')} ${challenge.title}`}
-                >
-                  {t('common.edit')}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {!showForm && challenges.length > 0 && (
-          <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
-            + {t('admin.newChallenge')}
-          </button>
-        )}
-
-        {showForm && (
-          <ChallengeForm
-            key={formInitial?.id ?? 'new'}
-            eventSlug={event.slug}
-            initial={formInitial}
-            onSaved={() => {
-              setEditing(null);
-              invalidateAll();
-            }}
-            onCancel={() => setEditing(null)}
-          />
-        )}
-      </section>
-
-      {/* M4 (T8): 하이브리드 페이즈 에디터 — 페이즈 목록/모드 바인딩/집계 미리보기 */}
-      <section aria-labelledby="admin-phases-heading" style={{ marginTop: '1rem' }}>
-        <h2 id="admin-phases-heading" className="section-heading">
-          {t('phase.heading')}
-        </h2>
-        <PhaseEditor slug={event.slug} />
-      </section>
-
-      {/* M4 (T8): 커스텀 채점 규칙 에디터 + 시뮬레이터 (FR-CU4) */}
-      <section aria-labelledby="admin-rules-heading" style={{ marginTop: '1rem' }}>
-        <h2 id="admin-rules-heading" className="section-heading">
-          {t('rule.heading')}
-        </h2>
-        <RulesEditor slug={event.slug} />
-      </section>
-
-      {/* 운영자 도구 (FR-O1..O4, FR-U1..U3, FR-P3) — 최종 제품 리뷰 기반 */}
-      <section aria-labelledby="admin-ops-heading" style={{ marginTop: '1.5rem' }}>
-        <h2 id="admin-ops-heading" className="section-heading">
-          {t('ops.heading')}
-        </h2>
-
-        <div className="admin-grid">
-          {/* FR-O3: 통계 대시보드 */}
-          <StatsDashboard slug={event.slug} />
-          {/* 수동 점수 조정 */}
-          <ScoreAdjuster slug={event.slug} />
-          {/* FR-O5: 백업/복구 */}
-          <BackupRestorePanel slug={event.slug} />
-          {/* FR-U2: 사용자 역할 관리 (플랫폼 스코프) */}
-          <UserRoleManager />
+              {t('admin.viewBoard')}
+            </Link>
+          </p>
         </div>
+        <Button onClick={() => setShowCreate(true)}>
+          <Plus className="h-4 w-4" aria-hidden />
+          {t('home.createEvent')}
+        </Button>
+      </header>
 
-        {/* FR-P3: 이벤트 JSON 가져오기 */}
-        <div style={{ marginTop: '1rem' }}>
-          <EventImportPanel slug={event.slug} />
-        </div>
+      {/* 탭 — 모바일에서는 가로 스크롤, 콘텐츠는 세로 스택 */}
+      <Tabs defaultValue="overview">
+        <TabsList
+          className="flex w-full snap-x overflow-x-auto sm:w-auto sm:snap-none"
+          aria-label={t('admin.heading')}
+        >
+          <TabsTrigger value="overview" className="snap-start">
+            {t('admin.tabs.overview')}
+          </TabsTrigger>
+          <TabsTrigger value="challenges" className="snap-start">
+            {t('admin.tabs.challenges')}
+          </TabsTrigger>
+          <TabsTrigger value="teams" className="snap-start">
+            {t('admin.tabs.teams')}
+          </TabsTrigger>
+          <TabsTrigger value="users" className="snap-start">
+            {t('admin.tabs.users')}
+          </TabsTrigger>
+          <TabsTrigger value="audit" className="snap-start">
+            {t('admin.tabs.audit')}
+          </TabsTrigger>
+          <TabsTrigger value="system" className="snap-start">
+            {t('admin.tabs.system')}
+          </TabsTrigger>
+        </TabsList>
 
-        {/* 문제 대량 가져오기 (리뷰 §3) */}
-        <div style={{ marginTop: '1rem' }}>
-          <BulkChallengeImport slug={event.slug} />
-        </div>
+        <TabsContent value="overview">
+          <AdminOverviewTab event={event} />
+        </TabsContent>
+        <TabsContent value="challenges">
+          <AdminChallengesTab slug={event.slug} />
+        </TabsContent>
+        <TabsContent value="teams">
+          <AdminTeamsTab slug={event.slug} />
+        </TabsContent>
+        <TabsContent value="users">
+          <AdminUsersTab />
+        </TabsContent>
+        <TabsContent value="audit">
+          <AdminAuditTab slug={event.slug} />
+        </TabsContent>
+        <TabsContent value="system">
+          <AdminSystemTab slug={event.slug} />
+        </TabsContent>
+      </Tabs>
 
-        {/* FR-O4: 감사 로그 뷰어 */}
-        <div style={{ marginTop: '1rem' }}>
-          <AuditLogViewer slug={event.slug} />
-        </div>
-      </section>
+      {/* 새 대회 — 생성 후 해당 대회의 관리 페이지로 이동 */}
+      <CreateEventDialog
+        open={showCreate}
+        onClose={() => setShowCreate(false)}
+        onCreated={(newSlug) => navigate(`/admin/events/${newSlug}`)}
+      />
     </div>
   );
 }

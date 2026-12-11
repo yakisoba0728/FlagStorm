@@ -118,7 +118,11 @@ export interface DockerProviderOptions {
   docker?: DockerClientLike;
   /** 프로브 대상 호스트 (엔드포인트 표시용, 기본 'localhost') */
   host?: string;
-  /** 이미지 기본값 (spec.image 미지정 시), 기본 'flagstorm/challenge:latest' */
+  /**
+   * 이미지 기본값 (spec.image 미지정 시). 기본 'nginx:stable-alpine' —
+   * 실존 이미지라 기본 설정만으로 인스턴스가 뜬다 (HTTP :80 서비스).
+   * 챌린지 이미지 관례(flagstorm/challenge:latest)는 오버라이드로 지정.
+   */
   defaultImage?: string;
   /** 헬스체크 프로브 함수 주입 (테스트용) */
   probe?: (endpoint: string | undefined, hc?: InstanceSpec['healthcheck']) => Promise<HealthProbeResult>;
@@ -192,7 +196,7 @@ export class DockerProvider implements RunnerProvider {
 
   constructor(opts: DockerProviderOptions = {}) {
     this.host = opts.host ?? 'localhost';
-    this.defaultImage = opts.defaultImage ?? 'flagstorm/challenge:latest';
+    this.defaultImage = opts.defaultImage ?? 'nginx:stable-alpine';
     this.probeFn = opts.probe ?? ((endpoint, hc) => probeEndpoint(endpoint, hc));
     // 빈 배열은 "허용 없음"이 아닌 "미지정"으로 취급 (구문 검증만 수행)
     this.allowedRegistries =

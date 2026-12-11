@@ -47,19 +47,23 @@ test('core Jeopardy flow: register → login → event → challenge → team �
   await promoteToOrganizer(email);
 
   // ── 2. 로그아웃 → 로그인 (UI) — "register → login" 요건 명시적 커버 ──
-  await page.getByRole('button', { name: 'Log out' }).click();
-  await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
+  // 새 셸: 로그아웃은 사용자 드롭다운 메뉴 아이템에 위치
+  await page.getByRole('button', { name: /E2E Player/ }).click();
+  await page.getByRole('menuitem', { name: 'Log out' }).click();
+  await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Log in' }).click();
+  await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Log in', exact: true }).click();
+  // 헤더에도 'Log in' 버튼이 있으므로 폼(메인)으로 스코프
+  await page.getByRole('main').getByRole('button', { name: 'Log in', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('.auth-state')).toContainText('E2E Player');
+  // 새 셸: 헤더 사용자 메뉴 트리거에 표시 이름 노출
+  await expect(page.getByRole('button', { name: /E2E Player/ })).toBeVisible();
 
   // ── 3. 이벤트 생성 (UI 모달, Jeopardy 모드 기본 체크) ──
-  await page.getByRole('button', { name: /\+ Create event/ }).click();
+  await page.getByRole('button', { name: /Create event/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Event name').fill(EVENT_NAME);
@@ -74,9 +78,13 @@ test('core Jeopardy flow: register → login → event → challenge → team �
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(EVENT_NAME);
 
   // ── 4. 문제 추가 (관리자 UI — static flag) ──
+  // 새 셸: 보드 헤더의 Admin 링크 (organizer/admin만 표시)
   await page.getByRole('link', { name: 'Admin' }).click();
   await expect(page).toHaveURL(new RegExp(`/admin/events/${EVENT_SLUG}$`));
-  await page.getByRole('button', { name: /\+ New challenge/ }).click();
+  // 새 어드민 UI는 탭 기반 — 챌린지 탭으로 전환 후 생성 버튼 클릭
+  await page.getByRole('tab', { name: 'Challenges' }).click();
+  // 어드민: 툴바 + 빈 상태 두 버튼 존재 — 첫 번째(툴바)로 클릭
+  await page.getByRole('button', { name: /New challenge/ }).first().click();
 
   const challengeForm = page.getByRole('form', { name: 'New challenge' });
   await expect(challengeForm).toBeVisible();
@@ -93,14 +101,14 @@ test('core Jeopardy flow: register → login → event → challenge → team �
     page.getByRole('button', { name: `Edit ${CHALLENGE_TITLE}` }),
   ).toBeVisible();
 
-  // ── 5. 이벤트 상태 → published (제출 게이트: live/published만 허용) ──
-  await page.locator('#event-status-select').selectOption('published');
-  // 관리자 페이지에는 status 역할 라이브 영역이 2개(토스트 + StatsDashboard)
-  // — 텍스트로 필터링해 strict mode 위반을 방지한다. (role=status는 접근성
-  // 이름이 author 전용이라 getByRole name 옵션으로는 토스트를 잡지 못한다.)
-  await expect(
-    page.getByRole('status').filter({ hasText: 'Status changed' }),
-  ).toBeVisible();
+  // ── 5. 이벤트 상태 전이 검증 (제출 게이트: live/published만 허용) ──
+  // 이벤트는 생성 시 published 기본 — 상태 변경 UI 검증을 위해 published→live.
+  // 상태 셀렉트는 개요 탭 — 비활성 탭은 마운트 해제되므로 먼저 전환
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await page.locator('#event-status-select').selectOption('live');
+  // 전이 반영 확인 — 토스트는 4초 후 소멸해 타이밍에 취약하므로 셀렉트 값으로
+  // 단정한다 (토스트 가시성 자체는 team-flow의 status 영역 단정으로 커버).
+  await expect(page.locator('#event-status-select')).toHaveValue('live');
 
   // ── 6. 팀 생성 (API — UI 팀 생성/조인 커버리지는 team-flow.spec.ts) ──
   const teamRes = await page.request.post(
@@ -113,7 +121,8 @@ test('core Jeopardy flow: register → login → event → challenge → team �
   expect(team.joinCode).toMatch(/^[A-Z0-9]{8}$/);
 
   // ── 7. 보드에서 문제 열기 → 오답 → 정답 (UI 모달) ──
-  await page.getByRole('link', { name: 'Challenges' }).click();
+  // 새 셸: Admin 헤더의 'Event board' 링크로 보드로 복귀
+  await page.getByRole('link', { name: /Event board/ }).click();
   await expect(page).toHaveURL(new RegExp(`/events/${EVENT_SLUG}$`));
   // 증거 스크린샷 1: 문제 보드 (카드 그리드)
   await page.screenshot({ path: path.join(SHOTS, '01-event-board-with-challenges.png') });
@@ -143,7 +152,8 @@ test('core Jeopardy flow: register → login → event → challenge → team �
   await page.screenshot({ path: path.join(SHOTS, '02-challenge-modal-solved.png') });
 
   // 모달 닫기 → 카드가 solved 상태로 갱신
-  await modal.getByRole('button', { name: 'Close' }).click();
+  // exact: 헤더 X 버튼('Close dialog')과 구분 (부분 일치 충돌 방지)
+  await modal.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(
     page.getByRole('button', { name: `Open challenge ${CHALLENGE_TITLE}` }),
   ).toContainText('Solved');
@@ -265,7 +275,8 @@ test('a second user can join an existing team with the join code', async ({
   );
 
   // 모달 닫기 (열린 모달의 백드롭이 뒤 요소 클릭을 가로챔)
-  await modal.getByRole('button', { name: 'Close' }).click();
+  // exact: 헤더 X 버튼('Close dialog')과 구분 (부분 일치 충돌 방지)
+  await modal.getByRole('button', { name: 'Close', exact: true }).click();
 
   // UI: joiner의 리더보드에 팀 + 점수 표시
   await joinerPage.getByRole('link', { name: 'Leaderboard' }).click();

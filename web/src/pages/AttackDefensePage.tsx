@@ -1,29 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Server, Swords, Trash2 } from 'lucide-react';
+import type { EventStatus } from '@flagstorm/shared';
 import { api, ApiError, newIdempotencyKey } from '../api/client';
 import { adApi, type AdService, type CreateServiceInput } from '../api/servicesClient';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { useEventSocket } from '../hooks/useEventSocket';
-import { LeaderboardTable } from '../components/LeaderboardTable';
-import { AttackDefenseServiceCard } from '../components/AttackDefenseServiceCard';
-import { AttackDefenseCreateForm } from '../components/AttackDefenseCreateForm';
-import { AttackSubmitForm } from '../components/AttackSubmitForm';
 import {
-  STATUS_BADGE_CLASS,
   eventStatusLabelKey,
   isActionableStatus,
 } from '../components/eventStatus';
+import { LeaderboardTable } from '../components/leaderboard/LeaderboardTable';
+import { Badge, type BadgeProps } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog';
+import { EmptyState, ErrorState, Skeleton } from '../components/ui/feedback';
+import { AdServiceCard } from '../components/ad/AdServiceCard';
+import { AdServiceCreateForm } from '../components/ad/AdServiceCreateForm';
+import { AdAttackSubmitForm } from '../components/ad/AdAttackSubmitForm';
+
+/** 대회 상태 → 배지 variant (HomePage와 동일 의미 색 매핑) */
+const EVENT_STATUS_VARIANT: Record<EventStatus, NonNullable<BadgeProps['variant']>> = {
+  draft: 'outline',
+  published: 'accent',
+  live: 'success',
+  scoring: 'warning',
+  finished: 'muted',
+  archived: 'muted',
+};
 
 /**
  * Attack & Defense 모드 페이지 (FR-A6~A9):
- * - 서비스 관리 (목록/생성/재시작/삭제) — ServiceCard 그리드
- * - 공격 제출 (대상 선택 + 근거) — AttackSubmitForm
- * - 방어 상태 (헬스 인디케이터) — ServiceCard 내 lastCheckOk 기반
+ * - 서비스 관리 (목록/생성/재시작/삭제) — AdServiceCard 그리드
+ * - 공격 제출 (대상 선택 + 근거) — Dialog 내 AdAttackSubmitForm
+ * - 방어 상태 (헬스 인디케이터) — 카드 내 lastCheckOk 기반
  * - A&D 리더보드 (공격/방어 분해 컬럼) — LeaderboardTable (attack_defense 모드)
  *
- * 라우트: /events/:slug/attack-defense (App.tsx 통합 시 등록 필요).
+ * 라우트: /events/:slug/attack-defense (App.tsx에서 등록됨).
  */
 export default function AttackDefensePage() {
   const { slug = '' } = useParams<{ slug: string }>();
@@ -31,18 +55,18 @@ export default function AttackDefensePage() {
   const { user, token } = useAuth();
   const queryClient = useQueryClient();
 
+  const [attackOpen, setAttackOpen] = useState(false);
   const [attackTargetId, setAttackTargetId] = useState('');
   const [busyServiceId, setBusyServiceId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [attacking, setAttacking] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [deletingService, setDeletingService] = useState<AdService | null>(null);
 
   const eventQuery = useQuery({
     queryKey: ['event', slug],
     queryFn: () => api.getEvent(slug),
     enabled: slug.length > 0,
-    // 이벤트 상태 반사 (리뷰 MEDIUM #3): 페이지 진입 시 항상 최신 상태 조회 —
+    // 이벤트 상태 반사: 페이지 진입 시 항상 최신 상태 조회 —
     // 보드 페이지에서 상태 전이 후 staleTime 캐시로 낡은 상태가 표시되는 것 방지
     refetchOnMount: 'always',
   });
@@ -94,20 +118,18 @@ export default function AttackDefensePage() {
     ]);
   }
 
-  function errorMessage(err: unknown): string {
+  function failMessage(err: unknown): string {
     return err instanceof ApiError ? err.message : t('common.error');
   }
 
   async function handleCreate(input: CreateServiceInput): Promise<void> {
     setCreating(true);
-    setActionError(null);
-    setActionMessage(null);
     try {
       await adApi.createService(slug, input);
-      setActionMessage(t('ad.created', { name: input.name }));
+      toast.success(t('ad.created', { name: input.name }));
       await refreshAll();
     } catch (err) {
-      setActionError(errorMessage(err));
+      toast.error(failMessage(err));
     } finally {
       setCreating(false);
     }
@@ -115,14 +137,12 @@ export default function AttackDefensePage() {
 
   async function handleRestart(service: AdService): Promise<void> {
     setBusyServiceId(service.id);
-    setActionError(null);
-    setActionMessage(null);
     try {
       await adApi.restartService(slug, service.id);
-      setActionMessage(t('ad.restarted', { name: service.name }));
+      toast.success(t('ad.restarted', { name: service.name }));
       await refreshAll();
     } catch (err) {
-      setActionError(errorMessage(err));
+      toast.error(failMessage(err));
     } finally {
       setBusyServiceId(null);
     }
@@ -130,54 +150,36 @@ export default function AttackDefensePage() {
 
   async function handleDelete(service: AdService): Promise<void> {
     setBusyServiceId(service.id);
-    setActionError(null);
-    setActionMessage(null);
+    setDeletingService(null);
     try {
       await adApi.deleteService(slug, service.id);
-      setActionMessage(t('ad.deleted', { name: service.name }));
+      toast.success(t('ad.deleted', { name: service.name }));
       await refreshAll();
     } catch (err) {
-      setActionError(errorMessage(err));
+      toast.error(failMessage(err));
     } finally {
       setBusyServiceId(null);
     }
   }
 
-  /** 카드 '공격' 버튼 → 공격 폼으로 스크롤 + 대상 셀렉트에 포커스 (NFR-4 키보드 내비게이션) */
-  function focusAttackForm(): void {
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document
-      .getElementById('ad-attack-form')
-      ?.scrollIntoView({
-        behavior: reduceMotion ? 'auto' : 'smooth',
-        block: 'start',
-      });
-    document
-      .getElementById('ad-attack-target-select')
-      ?.focus({ preventScroll: true });
-  }
-
-  /** 성공 true / 실패 false 반환 — AttackSubmitForm이 실패 시 근거 입력을
-   *  보존하기 위해 사용한다 (리뷰 L10) */
+  /**
+   * 성공 true / 실패 false 반환 — AdAttackSubmitForm이 실패 시 근거 입력을
+   * 보존하기 위해 사용한다 (리뷰 L10)
+   */
   async function handleAttack(payload: string): Promise<boolean> {
     if (!attackTargetId) return false;
     setAttacking(true);
-    setActionError(null);
-    setActionMessage(null);
     try {
       const res = await adApi.submitAttack(slug, attackTargetId, {
         idempotencyKey: newIdempotencyKey(),
         payload,
       });
-      setActionMessage(
-        t('ad.attack.success', { points: res.attack.pointsAwarded }),
-      );
+      toast.success(t('ad.attack.success', { points: res.attack.pointsAwarded }));
+      setAttackOpen(false);
       await refreshAll();
       return true;
     } catch (err) {
-      setActionError(errorMessage(err));
+      toast.error(failMessage(err));
       return false;
     } finally {
       setAttacking(false);
@@ -186,92 +188,121 @@ export default function AttackDefensePage() {
 
   if (eventQuery.isError) {
     return (
-      <div>
-        <h1 className="page-heading">{t('board.notFound')}</h1>
-        <Link to="/" className="btn">
-          {t('board.backToHome')}
+      <div className="flex flex-col items-start gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-fg">
+          {t('board.notFound')}
+        </h1>
+        <Link to="/">
+          <Button variant="outline">{t('board.backToHome')}</Button>
         </Link>
       </div>
     );
   }
 
-  // 이벤트 상태 반사 (리뷰 MEDIUM): live/published에서만 쓰기 액션 허용 —
+  // 이벤트 상태 반사: live/published에서만 쓰기 액션 허용 —
   // 서버 게이트(services.ts isSubmittableStatus)와 동일 조건
   const actionsEnabled = event != null && isActionableStatus(event.status);
   const statusLabel = event ? t(eventStatusLabelKey(event.status)) : '';
 
   return (
-    <div>
-      <div className="modal-header" style={{ marginBottom: '0.5rem' }}>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="page-heading" style={{ marginBottom: 0 }}>
+          <h1 className="text-2xl font-semibold tracking-tight text-fg">
             {t('ad.heading')}
             {event ? ` — ${event.name}` : ''}
           </h1>
-          <p className="page-subheading" style={{ marginBottom: 0 }}>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
             {t('ad.subheading')}
             {event && (
-              <span
-                className={STATUS_BADGE_CLASS[event.status]}
-                style={{ marginLeft: '0.4rem' }}
-              >
+              <Badge variant={EVENT_STATUS_VARIANT[event.status] ?? 'outline'}>
                 {statusLabel}
-              </span>
+              </Badge>
             )}
           </p>
         </div>
-        <nav className="app-nav" aria-label={t('ad.heading')}>
-          <Link to={`/events/${slug}`} className="btn btn-small">
-            {t('board.heading')}
+        <nav className="flex items-center gap-2" aria-label={t('ad.heading')}>
+          <Link to={`/events/${slug}`}>
+            <Button variant="outline" size="sm">
+              {t('board.heading')}
+            </Button>
           </Link>
-          <Link to={`/events/${slug}/leaderboard`} className="btn btn-small">
-            {t('leaderboard.heading')}
+          <Link to={`/events/${slug}/leaderboard`}>
+            <Button variant="outline" size="sm">
+              {t('leaderboard.heading')}
+            </Button>
           </Link>
         </nav>
       </div>
 
       {event && !actionsEnabled && (
-        <p className="page-subheading" role="status">
+        <div
+          role="status"
+          className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning"
+        >
           {t('ad.actionsDisabled', { status: statusLabel })}
-        </p>
-      )}
-
-      {user && (actionError || actionMessage) && (
-        <div role="status" aria-live="polite">
-          {actionError && <p className="form-error">{actionError}</p>}
-          {actionMessage && !actionError && (
-            <p style={{ color: 'var(--success)' }}>{actionMessage}</p>
-          )}
         </div>
       )}
 
-      <section aria-label={t('ad.services.heading')}>
-        <h2 className="category-title">{t('ad.services.heading')}</h2>
-        {servicesQuery.isPending && <p>{t('common.loading')}</p>}
-        {servicesQuery.isError && <p className="form-error">{t('common.error')}</p>}
-        {servicesQuery.isSuccess && services.length === 0 && (
-          <p className="empty-state">{t('ad.services.empty')}</p>
+      <section aria-label={t('ad.services.heading')} className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold tracking-tight text-fg">
+            {t('ad.services.heading')}
+          </h2>
+          {user && (
+            <Button size="sm" onClick={() => setAttackOpen(true)}>
+              <Swords className="h-4 w-4" aria-hidden />
+              {t('ad.attack.heading')}
+            </Button>
+          )}
+        </div>
+
+        {servicesQuery.isPending && (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Card key={i} className="p-5" aria-hidden>
+                <Skeleton className="h-5 w-3/4" />
+                <Skeleton className="mt-3 h-4 w-1/2" />
+                <Skeleton className="mt-4 h-8 w-full" />
+              </Card>
+            ))}
+          </div>
         )}
-        <ul className="challenge-grid">
-          {services.map((service) => (
-            <li key={service.id}>
-              <AttackDefenseServiceCard
-                service={service}
-                canManage={user !== null}
-                busy={busyServiceId === service.id}
-                actionsDisabled={!actionsEnabled}
-                onRestart={(s) => void handleRestart(s)}
-                onDelete={(s) => void handleDelete(s)}
-                onAttack={(s) => {
-                  setAttackTargetId(s.id);
-                  focusAttackForm();
-                }}
-              />
-            </li>
-          ))}
-        </ul>
+
+        {servicesQuery.isError && (
+          <ErrorState
+            message={t('common.error')}
+            onRetry={() => void servicesQuery.refetch()}
+          />
+        )}
+
+        {servicesQuery.isSuccess && services.length === 0 && (
+          <EmptyState icon={Server} title={t('ad.services.empty')} />
+        )}
+
+        {services.length > 0 && (
+          <ul className="grid list-none gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3">
+            {services.map((service) => (
+              <li key={service.id}>
+                <AdServiceCard
+                  service={service}
+                  canManage={user !== null}
+                  busy={busyServiceId === service.id}
+                  actionsDisabled={!actionsEnabled}
+                  onRestart={(s) => void handleRestart(s)}
+                  onDelete={(s) => setDeletingService(s)}
+                  onAttack={(s) => {
+                    setAttackTargetId(s.id);
+                    setAttackOpen(true);
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+
         {user && (
-          <AttackDefenseCreateForm
+          <AdServiceCreateForm
             submitting={creating}
             disabled={!actionsEnabled}
             onSubmit={(input) => void handleCreate(input)}
@@ -279,31 +310,84 @@ export default function AttackDefensePage() {
         )}
       </section>
 
-      <section id="ad-attack-form" aria-label={t('ad.attack.heading')}>
-        {user ? (
-          <AttackSubmitForm
-            services={services}
-            targetServiceId={attackTargetId}
-            onTargetChange={setAttackTargetId}
-            submitting={attacking}
-            disabled={!actionsEnabled}
-            onSubmit={(payload) => handleAttack(payload)}
-          />
-        ) : (
-          <p className="page-subheading">{t('layout.notAuthenticated')}</p>
-        )}
-      </section>
+      {/* 공격 제출 Dialog — 카드 '공격' 버튼 또는 섹션 헤더 버튼으로 연다 */}
+      <Dialog open={attackOpen} onOpenChange={setAttackOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t('ad.attack.heading')}</DialogTitle>
+            <DialogDescription>{t('ad.attack.dialogDescription')}</DialogDescription>
+          </DialogHeader>
+          {!user ? (
+            <p className="mt-4 text-sm text-muted">{t('layout.notAuthenticated')}</p>
+          ) : servicesQuery.isPending ? (
+            <div className="mt-4 flex flex-col gap-2" aria-busy="true">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-20 w-full" />
+            </div>
+          ) : (
+            <AdAttackSubmitForm
+              services={services}
+              targetServiceId={attackTargetId}
+              onTargetChange={setAttackTargetId}
+              submitting={attacking}
+              disabled={!actionsEnabled}
+              onSubmit={(payload) => handleAttack(payload)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* 서비스 삭제 확인 Dialog (파괴적 액션) */}
+      <Dialog
+        open={deletingService !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingService(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('ad.deleteConfirmTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('ad.deleteConfirmDescription', { name: deletingService?.name ?? '' })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDeletingService(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              disabled={busyServiceId !== null}
+              onClick={() => {
+                if (deletingService) void handleDelete(deletingService);
+              }}
+            >
+              <Trash2 className="h-4 w-4" aria-hidden />
+              {t('ad.delete')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 내 팀 순위 변경 알림 (변경분만 announce — 섹션 전체 낭독 방지, P2) */}
-      <div role="status" aria-live="polite" className="visually-hidden">
+      <div role="status" aria-live="polite" className="sr-only">
         {rankAnnouncement}
       </div>
 
-      <section aria-label={t('ad.leaderboard.heading')}>
-        <h2 className="category-title">{t('ad.leaderboard.heading')}</h2>
-        {lbQuery.isPending && !useSocketData && <p>{t('common.loading')}</p>}
+      <section aria-label={t('ad.leaderboard.heading')} className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold tracking-tight text-fg">
+          {t('ad.leaderboard.heading')}
+        </h2>
+        {lbQuery.isPending && !useSocketData && (
+          <Card className="p-5" aria-hidden>
+            <Skeleton className="h-40 w-full" />
+          </Card>
+        )}
         {lbQuery.isError && !useSocketData && (
-          <p className="form-error">{t('common.error')}</p>
+          <ErrorState
+            message={t('common.error')}
+            onRetry={() => void lbQuery.refetch()}
+          />
         )}
         {(useSocketData || lbQuery.isSuccess) && (
           <LeaderboardTable

@@ -1,108 +1,180 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, Outlet, useNavigate } from 'react-router-dom';
+import { LogOut, Moon, ShieldCheck, Sun, Zap } from 'lucide-react';
+import { Toaster } from 'sonner';
 import { useAuth } from '../auth/AuthContext';
-import { LOCALES, useI18n, type Locale } from '../i18n';
+import { useI18n } from '../i18n';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu';
 
 const THEME_STORAGE_KEY = 'flagstorm.theme';
-
 type Theme = 'dark' | 'light';
 
 function readStoredTheme(): Theme {
-  try {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    return stored === 'light' ? 'light' : 'dark';
-  } catch {
-    return 'dark';
-  }
+  const stored = localStorage.getItem(THEME_STORAGE_KEY);
+  return stored === 'light' ? 'light' : 'dark';
 }
 
-/** 앱 셸: 헤더(로고/내비/로케일/인증 상태) + 본문 + 푸터 (UX-1, UX-6, NFR-4/5) */
-export function Layout({ children }: { children?: ReactNode }) {
-  const { user, logout } = useAuth();
+/**
+ * 앱 셸 — 고정 헤더(로고·네비·테마/언어 전환·인증 메뉴) + 본문 Outlet + 푸터.
+ * 테마는 data-theme 속성으로 전환하고 localStorage에 보존한다.
+ * 토스트(sonner)는 테마를 추종한다.
+ */
+export function Layout() {
   const { t, locale, setLocale } = useI18n();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
-  const mainRef = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<Theme>(readStoredTheme);
-
-  // SPA 라우트 변경 시 본문으로 포커스 이동 (WCAG 2.4.3) — 포커스 컨텍스트가
-  // 새 페이지로 따라가야 키보드/스크린리더 사용자가 위치를 잃지 않는다.
-  useEffect(() => {
-    mainRef.current?.focus();
-  }, [location.pathname]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // 저장소 불가 환경은 무시
-    }
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
-  const handleLogout = useCallback(async () => {
+  const handleLogout = async () => {
     await logout();
     navigate('/');
-  }, [logout, navigate]);
+  };
 
   return (
-    <div className="app-shell">
-      <a className="skip-link" href="#main-content">
-        {t('layout.skipToContent')}
-      </a>
-      <header className="app-header">
-        <Link to="/" className="app-logo">
-          <span className="logo-mark" aria-hidden="true">
-            ⚡
-          </span>
-          FlagStorm
-          <span className="logo-sub">CTF</span>
-        </Link>
-        <nav className="app-nav" aria-label={t('nav.menu')}>
-          <NavLink to="/">{t('nav.home')}</NavLink>
-          {user ? (
-            <span className="auth-state">
-              <span>{user.displayName}</span>
-              <button type="button" className="btn btn-small" onClick={handleLogout}>
-                {t('nav.logout')}
-              </button>
-            </span>
-          ) : (
-            <>
-              <NavLink to="/login">{t('nav.login')}</NavLink>
-              <NavLink to="/register">{t('nav.register')}</NavLink>
-            </>
-          )}
-        </nav>
-        <div className="header-actions">
-          <div className="locale-switcher" role="group" aria-label={t('nav.locale')}>
-            {LOCALES.map((l: Locale) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={locale === l}
-                onClick={() => setLocale(l)}
-              >
-                {l.toUpperCase()}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="theme-toggle"
-            aria-pressed={theme === 'light'}
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+    <div className="flex min-h-screen flex-col bg-bg">
+      <header className="sticky top-0 z-40 border-b border-line bg-bg/80 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4">
+          <Link
+            to="/"
+            className="flex items-center gap-2 rounded-lg px-1 py-1 focus-visible:ring-2 focus-visible:ring-primary/60"
           >
-            {/* 장식 문자는 장식으로만 — 스크린리더에는 라벨만 읽힌다 (NFR-4) */}
-            <span aria-hidden="true">{theme === 'dark' ? '☾' : '☀'}</span>{' '}
-            {t('nav.theme')}
-          </button>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-fg">
+              <Zap className="h-4 w-4" aria-hidden />
+            </span>
+            <span className="text-base font-semibold tracking-tight text-fg">
+              FlagStorm
+            </span>
+            <Badge variant="accent" className="hidden sm:inline-flex">
+              CTF
+            </Badge>
+          </Link>
+
+          <nav className="ml-2 hidden items-center gap-1 md:flex" aria-label={t('nav.home')}>
+            <Link
+              to="/"
+              className="rounded-md px-3 py-1.5 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-primary/60"
+            >
+              {t('nav.home')}
+            </Link>
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2">
+            {/* 언어 전환 — KO/EN 세그먼트 */}
+            <div
+              className="flex items-center rounded-lg bg-surface-2 p-0.5"
+              role="group"
+              aria-label={t('nav.locale')}
+            >
+              {(['ko', 'en'] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  onClick={() => setLocale(l)}
+                  aria-pressed={locale === l}
+                  className={`rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-primary/60 ${
+                    locale === l
+                      ? 'bg-primary text-primary-fg'
+                      : 'text-muted hover:text-fg'
+                  }`}
+                >
+                  {l.toUpperCase()}
+                </button>
+              ))}
+            </div>
+
+            {/* 테마 전환 */}
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              aria-label={t('nav.theme')}
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4" aria-hidden />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden />
+              )}
+            </Button>
+
+            {user ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="secondary" size="sm" className="gap-2">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/20 text-xs font-semibold text-primary">
+                      {user.displayName.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="hidden max-w-28 truncate sm:inline">
+                      {user.displayName}
+                    </span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuLabel className="flex items-center gap-2">
+                    {user.displayName}
+                    <Badge variant={user.role === 'admin' || user.role === 'organizer' ? 'accent' : 'muted'}>
+                      {user.role}
+                    </Badge>
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => navigate('/')}>
+                    {t('nav.home')}
+                  </DropdownMenuItem>
+                  {(user.role === 'admin' || user.role === 'organizer') && (
+                    <DropdownMenuItem onSelect={() => navigate('/admin')}>
+                      <ShieldCheck className="h-4 w-4" aria-hidden />
+                      {t('nav.admin')}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => void handleLogout()}>
+                    <LogOut className="h-4 w-4" aria-hidden />
+                    {t('nav.logout')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <>
+                <Button variant="ghost" size="sm" onClick={() => navigate('/login')}>
+                  {t('nav.login')}
+                </Button>
+                <Button size="sm" onClick={() => navigate('/register')}>
+                  {t('nav.register')}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       </header>
-      <main id="main-content" className="app-main" ref={mainRef} tabIndex={-1}>
-        {children ?? <Outlet />}
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
+        <Outlet />
       </main>
-      <footer className="app-footer">{t('layout.footer')}</footer>
+
+      <footer className="border-t border-line bg-surface/40">
+        <div className="mx-auto flex max-w-6xl flex-col items-center gap-1 px-4 py-6 text-center">
+          <p className="text-sm font-medium text-fg">
+            {t('common.appName')}
+            <span className="text-muted"> — {t('common.tagline')}</span>
+          </p>
+          <p className="text-xs text-muted">Apache-2.0</p>
+        </div>
+      </footer>
+
+      <Toaster theme={theme} richColors position="top-right" />
     </div>
   );
 }

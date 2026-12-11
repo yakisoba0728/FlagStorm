@@ -58,7 +58,7 @@ test('A&D flow: event → service create → attack submit → leaderboard', asy
   await promoteToOrganizer(email);
 
   // ── 2. 이벤트 생성 (UI 모달 — A&D 모드만 선택) ──
-  await page.getByRole('button', { name: /\+ Create event/ }).click();
+  await page.getByRole('button', { name: /Create event/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Event name').fill(EVENT_NAME);
@@ -91,7 +91,7 @@ test('A&D flow: event → service create → attack submit → leaderboard', asy
     'Attack & Defense',
   );
   // 상태 반사: 헤더에 Live 배지 (리뷰 MEDIUM #3)
-  await expect(page.locator('span.badge', { hasText: 'Live' })).toBeVisible();
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
 
   // ── 5. 서비스 생성 (UI 폼) ──
   const createForm = page.getByRole('form', { name: 'Create a service' });
@@ -107,10 +107,12 @@ test('A&D flow: event → service create → attack submit → leaderboard', asy
   ).toBeVisible();
 
   // 서비스 카드 표시 (방어 상태 섹션 — 헬스 인디케이터 포함)
-  const card = page.locator('.ad-service-card', { hasText: SERVICE_NAME });
+  const card = page.locator('[data-testid^="ad-service-"]', {
+    hasText: SERVICE_NAME,
+  });
   await expect(card).toBeVisible();
   // 헬스 인디케이터: 워커 체크 전 'Unknown' → 체크 후 Healthy/Down
-  const health = card.locator('.ad-health');
+  const health = card.getByTestId('ad-service-health');
   await expect(health).toBeVisible();
   await expect(health).toHaveText(/Healthy|Down|Unknown/);
   // 증거 스크린샷 1: 서비스 카드 (방어 상태)
@@ -118,13 +120,16 @@ test('A&D flow: event → service create → attack submit → leaderboard', asy
     path: path.join(SHOTS, '05-ad-service-card.png'),
   });
 
-  // ── 6. 공격 제출 (UI — 대상 선택 + 근거) ──
-  const attackForm = page.getByRole('form', { name: 'Submit an attack' });
+  // ── 6. 공격 제출 (UI — 공격 Dialog-open → 대상 선택 + 근거) ──
+  await page.getByRole('button', { name: 'Submit an attack' }).click();
+  const attackDialog = page.getByRole('dialog');
+  const attackForm = attackDialog.getByRole('form', {
+    name: 'Submit an attack',
+  });
   await expect(attackForm).toBeVisible();
-  // 첫 번째 실제 대상 선택 (index 0은 disabled 플레이스홀더)
-  await attackForm
-    .getByLabel('Target service')
-    .selectOption({ index: 1 });
+  // Radix Select — 트리거를 열어 대상 선택 (플레이스홀더는 옵션이 아님)
+  await attackForm.getByLabel('Target service').click();
+  await page.getByRole('option', { name: new RegExp(SERVICE_NAME) }).click();
   await attackForm.getByLabel('Evidence').fill(ATTACK_EVIDENCE);
   await attackForm.getByRole('button', { name: 'Submit attack' }).click();
   // 자사 서비스 공격 → half_points 정책: 기본 100점의 절반 +50점
@@ -199,7 +204,9 @@ test('A&D 상태 반사: finished 이벤트에서 액션 비활성', async ({ pa
   ).toBeDisabled();
 
   // 서비스 카드 관리 버튼 비활성
-  const card = page.locator('.ad-service-card', { hasText: 'Finished Service' });
+  const card = page.locator('[data-testid^="ad-service-"]', {
+    hasText: 'Finished Service',
+  });
   await expect(card).toBeVisible();
   await expect(
     card.getByRole('button', { name: 'Restart', exact: true }),
@@ -211,8 +218,11 @@ test('A&D 상태 반사: finished 이벤트에서 액션 비활성', async ({ pa
     card.getByRole('button', { name: 'Attack', exact: true }),
   ).toBeDisabled();
 
-  // 공격 폼 비활성
-  const attackForm = page.getByRole('form', { name: 'Submit an attack' });
+  // 공격 폼 비활성 (공격 제출 Dialog를 열어 검증)
+  await page.getByRole('button', { name: 'Submit an attack' }).click();
+  const attackForm = page
+    .getByRole('dialog')
+    .getByRole('form', { name: 'Submit an attack' });
   await expect(attackForm.getByLabel('Target service')).toBeDisabled();
   await expect(attackForm.getByLabel('Evidence')).toBeDisabled();
   await expect(

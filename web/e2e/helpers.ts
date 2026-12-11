@@ -36,7 +36,8 @@ export async function registerViaUi(
   await page.locator('#register-locale').selectOption('en');
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('.auth-state')).toContainText(displayName);
+  // 새 셸: 헤더 사용자 메뉴 트리거 버튼에 표시 이름이 노출된다
+  await expect(page.getByRole('button', { name: displayName })).toBeVisible();
 }
 
 /**

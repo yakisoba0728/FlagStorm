@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "entries": {
+    "445ed27a3872b681d98190bae61ccb84954e1bc4e140df5370be958dee776b3a": {
+      "last_emitted_at_ms": 1796962328435,
+      "message": "Verify changes work after editing. Test functionality before marking complete."
+    },
+    "79a93d4a2f8f50b95f852280616242fee1855dc99a3c75211917f55e72e95fae": {
+      "last_emitted_at_ms": 1796962213535,
+      "message": "Use parallel execution for independent tasks. Use run_in_background for long operations (npm install, builds, tests)."
+    },
+    "466399dafa2d20f60587180bad0a07358eb7f2bce724df0ff682f038ad33f5ad": {
+      "last_emitted_at_ms": 1796960463511,
+      "message": "Read multiple files in parallel when possible for faster analysis."
+    },
+    "c8f385141a595fbc3b713cffeb334c795ac4bf6f822c7a6b0d13c27aa788a1ad": {
+      "last_emitted_at_ms": 1796959714180,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: Admin 페이지 재작성 | Active agents: 3"
+    },
+    "911c652e81972b54d44674c5cb39b9013ff3c512e279d1bd29210f8c6ca456cd": {
+      "last_emitted_at_ms": 1796959709999,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: A&D+Range+Training 페이지 재작성 | Active agents: 2"
+    },
+    "cd325a25e504f4502f78511320ca3cb7d8626de53e8f75b4aefc9c33c0cf5cc0": {
+      "last_emitted_at_ms": 1796959708036,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: 보드+리더보드+KoTH 페이지 재작성 | Active agents: 1"
+    },
+    "3d96ab3de52234f1cd5796c8ad5b3ab098c07d4db2b7b5472bfa1f4cfa7b5eec": {
+      "last_emitted_at_ms": 1796959705609,
+      "message": "Spawning agent: oh-my-claudecode:executor (opus) | Task: Auth+Watch 페이지 재작성"
+    }
+  },
+  "updated_at": "2026-12-11T04:12:08.435Z"
+}

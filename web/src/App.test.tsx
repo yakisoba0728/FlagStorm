@@ -195,7 +195,9 @@ describe('App routing smoke', () => {
 
     renderApp('/events/demo-ctf/leaderboard');
     expect(await screen.findByRole('heading', { name: /리더보드/ })).toBeInTheDocument();
-    expect(await screen.findByText('Red Team')).toBeInTheDocument();
+    // 새 리더보드는 데스크톱 테이블 + 모바일 카드 폴백 이중 렌더 —
+    // 팀명은 두 뷰에 모두 나타난다
+    expect((await screen.findAllByText('Red Team')).length).toBeGreaterThan(0);
   });
 
   it('관전 라우트가 공개 리더보드 + 실시간 피드를 렌더한다 (비로그인 접근)', async () => {

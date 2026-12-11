@@ -389,7 +389,7 @@ describe('DockerProvider.createInstance', () => {
     const provider = makeProvider(client);
     await provider.createInstance({ ...SPEC, image: undefined });
     const config = client.createdConfigs[0] as { Image: string };
-    expect(config.Image).toBe('flagstorm/challenge:latest');
+    expect(config.Image).toBe('nginx:stable-alpine');
   });
 
   it('동일 이벤트+팀 인스턴스는 네트워크를 재사용하고, 다른 팀은 별도 네트워크를 가진다', async () => {

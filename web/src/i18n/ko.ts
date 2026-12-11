@@ -101,6 +101,11 @@ export const ko = {
     openChallenge: '{title} 문제 열기',
     notFound: '대회를 찾을 수 없습니다',
     backToHome: '홈으로',
+    // 뷰 전환 + 카테고리 필터 탭 + 실시간 연결 상태
+    viewGrid: '그리드',
+    viewList: '리스트',
+    filterAll: '전체',
+    reconnecting: '재연결 중…',
   },
   // FR-CU3: 팀 생성/참가 패널 (TeamPanel)
   team: {
@@ -220,6 +225,7 @@ export const ko = {
     lastCheck: '마지막 확인: {time}',
     attack: {
       heading: '공격 제출',
+      dialogDescription: '대상 서비스를 선택하고 공격 근거를 제출하세요',
       target: '공격 대상',
       targetPlaceholder: '대상을 선택하세요',
       evidence: '근거',
@@ -234,6 +240,9 @@ export const ko = {
     },
     actionsDisabled:
       '대회 상태 "{status}" — 서비스와 공격 액션은 대회가 "진행 중" 또는 "공개" 상태일 때 사용할 수 있습니다',
+    deleteConfirmTitle: '서비스를 삭제할까요?',
+    deleteConfirmDescription:
+      '"{name}" 서비스와 점수 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다',
   },
   koth: {
     heading: 'King of the Hill',
@@ -262,6 +271,10 @@ export const ko = {
     backToEvent: '대회 보드로',
     actionsDisabled:
       '대회 상태 "{status}" — 언덕 캡처는 대회가 "진행 중" 또는 "공개" 상태일 때 사용할 수 있습니다',
+    // 언덕 상태 카드 — 점령 중 배지 + 다음 전환(로테이션) 예약
+    occupied: '점령 중',
+    nextTransitionLabel: '다음 전환',
+    rotationInfo: '약 {interval}분 후 로테이션',
   },
   // M4 (T8) 하이브리드 페이즈 에디터 (PhaseEditor)
   phase: {
@@ -424,6 +437,9 @@ export const ko = {
     quotaCpu: 'CPU {cpu}코어',
     quotaMemory: '메모리 {mb}MB',
     quotaDisk: '디스크 {mb}MB',
+    destroyConfirmTitle: '환경을 파기할까요?',
+    destroyConfirmDescription:
+      '"{name}" 환경이 파기되며 모든 데이터가 삭제됩니다. 이 작업은 되돌릴 수 없습니다',
   },
   // M5 교육 모드 (TrainingPage + 카드 컴포넌트)
   training: {
@@ -533,6 +549,29 @@ export const ko = {
     statusChangeError: '상태를 변경하지 못했습니다',
     saveError: '저장하지 못했습니다',
     noChallenges: '아직 문제가 없습니다. 첫 문제를 추가해 보세요',
+    // 탭 기반 관리 UI (재작성) — 개요/챌린지/팀/사용자/감사/시스템
+    tabs: {
+      overview: '개요',
+      challenges: '챌린지',
+      teams: '팀',
+      users: '사용자',
+      audit: '감사',
+      system: '시스템',
+    },
+    viewBoard: '대회 보드',
+    deleteChallenge: '문제 삭제',
+    deleteChallengeConfirm: '"{title}" 문제를 삭제할까요? 이 작업은 되돌릴 수 없습니다.',
+    deleted: '문제가 삭제되었습니다',
+    bulkImport: '대량 가져오기',
+    challengeCount: '문제 {count}개',
+    columnTeam: '팀',
+    columnMembers: '멤버',
+    columnCreatedAt: '생성일',
+    columnUser: '사용자',
+    columnRole: '역할',
+    columnSolves: '풀이',
+    columnActions: '작업',
+    restoreConfirm: '현재 이벤트 데이터가 선택한 스냅샷으로 덮어쓰여집니다. 계속할까요?',
   },
   // 운영자 도구 (FR-O1..O4, FR-U1..U3, FR-P3) — 최종 제품 리뷰 기반
   ops: {

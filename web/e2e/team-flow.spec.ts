@@ -71,9 +71,13 @@ test('team create/join UI + published challenge visibility', async ({ page, brow
   await page.screenshot({ path: path.join(SHOTS, '05-team-panel-created.png') });
 
   // ── 3. A가 UI로 문제 2개 생성 — 기본 published + 명시적 draft ──
+  // 새 셸: 보드 헤더의 Admin 링크 (organizer/admin만 표시)
   await page.getByRole('link', { name: 'Admin' }).click();
   await expect(page).toHaveURL(new RegExp(`/admin/events/${EVENT_SLUG}$`));
-  await page.getByRole('button', { name: /\+ New challenge/ }).click();
+  // 새 어드민 UI는 탭 기반 — 챌린지 탭으로 전환 후 생성 버튼 클릭
+  await page.getByRole('tab', { name: 'Challenges' }).click();
+  // 어드민: 툴바 + 빈 상태 두 버튼 존재 — 첫 번째(툴바)로 클릭
+  await page.getByRole('button', { name: /New challenge/ }).first().click();
 
   const challengeForm = page.getByRole('form', { name: 'New challenge' });
   await expect(challengeForm).toBeVisible();
@@ -89,7 +93,7 @@ test('team create/join UI + published challenge visibility', async ({ page, brow
   await expect(challengeForm).toBeHidden();
 
   // 두 번째 문제 — 상태를 명시적으로 'draft' 선택 (상태 필드 제어 검증)
-  await page.getByRole('button', { name: /\+ New challenge/ }).click();
+  await page.getByRole('button', { name: /New challenge/ }).first().click();
   const draftForm = page.getByRole('form', { name: 'New challenge' });
   await expect(draftForm).toBeVisible();
   await draftForm.getByLabel('Status', { exact: true }).selectOption('draft');

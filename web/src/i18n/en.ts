@@ -103,6 +103,11 @@ export const en: Ko = {
     openChallenge: 'Open challenge {title}',
     notFound: 'Event not found',
     backToHome: 'Back to home',
+    // View toggle + category filter tabs + realtime connection state
+    viewGrid: 'Grid',
+    viewList: 'List',
+    filterAll: 'All',
+    reconnecting: 'Reconnecting…',
   },
   // FR-CU3: team create/join panel (TeamPanel)
   team: {
@@ -222,6 +227,7 @@ export const en: Ko = {
     lastCheck: 'Last check: {time}',
     attack: {
       heading: 'Submit an attack',
+      dialogDescription: 'Select a target service and submit your attack evidence',
       target: 'Target service',
       targetPlaceholder: 'Select a target',
       evidence: 'Evidence',
@@ -236,6 +242,9 @@ export const en: Ko = {
     },
     actionsDisabled:
       'The event is "{status}" — service and attack actions are available while the event is live or published',
+    deleteConfirmTitle: 'Delete this service?',
+    deleteConfirmDescription:
+      'Service "{name}" and its scoring history will be deleted. This cannot be undone',
   },
   koth: {
     heading: 'King of the Hill',
@@ -264,6 +273,10 @@ export const en: Ko = {
     backToEvent: 'Back to event',
     actionsDisabled:
       'The event is "{status}" — hill capture is available while the event is live or published',
+    // Hill status card — occupied badge + next transition (rotation) schedule
+    occupied: 'Occupied',
+    nextTransitionLabel: 'Next transition',
+    rotationInfo: '~{interval} min until rotation',
   },
   // M4 (T8) hybrid phase editor (PhaseEditor)
   phase: {
@@ -426,6 +439,9 @@ export const en: Ko = {
     quotaCpu: 'CPU {cpu} cores',
     quotaMemory: 'Memory {mb}MB',
     quotaDisk: 'Disk {mb}MB',
+    destroyConfirmTitle: 'Destroy this environment?',
+    destroyConfirmDescription:
+      'Environment "{name}" will be destroyed and all data deleted. This cannot be undone',
   },
   // M5 training mode (TrainingPage + card components)
   training: {
@@ -535,6 +551,30 @@ export const en: Ko = {
     statusChangeError: 'Could not change the status',
     saveError: 'Could not save',
     noChallenges: 'No challenges yet. Add the first one',
+    // Tab-based admin UI (rewrite) — overview/challenges/teams/users/audit/system
+    tabs: {
+      overview: 'Overview',
+      challenges: 'Challenges',
+      teams: 'Teams',
+      users: 'Users',
+      audit: 'Audit',
+      system: 'System',
+    },
+    viewBoard: 'Event board',
+    deleteChallenge: 'Delete challenge',
+    deleteChallengeConfirm: 'Delete "{title}"? This cannot be undone.',
+    deleted: 'Challenge deleted',
+    bulkImport: 'Bulk import',
+    challengeCount: '{count} challenges',
+    columnTeam: 'Team',
+    columnMembers: 'Members',
+    columnCreatedAt: 'Created',
+    columnUser: 'User',
+    columnRole: 'Role',
+    columnSolves: 'Solves',
+    columnActions: 'Actions',
+    restoreConfirm:
+      'The current event data will be overwritten by the selected snapshot. Continue?',
   },
   // Operator tools (FR-O1..O4, FR-U1..U3, FR-P3) — final product review
   ops: {

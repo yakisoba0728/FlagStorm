@@ -1,0 +1,123 @@
+{
+  "updatedAt": "2026-12-11T03:44:01.101Z",
+  "missions": [
+    {
+      "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
+      "source": "session",
+      "name": "none",
+      "objective": "Session mission",
+      "createdAt": "2026-12-11T03:28:25.812Z",
+      "updatedAt": "2026-12-11T03:44:01.101Z",
+      "status": "done",
+      "workerCount": 4,
+      "taskCounts": {
+        "total": 4,
+        "pending": 0,
+        "blocked": 0,
+        "inProgress": 0,
+        "completed": 4,
+        "failed": 0
+      },
+      "agents": [
+        {
+          "name": "executor:aeef723",
+          "role": "executor",
+          "ownership": "aeef723816e550dc6",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-11T03:32:45.109Z"
+        },
+        {
+          "name": "executor:aebebd8",
+          "role": "executor",
+          "ownership": "aebebd815de99da06",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-11T03:43:52.666Z"
+        },
+        {
+          "name": "executor:abfbf0d",
+          "role": "executor",
+          "ownership": "abfbf0d173ccaf0aa",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-11T03:42:21.606Z"
+        },
+        {
+          "name": "executor:af72151",
+          "role": "executor",
+          "ownership": "af721517b4af325d0",
+          "status": "done",
+          "currentStep": null,
+          "latestUpdate": "completed",
+          "completedSummary": null,
+          "updatedAt": "2026-12-11T03:44:01.101Z"
+        }
+      ],
+      "timeline": [
+        {
+          "id": "session-start:aebebd815de99da06:2026-12-11T03:28:28.235Z",
+          "at": "2026-12-11T03:28:28.235Z",
+          "kind": "update",
+          "agent": "executor:aebebd8",
+          "detail": "started executor:aebebd8",
+          "sourceKey": "session-start:aebebd815de99da06"
+        },
+        {
+          "id": "session-start:abfbf0d173ccaf0aa:2026-12-11T03:28:30.194Z",
+          "at": "2026-12-11T03:28:30.194Z",
+          "kind": "update",
+          "agent": "executor:abfbf0d",
+          "detail": "started executor:abfbf0d",
+          "sourceKey": "session-start:abfbf0d173ccaf0aa"
+        },
+        {
+          "id": "session-start:af721517b4af325d0:2026-12-11T03:28:34.362Z",
+          "at": "2026-12-11T03:28:34.362Z",
+          "kind": "update",
+          "agent": "executor:af72151",
+          "detail": "started executor:af72151",
+          "sourceKey": "session-start:af721517b4af325d0"
+        },
+        {
+          "id": "session-stop:aeef723816e550dc6:2026-12-11T03:32:45.109Z",
+          "at": "2026-12-11T03:32:45.109Z",
+          "kind": "completion",
+          "agent": "executor:aeef723",
+          "detail": "completed",
+          "sourceKey": "session-stop:aeef723816e550dc6"
+        },
+        {
+          "id": "session-stop:abfbf0d173ccaf0aa:2026-12-11T03:42:21.606Z",
+          "at": "2026-12-11T03:42:21.606Z",
+          "kind": "completion",
+          "agent": "executor:abfbf0d",
+          "detail": "completed",
+          "sourceKey": "session-stop:abfbf0d173ccaf0aa"
+        },
+        {
+          "id": "session-stop:aebebd815de99da06:2026-12-11T03:43:52.666Z",
+          "at": "2026-12-11T03:43:52.666Z",
+          "kind": "completion",
+          "agent": "executor:aebebd8",
+          "detail": "completed",
+          "sourceKey": "session-stop:aebebd815de99da06"
+        },
+        {
+          "id": "session-stop:af721517b4af325d0:2026-12-11T03:44:01.101Z",
+          "at": "2026-12-11T03:44:01.101Z",
+          "kind": "completion",
+          "agent": "executor:af72151",
+          "detail": "completed",
+          "sourceKey": "session-stop:af721517b4af325d0"
+        }
+      ]
+    }
+  ]
+}

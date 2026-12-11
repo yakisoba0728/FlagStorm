@@ -94,7 +94,7 @@ test('KoTH flow: event → hill capture (UI) → ownership + token', async ({
   await promoteToOrganizer(email);
 
   // ── 2. 이벤트 생성 (UI 모달 — KoTH 모드만 선택) ──
-  await page.getByRole('button', { name: /\+ Create event/ }).click();
+  await page.getByRole('button', { name: /Create event/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Event name').fill(EVENT_NAME);
@@ -122,7 +122,10 @@ test('KoTH flow: event → hill capture (UI) → ownership + token', async ({
     'King of the Hill',
   );
   // 상태 반사: 이벤트 Live 배지 (리뷰 MEDIUM #3)
-  await expect(page.locator('span.badge', { hasText: 'Live' })).toBeVisible();
+  // 새 디자인 시스템: 클래스 기반 단정 제거 — 의미 텍스트로 단정
+  await expect(
+    page.getByRole('main').getByText('Live', { exact: true }).first(),
+  ).toBeVisible();
 
   // ── 5. 언덕 카드 initialState 확인 (미점령) ──
   const card = page.locator(`[data-testid="koth-hill-${hillId}"]`);
@@ -144,7 +147,8 @@ test('KoTH flow: event → hill capture (UI) → ownership + token', async ({
   await expect(status).toContainText(/Capture token issued/);
 
   // ── 7. 소유권 이전 + 캡처 횟수 (캡처 직후 즉시 refetch) ──
-  await expect(card.getByTestId('koth-hill-owner')).toHaveText(TEAM_NAME);
+  // 소유자 testid에 상태 배지('Occupied')가 함께 포함됨 — 부분 일치 단정
+  await expect(card.getByTestId('koth-hill-owner')).toHaveText(new RegExp(TEAM_NAME));
   await expect(card.getByTestId('koth-hill-captured')).toHaveText('1');
   // 홀딩 타이머 표시 (홀딩 시간 라이브 갱신 — FR-K2)
   await expect(card.getByTestId('koth-hill-timer')).toBeVisible();

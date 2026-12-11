@@ -6,14 +6,21 @@ import { phasesApi } from '../api/phasesClient';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { useEventSocket } from '../hooks/useEventSocket';
-import { LeaderboardTable } from '../components/LeaderboardTable';
+import { LeaderboardTable } from '../components/leaderboard/LeaderboardTable';
+import { Badge } from '../components/ui/badge';
+import { buttonVariants } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { ErrorState, Skeleton } from '../components/ui/feedback';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { cn } from '../lib/utils';
 
 /**
- * 실시간 리더보드 (UX-4): WS 연결 시 실시간 갱신, 불가 시 5초 폴백.
+ * 실시간 리더보드 (UX-4): WS 연결 시 실시간 갱신, 불가 시 폴백.
  * 내 팀 행 하이라이트 + 내 팀 순위 변경을 aria-live로 알림.
  *
  * M4 (T8): 하이브리드 페이즈 탭 (FR-H4) — 상단 탭에서 통합/페이즈별 뷰 전환.
- * 페이즈 탭은 키보드 화살표 내비게이션(NFR-4), 뷰 전환은 aria-live로 알림.
+ * Radix Tabs의 키보드 탐색(화살표 키, NFR-4)을 사용하고, 뷰 전환 알림은
+ * 별도 aria-live 영역으로 보낸다.
  */
 export default function LeaderboardPage() {
   const { slug = '' } = useParams<{ slug: string }>();
@@ -58,9 +65,6 @@ export default function LeaderboardPage() {
 
   const phases = phasesQuery.data ?? [];
   const activePhase = phases.find((p) => p.id === activePhaseId) ?? null;
-  // 선택된 탭 → 패널 라벨 association (WAI-ARIA tabs 패턴)
-  const activeTabId =
-    activePhaseId === null ? 'leaderboard-tab-overall' : `leaderboard-tab-${activePhaseId}`;
 
   // 페이즈 뷰: 페이즈 리더보드 응답; 통합 뷰: 기존 WS/REST 경로
   const entries = activePhase
@@ -90,148 +94,139 @@ export default function LeaderboardPage() {
 
   if (eventQuery.isError) {
     return (
-      <div>
-        <h1 className="page-heading">{t('board.notFound')}</h1>
-        <Link to="/" className="btn">
+      <div className="flex flex-col items-start gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-fg">
+          {t('board.notFound')}
+        </h1>
+        <Link to="/" className={cn(buttonVariants({ variant: 'outline' }))}>
           {t('board.backToHome')}
         </Link>
       </div>
     );
   }
 
+  const eventName = eventQuery.data?.name;
+
+  function renderPanel() {
+    const loading = activePhase
+      ? phaseLbQuery.isPending
+      : lbQuery.isPending && !useSocketData;
+    const error = activePhase
+      ? phaseLbQuery.isError
+      : lbQuery.isError && !useSocketData;
+    const ready = activePhase
+      ? phaseLbQuery.isSuccess
+      : useSocketData || lbQuery.isSuccess;
+
+    if (loading) {
+      return (
+        <Card className="p-4">
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="mt-3 h-5 w-5/6" />
+          <Skeleton className="mt-3 h-5 w-4/6" />
+        </Card>
+      );
+    }
+    if (error) {
+      return (
+        <ErrorState
+          message={t('common.error')}
+          onRetry={() =>
+            void (activePhase ? phaseLbQuery.refetch() : lbQuery.refetch())
+          }
+        />
+      );
+    }
+    if (ready) {
+      return (
+        <LeaderboardTable
+          entries={entries}
+          myTeamId={myTeamId}
+          modes={
+            activePhase ? [activePhase.mode] : (eventQuery.data?.modes ?? [])
+          }
+        />
+      );
+    }
+    return null;
+  }
+
   return (
-    <div>
-      <div className="modal-header" style={{ marginBottom: '0.5rem' }}>
-        <div>
-          <h1 className="page-heading" style={{ marginBottom: 0 }}>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight text-fg">
             {t('leaderboard.heading')}
-            {eventQuery.data ? ` — ${eventQuery.data.name}` : ''}
+            {eventName ? ` — ${eventName}` : ''}
           </h1>
-          <p className="page-subheading" style={{ marginBottom: 0 }}>
-            <span className={`lb-status${useSocketData ? ' lb-status-connected' : ''}`}>
-              <span className="dot" aria-hidden="true" />
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  useSocketData ? 'animate-pulse bg-success' : 'bg-warning',
+                )}
+                aria-hidden
+              />
               {useSocketData ? t('leaderboard.live') : t('leaderboard.polling')}
             </span>
             {lbQuery.data?.updatedAt && (
-              <>
-                {' · '}
+              <span>
                 {t('leaderboard.updatedAt', {
                   time: new Date(lbQuery.data.updatedAt).toLocaleTimeString(),
                 })}
-              </>
+              </span>
             )}
-          </p>
+          </div>
         </div>
-        <Link to={`/events/${slug}`} className="btn btn-small">
+        <Link
+          to={`/events/${slug}`}
+          className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
+        >
           {t('board.heading')}
         </Link>
       </div>
 
-      {/* M4 (T8): 페이즈 탭 (FR-H4) — 통합 | 페이즈별, 화살표 키 내비게이션 (NFR-4) */}
-      {phases.length > 0 && (
-        <div
-          role="tablist"
-          aria-label={t('leaderboard.phaseTabs')}
-          style={{
-            display: 'flex',
-            gap: '0.4rem',
-            marginBottom: '0.75rem',
-            flexWrap: 'wrap',
-          }}
-          onKeyDown={(e) => {
-            // 화살표 키 로빙 — 통합(null) + 페이즈 순환 선택 (NFR-4)
-            const ids: Array<string | null> = [null, ...phases.map((p) => p.id)];
-            const current =
-              activePhaseId === null ? 0 : Math.max(0, ids.indexOf(activePhaseId));
-            if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-              e.preventDefault();
-              setActivePhaseId(ids[(current + 1) % ids.length] ?? null);
-            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              setActivePhaseId(ids[(current - 1 + ids.length) % ids.length] ?? null);
-            }
-          }}
-        >
-          <button
-            type="button"
-            role="tab"
-            id="leaderboard-tab-overall"
-            aria-controls="leaderboard-tabpanel"
-            aria-selected={activePhaseId === null}
-            tabIndex={activePhaseId === null ? 0 : -1}
-            className={`btn btn-small${activePhaseId === null ? ' btn-primary' : ''}`}
-            onClick={() => setActivePhaseId(null)}
-          >
-            {t('leaderboard.tabOverall')}
-          </button>
-          {phases.map((phase) => (
-            <button
-              key={phase.id}
-              type="button"
-              role="tab"
-              id={`leaderboard-tab-${phase.id}`}
-              aria-controls="leaderboard-tabpanel"
-              aria-selected={activePhaseId === phase.id}
-              tabIndex={activePhaseId === phase.id ? 0 : -1}
-              className={`btn btn-small${activePhaseId === phase.id ? ' btn-primary' : ''}`}
-              onClick={() => setActivePhaseId(phase.id)}
-            >
-              {phase.name}
-              {phase.status === 'active' && (
-                <span className="badge badge-live" style={{ marginLeft: '0.3rem' }}>
-                  {t('leaderboard.phaseActiveBadge')}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* 내 팀 순위 변경 알림 (NFR-4 aria-live) */}
-      <div role="status" aria-live="polite" className="visually-hidden">
+      <div role="status" aria-live="polite" className="sr-only">
         {rankAnnouncement}
       </div>
 
-      {/* M4: 페이즈 뷰 전환 알림 (NFR-4 aria-live) */}
+      {/* M4 (T8): 페이즈 탭 (FR-H4) — 통합 | 페이즈별, Radix Tabs 화살표 키
+          내비게이션(NFR-4). 뷰 전환 알림은 aria-live 영역으로 보낸다. */}
       {phases.length > 0 && (
-        <div role="status" aria-live="polite" className="visually-hidden">
+        <div role="status" aria-live="polite" className="sr-only">
           {activePhase
             ? t('leaderboard.phaseViewAnnounce', { name: activePhase.name })
             : t('leaderboard.overallViewAnnounce')}
         </div>
       )}
 
-      {/* 탭 패널 — 로딩/오류/테이블 (WAI-ARIA tabs: 패널은 선택 탭과 association) */}
-      <div
-        id="leaderboard-tabpanel"
-        role="tabpanel"
-        aria-labelledby={activeTabId}
-        tabIndex={0}
-      >
-        {activePhase
-          ? phaseLbQuery.isPending && <p>{t('common.loading')}</p>
-          : lbQuery.isPending && !useSocketData && <p>{t('common.loading')}</p>}
-
-        {activePhase
-          ? phaseLbQuery.isError && <p className="form-error">{t('common.error')}</p>
-          : lbQuery.isError && !useSocketData && (
-              <p className="form-error">{t('common.error')}</p>
-            )}
-
-        {(activePhase
-          ? phaseLbQuery.isSuccess
-          : useSocketData || lbQuery.isSuccess) && (
-          <LeaderboardTable
-            entries={entries}
-            myTeamId={myTeamId}
-            modes={
-              activePhase
-                ? [activePhase.mode]
-                : (eventQuery.data?.modes ?? [])
-            }
-          />
-        )}
-      </div>
+      {phases.length > 0 ? (
+        <Tabs
+          value={activePhaseId ?? 'overall'}
+          onValueChange={(value) =>
+            setActivePhaseId(value === 'overall' ? null : value)
+          }
+        >
+          <TabsList aria-label={t('leaderboard.phaseTabs')}>
+            <TabsTrigger value="overall">{t('leaderboard.tabOverall')}</TabsTrigger>
+            {phases.map((phase) => (
+              <TabsTrigger key={phase.id} value={phase.id} className="gap-1.5">
+                {phase.name}
+                {phase.status === 'active' && (
+                  <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                    {t('leaderboard.phaseActiveBadge')}
+                  </Badge>
+                )}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value={activePhaseId ?? 'overall'}>{renderPanel()}</TabsContent>
+        </Tabs>
+      ) : (
+        renderPanel()
+      )}
     </div>
   );
 }

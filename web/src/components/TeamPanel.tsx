@@ -1,9 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Users } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
+import { cn } from '../lib/utils';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Card, CardContent, CardHeader } from './ui/card';
+import { Input, Label } from './ui/field';
 
 export interface TeamPanelProps {
   slug: string;
@@ -20,6 +26,11 @@ export interface TeamPanelProps {
  *
  * "내 팀" 배지는 생성/참가 성공 시 로컬 상태로 추적한다 (별도 내 팀
  * 조회 API가 없음). 목록 재조회로 멤버 수는 서버 기준으로 갱신된다.
+ *
+ * 구조: 외부 골격(section/Card/헤딩)은 인증 상태와 무관하게 안정적으로
+ * 유지하고 내용만 조건부 렌더한다 — AuthContext의 user가 비동기로
+ * resolve되며 루트 요소가 교체되면 참조가 낡은 노드를 잡는 테스트/
+ * 스크린리더 갱신 문제가 생긴다.
  */
 export function TeamPanel({ slug }: TeamPanelProps) {
   const { t } = useI18n();
@@ -38,20 +49,6 @@ export function TeamPanel({ slug }: TeamPanelProps) {
     // 팀 목록 API는 인증 필요 (서버 preHandler: requireAuth)
     enabled: slug.length > 0 && user != null,
   });
-
-  if (!user) {
-    return (
-      <section className="card" aria-labelledby="team-panel-heading">
-        <h2 id="team-panel-heading" className="section-heading" style={{ marginTop: 0 }}>
-          {t('team.heading')}
-        </h2>
-        <p style={{ margin: 0 }}>
-          {t('team.loginPrompt')}{' '}
-          <Link to="/login">{t('nav.login')}</Link> / <Link to="/register">{t('nav.register')}</Link>
-        </p>
-      </section>
-    );
-  }
 
   function markMyTeam(teamId: string) {
     setMyTeamIds((prev) => (prev.includes(teamId) ? prev : [...prev, teamId]));
@@ -102,95 +99,150 @@ export function TeamPanel({ slug }: TeamPanelProps) {
   const teams = teamsQuery.data ?? [];
 
   return (
-    <section className="card" aria-labelledby="team-panel-heading">
-      <h2 id="team-panel-heading" className="section-heading" style={{ marginTop: 0 }}>
-        {t('team.heading')}
-      </h2>
-
-      <div className="admin-grid">
-        <form onSubmit={handleCreate} aria-label={t('team.createHeading')}>
-          <h3 className="section-heading">{t('team.createHeading')}</h3>
-          <div className="field">
-            <label htmlFor="team-create-name">{t('team.teamName')}</label>
-            <input
-              id="team-create-name"
-              type="text"
-              value={teamName}
-              onChange={(e) => setTeamName(e.target.value)}
-              placeholder={t('team.teamNamePlaceholder')}
-              required
-              maxLength={100}
-            />
-          </div>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting !== null || !teamName.trim()}
+    <section aria-labelledby="team-panel-heading">
+      <Card>
+        <CardHeader className="pb-3">
+          <h2
+            id="team-panel-heading"
+            className="text-base font-semibold tracking-tight text-fg"
           >
-            {submitting === 'create' ? t('team.creating') : t('team.createSubmit')}
-          </button>
-        </form>
-
-        <form onSubmit={handleJoin} aria-label={t('team.joinHeading')}>
-          <h3 className="section-heading">{t('team.joinHeading')}</h3>
-          <div className="field">
-            <label htmlFor="team-join-code">{t('team.joinCode')}</label>
-            <input
-              id="team-join-code"
-              type="text"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-              placeholder={t('team.joinCodePlaceholder')}
-              maxLength={32}
-              required
-            />
-          </div>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting !== null || !joinCode.trim()}
-          >
-            {submitting === 'join' ? t('team.joining') : t('team.joinSubmit')}
-          </button>
-        </form>
-      </div>
-
-      {message && (
-        <p
-          className={message.kind === 'ok' ? 'message-ok' : 'message-error'}
-          role={message.kind === 'ok' ? 'status' : 'alert'}
+            {t('team.heading')}
+          </h2>
+        </CardHeader>
+        <CardContent
+          className={cn(
+            'pt-0',
+            user ? 'flex flex-col gap-4' : 'text-sm text-muted',
+          )}
         >
-          {message.text}
-        </p>
-      )}
+          {user ? (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <form
+                  onSubmit={(e) => void handleCreate(e)}
+                  aria-label={t('team.createHeading')}
+                  className="flex flex-col gap-2"
+                >
+                  <Label htmlFor="team-create-name">{t('team.teamName')}</Label>
+                  <Input
+                    id="team-create-name"
+                    value={teamName}
+                    onChange={(e) => setTeamName(e.target.value)}
+                    placeholder={t('team.teamNamePlaceholder')}
+                    required
+                    maxLength={100}
+                  />
+                  <Button
+                    type="submit"
+                    className="self-start"
+                    disabled={submitting !== null || !teamName.trim()}
+                  >
+                    {submitting === 'create' ? t('team.creating') : t('team.createSubmit')}
+                  </Button>
+                </form>
 
-      {teamsQuery.isPending && <p>{t('common.loading')}</p>}
-      {teamsQuery.isError && <p className="form-error">{t('team.loadError')}</p>}
-      {teamsQuery.isSuccess && teams.length === 0 && (
-        <p className="empty-state">{t('team.empty')}</p>
-      )}
-
-      {teams.length > 0 && (
-        <ul className="card-grid" style={{ margin: '1rem 0 0', padding: 0, listStyle: 'none' }}>
-          {teams.map((team) => (
-            <li key={team.id} className="card">
-              <div className="challenge-head">
-                <strong>{team.name}</strong>
-                {myTeamIds.includes(team.id) && (
-                  <span className="badge badge-live">{t('team.myTeamBadge')}</span>
-                )}
+                <form
+                  onSubmit={(e) => void handleJoin(e)}
+                  aria-label={t('team.joinHeading')}
+                  className="flex flex-col gap-2"
+                >
+                  <Label htmlFor="team-join-code">{t('team.joinCode')}</Label>
+                  <Input
+                    id="team-join-code"
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value)}
+                    placeholder={t('team.joinCodePlaceholder')}
+                    maxLength={32}
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    className="self-start"
+                    disabled={submitting !== null || !joinCode.trim()}
+                  >
+                    {submitting === 'join' ? t('team.joining') : t('team.joinSubmit')}
+                  </Button>
+                </form>
               </div>
-              <p className="challenge-meta" style={{ margin: '0.4rem 0 0' }}>
-                <span>{t('team.members', { count: team.memberCount ?? 1 })}</span>
-                <span>
-                  {t('team.joinCode')}:{' '}
-                  <code data-testid={`team-join-code-${team.slug}`}>{team.joinCode}</code>
-                </span>
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
+
+              {message && (
+                <p
+                  className={cn(
+                    'text-sm',
+                    message.kind === 'ok' ? 'text-success' : 'text-danger',
+                  )}
+                  role={message.kind === 'ok' ? 'status' : 'alert'}
+                >
+                  {message.text}
+                </p>
+              )}
+
+              {teamsQuery.isPending && (
+                <p className="text-sm text-muted">{t('common.loading')}</p>
+              )}
+              {teamsQuery.isError && (
+                <p className="text-sm text-danger">{t('team.loadError')}</p>
+              )}
+              {teamsQuery.isSuccess && teams.length === 0 && (
+                <p className="text-sm text-muted">{t('team.empty')}</p>
+              )}
+
+              {teams.length > 0 && (
+                <ul className="grid list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3">
+                  {teams.map((team) => (
+                    <li
+                      key={team.id}
+                      className="rounded-lg border border-line bg-surface-2/40 px-3 py-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-fg">
+                          <Users className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
+                          <span className="truncate">{team.name}</span>
+                        </span>
+                        {myTeamIds.includes(team.id) && (
+                          <Badge variant="success" className="shrink-0">
+                            {t('team.myTeamBadge')}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                        <span>{t('team.members', { count: team.memberCount ?? 1 })}</span>
+                        <span>
+                          {t('team.joinCode')}:{' '}
+                          <code
+                            data-testid={`team-join-code-${team.slug}`}
+                            className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-fg"
+                          >
+                            {team.joinCode}
+                          </code>
+                        </span>
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : (
+            <p>
+              {t('team.loginPrompt')}{' '}
+              <Link
+                to="/login"
+                className="font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/60"
+              >
+                {t('nav.login')}
+              </Link>{' '}
+              /{' '}
+              <Link
+                to="/register"
+                className="font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-primary/60"
+              >
+                {t('nav.register')}
+              </Link>
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </section>
   );
 }
