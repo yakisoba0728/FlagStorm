@@ -38,6 +38,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # 세 워크스페이스의 lint가 모두 tsc --noEmit이라 상호 타입 의존성이
+      # 있다 — 서버의 `@flagstorm/shared` 해석은 shared의 빌드 산출물(dist)을
+      # 필요로 한다 (직접 실패 사례: TS2307 Cannot find module). 독립 잡에서도
+      # 재현 가능하도록 빌드 선행을 명시한다.
+      - name: Build (type dependencies for lint)
+        run: npm run build
+
       - name: Lint
         run: npm run lint
 
