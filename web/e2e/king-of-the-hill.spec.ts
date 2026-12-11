@@ -94,7 +94,8 @@ test('KoTH flow: event → hill capture (UI) → ownership + token', async ({
   await promoteToOrganizer(email);
 
   // ── 2. 이벤트 생성 (UI 모달 — KoTH 모드만 선택) ──
-  await page.getByRole('button', { name: /Create event/ }).click();
+  // 빈 상태 CTA + 헤더 버튼 동일 라벨 — 첫 번째(헤더)로 클릭
+  await page.getByRole('button', { name: /Create event/ }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('Event name').fill(EVENT_NAME);
