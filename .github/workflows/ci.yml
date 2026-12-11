@@ -15,8 +15,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 병렬 3-job: lint ∥ verify ∥ e2e — 총 시간 = max(3잡)이지 합이 아니다.
+  # (기존 verify→e2e 직렬 대비 수 분 단축; 잡 간 의존성 없음 — 각 잡이
+  # 자체 설치/빌드 후 독립 검증한다. 실패 시에도 모든 잡의 결과가 병렬 노출.)
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
   verify:
-    name: Build · Lint · Test
+    name: Build · Test
     # 러너 이미지 고정 (재현성) — e2e 잡의 `playwright install --with-deps`는
     # ubuntu-latest(26.04)에서 폰트 패키지 목록 일부가 없어 exit 100으로
     # 실패한다 (fonts-unifont/xfonts-* 등). 24.04는 검증된 조합.
@@ -64,9 +84,6 @@ jobs:
       - name: Build (shared + server + web)
         run: npm run build
 
-      - name: Lint / typecheck
-        run: npm run lint
-
       - name: Test (server + web + shared)
         run: npm test
 
@@ -84,7 +101,8 @@ jobs:
   e2e:
     name: E2E (Playwright)
     runs-on: ubuntu-24.04
-    needs: verify
+    # verify/lint와 병렬 — needs 제거 (직렬 대기 제거). e2e 잡 자체도 빌드
+    # 후 테스트하므로 깨진 빌드는 이 잡에서도 실패로 잡힌다.
     # E2E는 실제 서버/웹 프로세스가 필요하다 (playwright.config webServer 미사용
     # 정책 — 프로세스는 테스트 밖에서 관리)./services로 PG 5437 · Redis 6384를
     # 로컬 관례 포트로 열고, 마이그레이션 적용 후 API(3000)·웹(5173)을 백그라운드
@@ -128,6 +146,14 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
