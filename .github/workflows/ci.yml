@@ -10,6 +10,12 @@ on:
   pull_request:
     branches: [main]
 
+# 최소 권한 — 워크플로 토큰은 저장소 읽기 전용. 아티팩트 업로드는 별도
+# API라 contents:read로 충분하다 (공급망 강화: 손상된 액션 단계의 토큰
+# 권한 최소화).
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -22,9 +28,9 @@ jobs:
     name: Lint
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -71,9 +77,9 @@ jobs:
       SESSION_SECRET: ci-session-secret-min-16-chars-long
       EVENT_FLAG_SECRET: ci-event-flag-secret-min-16-chars
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -89,7 +95,7 @@ jobs:
 
       - name: Upload coverage / artifacts (if any)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-artifacts
           path: |
@@ -137,9 +143,9 @@ jobs:
       SESSION_SECRET: ci-session-secret-min-16-chars-long
       EVENT_FLAG_SECRET: ci-event-flag-secret-min-16-chars
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -147,12 +153,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # 캐시 키를 브라우저 아티팩트 정체성(PW 버전 × 락파일 해시)에 바인딩한다
+      # (보안 리뷰: cache poisoning). 복원 후 `playwright install --with-deps`가
+      # 버전 검증을 수행하고 부족분을 다운로드하므로, stale/변조 캐시 항목이
+      # 있어도 install 단계가 교정한다 — 캐시는 성능 최적화이지 신뢰 경계가 아니다.
+      - name: Resolve Playwright version
+        id: pw
+        run: |
+          V=$(node -p "const l=require('./package-lock.json').packages;(l['node_modules/@playwright/test']||l['web/node_modules/@playwright/test']).version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
+            playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-
             playwright-${{ runner.os }}-
 
       - name: Install Playwright browsers
@@ -203,7 +220,7 @@ jobs:
 
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playwright-report
           path: playwright-report/**
