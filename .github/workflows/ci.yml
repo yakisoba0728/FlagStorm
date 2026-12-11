@@ -152,9 +152,11 @@ jobs:
           }
           echo "API server ready"
 
-      - name: Start web dev server (background)
+      - name: Start web preview server (background)
         run: |
-          npm run dev -w web > /tmp/flagstorm-web.log 2>&1 &
+          # vite preview(정적 dist 서빙) — dev 서버의 온디맨드 컴파일 경합으로
+          # 인한 첫 페인트 flake를 피한다 (빌드 산출물을 그대로 서빙).
+          npm run preview -w web -- --port 5173 --strictPort > /tmp/flagstorm-web.log 2>&1 &
           for i in $(seq 1 60); do
             curl -sf http://localhost:5173 >/dev/null && break
             sleep 2

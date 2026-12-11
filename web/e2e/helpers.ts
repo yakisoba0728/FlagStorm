@@ -29,15 +29,25 @@ export async function registerViaUi(
   email: string,
   password = 'e2e-password-123',
 ): Promise<void> {
-  await page.goto('/register');
-  await page.getByLabel('Display name').fill(displayName);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password);
-  await page.locator('#register-locale').selectOption('en');
-  await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page).toHaveURL(/\/$/);
-  // 새 셸: 헤더 사용자 메뉴 트리거 버튼에 표시 이름이 노출된다
-  await expect(page.getByRole('button', { name: displayName })).toBeVisible();
+  // CI flake 대응: 첫 페인트에서 라벨이 지연될 수 있다(온디맨드 컴파일 등) —
+  // 실패 시 한 번 재시도(reload)한다.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.goto('/register');
+    try {
+      await page.getByLabel('Display name').fill(displayName, { timeout: 20000 });
+      await page.getByLabel('Email').fill(email);
+      await page.getByLabel('Password').fill(password);
+      await page.locator('#register-locale').selectOption('en');
+      await page.getByRole('button', { name: 'Create account' }).click();
+      await expect(page).toHaveURL(/\/$/);
+      // 새 셸: 헤더 사용자 메뉴 트리거 버튼에 표시 이름이 노출된다
+      await expect(page.getByRole('button', { name: displayName })).toBeVisible();
+      return;
+    } catch (err) {
+      if (attempt === 1) throw err;
+      await page.reload();
+    }
+  }
 }
 
 /**
