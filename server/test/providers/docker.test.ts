@@ -378,12 +378,14 @@ describe('DockerProvider.createInstance', () => {
     expect(config.HostConfig.Privileged).toBe(false);
     expect(config.HostConfig.ReadonlyRootfs).toBe(true);
     // read-only rootfs에서 쓰기 가능한 일반 경로 — 이미지 무관 tmp 마운트
-    // (누락 시 nginx 등 쓰기 필요한 이미지가 기동 실패 — 라이브 스모크에서 발견)
-    expect(config.HostConfig.Tmpfs['/tmp']).toContain('rw');
-    expect(config.HostConfig.Tmpfs['/var/tmp']).toContain('rw');
-    expect(config.HostConfig.Tmpfs['/run']).toContain('rw');
-    expect(config.HostConfig.Tmpfs['/var/run']).toContain('rw');
-    expect(config.HostConfig.Tmpfs['/var/cache']).toContain('rw');
+    // (누락 시 nginx 등 쓰기 필요한 이미지가 기동 실패 — 라이브 스모크에서 발견).
+    // mode=1777: docker tmpfs 기본 755는 비루트 컨테이너가 못 씀 — 라이브 검증.
+    for (const p of ['/tmp', '/var/tmp', '/run', '/var/run', '/var/cache']) {
+      expect(config.HostConfig.Tmpfs[p]).toContain('rw');
+      expect(config.HostConfig.Tmpfs[p]).toContain('mode=1777');
+    }
+    // nginx 계열이 사전 존재를 가정하는 경로 — 중첩 마운트 제공
+    expect(config.HostConfig.Tmpfs['/var/cache/nginx']).toContain('mode=1777');
     // 포트 <1024 → NET_BIND_SERVICE
     expect(config.HostConfig.CapAdd).toContain('NET_BIND_SERVICE');
     // 리소스 쿼터: memoryMb 256 → 256*1024*1024, cpu '0.5' → 512 shares
@@ -514,10 +516,15 @@ describe('DockerProvider.lifecycle', () => {
     const handle = await provider.createInstance(SPEC);
     const container = client.containers.get(handle.id)!;
 
+    // Docker 동적 호스트 포트는 매 시작마다 재할당된다 (실측 관측) —
+    // 재시작 후 핸들은 새 inspect의 포트를 반영해야 한다 (캐시 구값 아님).
+    container.hostPort = '32800';
+
     const restarted = await provider.restartInstance(handle.id);
     expect(container.restarted).toBe(1);
     expect(restarted.status).toBe('running');
     expect(restarted.id).toBe(handle.id);
+    expect(restarted.endpoint).toBe('localhost:32800');
   });
 
   it('stopInstance는 컨테이너를 정지하고 stopped 핸들을 반환한다', async () => {

@@ -472,7 +472,11 @@ export class DockerProvider implements RunnerProvider {
         status: 'running',
         lastAccessedAt: new Date(),
         error: undefined,
-        endpoint: existing?.endpoint ?? this.endpointFromInspect(inspect),
+        // 동적 호스트 포트(HostPort:'')는 매 시작마다 재할당된다 (실측:
+        // 생성 33029 → restart 33030 → stop/start 33031). 캐시된 구 엔드
+        // 포인트를 우선하면 재시작 후 환경 뷰가 stale 포트를 노출한다 —
+        // 새 inspect에서 항상 파생하고, inspect 실패 시에만 캐시 폴백.
+        endpoint: this.endpointFromInspect(inspect) ?? existing?.endpoint,
       };
       this.registry.set(id, handle);
       return handle;
@@ -707,14 +711,18 @@ export class DockerProvider implements RunnerProvider {
       // CPU share 할당 (M-5 기본 1024 = 코어 1개)
       CpuShares: cpuShares,
       // read-only rootfs에서 쓰기 가능한 일반 경로 (tmpfs) — 이미지별 쓰기
-      // 경로(예: nginx /var/cache/nginx)가 없어도 기동 가능하게 한다.
+      // 경로가 없어도 기동 가능하게 한다. 모드 확인: docker tmpfs 기본 마운트는
+      // root:root 755라 비루트 컨테이너가 쓰지 못한다 — mode=1777로 월드라이트.
       // noexec는 넣지 않는다 — 대회 코드는 /tmp 등에서 실행 파일을 만들어야 한다.
+      // /var/cache/nginx: nginx 계열 이미지가 사전 존재를 가정하는 경로 —
+      // tmpfs가 비우므로 마운트 지점을 명시적으로 제공한다 (중첩 마운트).
       Tmpfs: {
-        '/tmp': 'rw,nosuid,nodev,size=256m',
-        '/var/tmp': 'rw,nosuid,nodev,size=128m',
-        '/run': 'rw,nosuid,nodev,size=16m',
-        '/var/run': 'rw,nosuid,nodev,size=16m',
-        '/var/cache': 'rw,nosuid,nodev,size=64m',
+        '/tmp': 'rw,nosuid,nodev,size=256m,mode=1777',
+        '/var/tmp': 'rw,nosuid,nodev,size=128m,mode=1777',
+        '/run': 'rw,nosuid,nodev,size=16m,mode=1777',
+        '/var/run': 'rw,nosuid,nodev,size=16m,mode=1777',
+        '/var/cache': 'rw,nosuid,nodev,size=64m,mode=1777',
+        '/var/cache/nginx': 'rw,nosuid,nodev,size=64m,mode=1777',
       },
     };
     if (capAdd.length > 0) hostConfig.CapAdd = capAdd;
