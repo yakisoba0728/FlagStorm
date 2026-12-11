@@ -37,7 +37,15 @@ class FakeProvider implements RunnerProvider {
     this.createCalls.push(spec);
     const id = `fake-inst-${++this.seq}`;
     const now = new Date();
-    return { id, spec, status: 'running', createdAt: now, lastAccessedAt: now };
+    // 결정론적 엔드포인트 — 매니저의 핸들 엔드포인트 병합 검증용
+    return {
+      id,
+      spec,
+      status: 'running',
+      createdAt: now,
+      lastAccessedAt: now,
+      endpoint: `localhost:3276${this.seq}`,
+    };
   }
   async getInstance(id: string): Promise<InstanceHandle | null> {
     return null;
@@ -193,6 +201,10 @@ function describeManagerContract(makeProvider: () => { provider: RunnerProvider;
       expect(result.before?.id).toBe(before.id);
       expect(result.after?.id).toBe(before.id);
       expect(result.after?.status).toBe('running');
+      // 엔드포인트 병합 — store 행에 없는 편의 필드를 핸들에서 채워
+      // 반환해야 한다 (ensureInstance/recreate와 동일 패턴). 최초 생성이
+      // seq1(32761), 리셋 재생성이 seq2이므로 32762.
+      expect(result.after?.endpoint).toBe('localhost:32762');
       if (provider instanceof FakeProvider) {
         expect(provider.destroyCalls).toContain(before.providerRef);
         expect(provider.createCalls).toHaveLength(2);

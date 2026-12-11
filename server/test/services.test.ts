@@ -37,17 +37,21 @@ import { createLiveEvent, createTeam, promoteToOrganizer, registerUser } from '.
 class FakeAdProvider implements RunnerProvider {
   readonly kind: ProviderKind = 'local';
   readonly handles = new Map<string, InstanceHandle>();
+  /** 동적 포트 시뮬레이션: 생성마다 엔드포인트가 바뀐다 (Docker 호스트
+   *  포트 재할당 동작 패리티 — 재시작 경로 publicHost 갱신 검증용) */
+  private createSeq = 0;
 
   async createInstance(spec: InstanceSpec): Promise<InstanceHandle> {
     const id = `fake-${randomUUID().slice(0, 8)}`;
     const now = new Date();
+    const seq = this.createSeq++;
     const handle: InstanceHandle = {
       id,
       spec,
       status: 'running',
       createdAt: now,
       lastAccessedAt: now,
-      endpoint: `localhost:${spec.ports?.[0]?.internal ?? 8080}`,
+      endpoint: `localhost:${(spec.ports?.[0]?.internal ?? 8080) + seq}`,
     };
     this.handles.set(id, handle);
     return handle;
@@ -427,6 +431,14 @@ describe('A&D 서비스 API', () => {
     expect(after.id).toBe(before.id);
     expect(after.providerRef).not.toBe(before.providerRef);
     expect(after.status).toBe('running');
+
+    // publicHost 패리티 (보안 리뷰): 재시작 후 동적 포트가 재할당되므로
+    // managed 결과의 새 엔드포인트가 반영되어야 한다 — 새 핸들의 엔드포인트와 일치.
+    // (구 엔드포인트 유지 시 시퀀스 기반 페이크 포트라 불일치가 관찰된다.)
+    const newHandle = ctx.provider.handles.get(after.providerRef!);
+    expect(newHandle).toBeTruthy();
+    expect(restarted.publicHost).toBe(newHandle!.endpoint);
+    expect(restarted.publicHost).not.toBe(service.publicHost);
 
     // 두 번째 재시작 — 카운트 누적
     const second = await ctx.app.inject({

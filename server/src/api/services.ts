@@ -161,7 +161,7 @@ import {
   type OwnServiceFlagPolicy,
 } from '../engines/attackdefense.js';
 import { hasReDoSRisk } from '../engines/jeopardy.js';
-import type { InstanceManager, InstanceSpec } from '../providers/index.js';
+import type { InstanceManager, InstanceSpec, ManagedInstance } from '../providers/index.js';
 
 // ─────────────────────────────────────────────
 // 의존성 확장 (app.ts 미수정 — 교차 타입으로 주입 지점 제공)
@@ -697,6 +697,7 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
 
         // 인스턴스 재시작 — 주입된 InstanceManager가 있을 때만 (없으면 상태만 갱신)
         let nextStatus: ServiceStatus = 'running';
+        let managed: ManagedInstance | null = null;
         if (deps.instanceManager) {
           const specFactory = () =>
             buildAdInstanceSpec(
@@ -720,9 +721,13 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
               .orderBy(desc(instances.createdAt));
             if (instance) {
               // 명시적 리셋: 폐기 + 동일 스펙으로 재생성 (점수 이력 보존)
-              await deps.instanceManager.resetInstance(instance.id, specFactory);
+              const reset = await deps.instanceManager.resetInstance(
+                instance.id,
+                specFactory,
+              );
+              managed = reset.after;
             } else {
-              await deps.instanceManager.ensureInstance(
+              managed = await deps.instanceManager.ensureInstance(
                 event.id,
                 row.teamId,
                 'ad_service',
@@ -741,6 +746,13 @@ export function servicesRoutes(deps: ServicesDeps): FastifyPluginAsync {
           .set({
             status: nextStatus,
             restartCount: row.restartCount + 1,
+            // 형제 경로 패리티 (보안 리뷰): 동적 호스트 포트는 재시작마다
+            // 재할당된다 — managed 결과의 새 엔드포인트를 publicHost에
+            // 반영한다 (생성 경로는 이미 동일 패턴). 에러 상태에서는
+            // 기존 값을 보존한다.
+            ...(managed && managed.status !== 'error'
+              ? { publicHost: managed.endpoint ?? null }
+              : {}),
           })
           .where(eq(services.id, row.id))
           .returning();

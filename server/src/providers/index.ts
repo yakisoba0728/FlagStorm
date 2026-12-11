@@ -284,7 +284,7 @@ export class InstanceManager {
       );
     }
     const handle = await this.provider.createInstance(spec);
-    const after = await this.store.update(id, {
+    const updated = await this.store.update(id, {
       provider: this.provider.kind,
       providerRef: handle.status === 'error' ? null : handle.id,
       status: handle.status === 'error' ? 'error' : 'running',
@@ -299,7 +299,10 @@ export class InstanceManager {
       action: 'instance.reset',
       actor: { type: 'system', name: 'InstanceManager' },
       before,
-      after,
+      // 엔드포인트 병합 — store 행에는 엔드포인트 컬럼이 없고 핸들의
+      // 엔드포인트는 편의 필드다. ensureInstance/recreate와 동일 패턴:
+      // 리셋 후 소비자가 새 (동적 재할당된) 포트를 알아야 한다.
+      after: updated ? { ...updated, endpoint: handle.endpoint } : null,
     };
   }
 
