@@ -8,7 +8,9 @@
  * - 최소 권한: privileged=false, cap_drop=ALL, 포트 <1024이면 NET_BIND_SERVICE만 추가.
  * - 비루트 실행: User='65534:65534' (nobody UID:GID) — 기본 루트 실행 회피.
  * - 포크 폭주 방지: HostConfig.PidsLimit (기본 256).
- * - read-only rootfs (ReadonlyRootfs=true) — 쓰기 필요한 이미지는 볼륨 마운트로 대응.
+ * - read-only rootfs (ReadonlyRootfs=true) — 쓰기 경로는 tmpfs 마운트로 확보
+ *   (/tmp, /var/tmp, /run, /var/run, /var/cache — 이미지 무관 일반 경로).
+ *   tmpfs 페이지는 컨테이너 메모리 한도에 포함되므로 크기를 보수적으로 설정.
  * - 재시작: RestartPolicy 'unless-stopped' (크래시 후 자동 재시작, FR-A6 자동 재시작).
  * - 네트워크: 팀별 사용자 정의 bridge 네트워크 (FR-A8 팀 간 격리).
  *   네이밍 `flagstorm-{eventId}-{teamId}`, 라벨로 이벤트/팀 추적. 더 강한 격리가
@@ -704,6 +706,16 @@ export class DockerProvider implements RunnerProvider {
       MemorySwap: memoryBytes,
       // CPU share 할당 (M-5 기본 1024 = 코어 1개)
       CpuShares: cpuShares,
+      // read-only rootfs에서 쓰기 가능한 일반 경로 (tmpfs) — 이미지별 쓰기
+      // 경로(예: nginx /var/cache/nginx)가 없어도 기동 가능하게 한다.
+      // noexec는 넣지 않는다 — 대회 코드는 /tmp 등에서 실행 파일을 만들어야 한다.
+      Tmpfs: {
+        '/tmp': 'rw,nosuid,nodev,size=256m',
+        '/var/tmp': 'rw,nosuid,nodev,size=128m',
+        '/run': 'rw,nosuid,nodev,size=16m',
+        '/var/run': 'rw,nosuid,nodev,size=16m',
+        '/var/cache': 'rw,nosuid,nodev,size=64m',
+      },
     };
     if (capAdd.length > 0) hostConfig.CapAdd = capAdd;
 

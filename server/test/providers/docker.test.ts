@@ -352,6 +352,7 @@ describe('DockerProvider.createInstance', () => {
         Memory?: number;
         MemorySwap?: number;
         CpuShares?: number;
+        Tmpfs: Record<string, string>;
         PortBindings: Record<string, Array<{ HostPort: string }>>;
       };
     };
@@ -376,6 +377,13 @@ describe('DockerProvider.createInstance', () => {
     expect(config.HostConfig.CapDrop).toEqual(['ALL']);
     expect(config.HostConfig.Privileged).toBe(false);
     expect(config.HostConfig.ReadonlyRootfs).toBe(true);
+    // read-only rootfs에서 쓰기 가능한 일반 경로 — 이미지 무관 tmp 마운트
+    // (누락 시 nginx 등 쓰기 필요한 이미지가 기동 실패 — 라이브 스모크에서 발견)
+    expect(config.HostConfig.Tmpfs['/tmp']).toContain('rw');
+    expect(config.HostConfig.Tmpfs['/var/tmp']).toContain('rw');
+    expect(config.HostConfig.Tmpfs['/run']).toContain('rw');
+    expect(config.HostConfig.Tmpfs['/var/run']).toContain('rw');
+    expect(config.HostConfig.Tmpfs['/var/cache']).toContain('rw');
     // 포트 <1024 → NET_BIND_SERVICE
     expect(config.HostConfig.CapAdd).toContain('NET_BIND_SERVICE');
     // 리소스 쿼터: memoryMb 256 → 256*1024*1024, cpu '0.5' → 512 shares
