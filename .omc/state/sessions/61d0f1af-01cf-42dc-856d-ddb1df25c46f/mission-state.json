@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10T17:10:43.131Z",
+  "updatedAt": "2026-12-11T15:26:56.768Z",
   "missions": [
     {
       "id": "session:61d0f1af-01cf-42dc-856d-ddb1df25c46f:none",
@@ -125,7 +125,7 @@
       "name": "autopilot",
       "objective": "Session mission",
       "createdAt": "2026-12-10T10:31:41.391Z",
-      "updatedAt": "2026-12-10T17:10:43.131Z",
+      "updatedAt": "2026-12-11T15:26:56.768Z",
       "status": "done",
       "workerCount": 59,
       "taskCounts": {
@@ -145,7 +145,7 @@
           "currentStep": null,
           "latestUpdate": "completed",
           "completedSummary": null,
-          "updatedAt": "2026-12-10T17:10:43.131Z"
+          "updatedAt": "2026-12-11T15:26:56.768Z"
         },
         {
           "name": "stream-b-scoring:astream",
@@ -768,6 +768,102 @@
           "agent": "stream-a-server-core:astream",
           "detail": "completed",
           "sourceKey": "session-stop:a9d6f586b6178f27e"
+        },
+        {
+          "id": "session-stop:aff746286ffcb0b60:2026-12-10T17:41:28.414Z",
+          "at": "2026-12-10T17:41:28.414Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:aff746286ffcb0b60"
+        },
+        {
+          "id": "session-stop:ab25c7dd91a452e03:2026-12-10T18:44:13.780Z",
+          "at": "2026-12-10T18:44:13.780Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:ab25c7dd91a452e03"
+        },
+        {
+          "id": "session-stop:a231b385e0bb6daa5:2026-12-10T18:52:02.311Z",
+          "at": "2026-12-10T18:52:02.311Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a231b385e0bb6daa5"
+        },
+        {
+          "id": "session-stop:a131565e162d0c86b:2026-12-10T19:08:06.284Z",
+          "at": "2026-12-10T19:08:06.284Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a131565e162d0c86b"
+        },
+        {
+          "id": "session-stop:ab9a075a0e2ca7efe:2026-12-10T19:40:07.636Z",
+          "at": "2026-12-10T19:40:07.636Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:ab9a075a0e2ca7efe"
+        },
+        {
+          "id": "session-stop:a77c7fd75ca31c662:2026-12-10T20:04:09.416Z",
+          "at": "2026-12-10T20:04:09.416Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a77c7fd75ca31c662"
+        },
+        {
+          "id": "session-stop:a83285a6d892d6a5f:2026-12-10T20:52:58.846Z",
+          "at": "2026-12-10T20:52:58.846Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a83285a6d892d6a5f"
+        },
+        {
+          "id": "session-stop:a95615177ac2be404:2026-12-11T03:02:56.114Z",
+          "at": "2026-12-11T03:02:56.114Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a95615177ac2be404"
+        },
+        {
+          "id": "session-stop:a229938447c9e556c:2026-12-11T05:16:10.435Z",
+          "at": "2026-12-11T05:16:10.435Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a229938447c9e556c"
+        },
+        {
+          "id": "session-stop:a95f18baa7c81758e:2026-12-11T15:03:59.130Z",
+          "at": "2026-12-11T15:03:59.130Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a95f18baa7c81758e"
+        },
+        {
+          "id": "session-stop:a7813c2c795248d7a:2026-12-11T15:13:56.359Z",
+          "at": "2026-12-11T15:13:56.359Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:a7813c2c795248d7a"
+        },
+        {
+          "id": "session-stop:ab7b1ab4693a82da4:2026-12-11T15:26:56.768Z",
+          "at": "2026-12-11T15:26:56.768Z",
+          "kind": "completion",
+          "agent": "stream-a-server-core:astream",
+          "detail": "completed",
+          "sourceKey": "session-stop:ab7b1ab4693a82da4"
         }
       ]
     }

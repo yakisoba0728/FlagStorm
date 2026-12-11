@@ -1,0 +1,3 @@
+- dockerode v5 API drift: getImage().pull()가 v5에 없어 프로바이더 풀 경로가 죽어 있었음 — 피그 클라이언트가 실제 의존성 버그를 masking; 로컬 스택 실증(docker exec 라이브 테스트)으로 발견. 교훈: 인터페이스 변경은 실제 라이브러리 버전으로 검증.
+- CI 러너 이미지 드리프트: ubuntu-latest가 26.04(resolute)로 전환되며 Playwright --with-deps 폰트 패키지 목록과 불일치(exit 100) — ubuntu-24.04 고정으로 해결. 교훈: 러너 의존 단계는 이미지 버전 고정 권장.
+- 같은 jsonb 컬럼(instances.spec_snapshot)에 두 쓰기 형태(원시 InstanceSpec / 라우트 래퍼)가 공존해 recreate 크래시(toLowerCase TypeError) — 계층 간 저장 계약은 단일 형태로 문서화해야 함 (specFromSnapshot 정규화로 완화).
